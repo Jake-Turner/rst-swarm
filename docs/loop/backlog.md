@@ -55,3 +55,8 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 - **H-fix-2 (open, found by the Sonnet orchestrator in cycle 1):** the rst `rst_end` lint rejects certainty words that sit in append-only findings, which the tester cannot edit, so the explore/test report dead-ends (fix-a X2/X3 blocked).
   - **Fix:** lint only the narrative passed to `rst_end`, or let a finding be amended.
   - **Test:** a finding containing "works", followed by a clean narrative, closes.
+- **H-fix-3 (open, found in fix-b T2):** the gate cannot pass any UI-file change. The repo pre-commit runs the WCAG Playwright suite, and inside the bwrap sandbox:
+  - the browsers in `~/.cache/ms-playwright` (chromium-1243 is present) are not visible;
+  - `astro preview` backgrounds itself under `AI_AGENT`, so Playwright's webServer exits.
+
+  Fix: bind the browser cache read-only (or set `PLAYWRIGHT_BROWSERS_PATH`), and clear `AI_AGENT` for the gate's shell. Test: a gate run on a `.tsx` change reaches the WCAG step and runs it. Then re-run T2 (fix-b B1, `swarm/T2-*`; the fix is implemented but uncommitted).
