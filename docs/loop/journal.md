@@ -110,3 +110,11 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - Two harness defects, both with trace evidence (design §7a rule 2): (1) replay matching is too strict for multi-line probe commands; (2) builders keep changing the worktree after verification (one ungated commit, one ungated staged diff) and nothing records it. Backlog H2c.
 - Swarm vs solo on C2: same core behaviour, 26× the cost; the swarm's extra value is the tester's findings, half of which only exist in uncommitted edits.
 - **Spend today:** $0.563 (harness $0.071 = 13%: H1 0.011, H2a 0.039, H2b 0.021; TTech $0.492: cycle 2 0.141, cycle 4 0.351).
+
+## Cycles 7–8 — H2c + H2d: verifier fixes from cycle 4's evidence (harness, pi headless)
+
+- **H2c** ($0.027, 0.9 min, verified first attempt → 7a359fb): a citation may be a line or `&&`/`;` segment of a ledger command (whole-command cites keep the status comparison; a segment only has to run); `worktreeDrift()` and a gate `onCommit` hook put `{verifiedSha, headSha, extraCommits, dirtyFiles}` into each task's outcome; builders told that changes after verification need a new report and never to commit.
+- **Oracle: re-verified cycle 4's real tester sessions offline** (`runs/loop/reverify.ts`). Both now pass (tester-1: 7 cited, 3 replayed; tester-2: 3 of 3). It showed a bare `cd /path` being cited and replayed, using one of 3 slots.
+- **H2d** ($0.014, 0.7 min → merged): navigation-only segments (`cd`, `pushd`, `popd`) are not citations. Re-verify: tester-1 now replays three probes (`leak`, `fuzz`, `final-d4`).
+- **Not to trust:** the verifier replays the first 3 cited commands in ledger order, not necessarily those behind the findings (tester-1's `totality` probe, its main finding, was not among them; Claude replayed it by hand). A replayed segment only has to run, not reproduce the original output. Stopping tuning here (§7a).
+- **Test:** 48/48. Spend: harness $0.112, TTech $0.492, total $0.604.
