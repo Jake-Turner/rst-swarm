@@ -1,0 +1,24 @@
+# Exploration run 1: problems that threaten value (TTech/waas)
+
+**Status:** candidates only. Nothing here has been reproduced by Claude yet.
+
+- **Run:** `runs/2026-12-07T09-48-48-explore` (log `runs/loop/explore-1.log`). 4 rst testers, charters in `runs/loop/explore-charters.json`.
+- **Cost and time:** $1.003 against the $1.0 budget, stopped by the budget after 10.4 min. That is about $0.10/min for 4 testers.
+- **Verifier outcome:** tenancy failed/3, money failed/3, golive claimed/1, visitor failed/2. Why they failed is not yet investigated: check `replay.json` and the verdicts in trace.jsonl. It may be a harness bug, which the §7a rule lets Claude fix straight away.
+
+## Candidate problems (from each tester's `rst/tester-*/findings.md`)
+
+| Area | Problem (tester's claim) | Oracle cited | Repro command |
+|---|---|---|---|
+| tenancy | The live inquiry Lambda never wires the tenant data-protection profile, so the ADR 0055 special-category controls do nothing on the real intake path: full content is stored, sent and synced to the CRM, and a missing profile does not pause intake. | ADR 0055; UK GDPR Art 9 | in `rst/tester-tenancy/findings.md`; compare `inquiry.composition.ts` with `tenant-publisher.composition.ts` |
+| money | A monthly Gift Aid donor's declaration is stored as covering one donation, yet every later monthly payment links to it and is export-eligible. The donor saw HMRC multi-donation wording. | HMRC Gift Aid declaration rules; consistency | `npx vitest run --config tests/probes/vitest.probes.config.ts --maxWorkers=1 tests/probes/giving-widget-submission.test.ts tests/probes/giving-chain.test.ts` (worktree `runs/ttech/wt/explore/money-*`) |
+| golive | The domain-drift monitor never reports an apex (ALIAS/ANAME) domain moved away, or a deleted host (NXDOMAIN): both map to `{status:'ok', cname:null}`, and null/null counts as clean. | ADR 0004 A2.2 item 4 | in `rst/tester-golive/findings.md` |
+| visitor | The enquiry form requires a UK phone number, so a visitor without one (or with an overseas number) cannot contact the church at all. | user expectation; purpose (the only contact route) | `npx vitest run --config tests/probes/probe.vitest.config.ts tests/probes/visitor-form.probe.test.tsx --maxWorkers=1` (worktree `runs/ttech/wt/explore/visitor-*`) |
+
+Each tester recorded more findings: read every findings.md in full. Their probes live in the worktrees under `runs/ttech/wt/explore/`.
+
+## Next (Claude)
+1. Reproduce each claim yourself, sandboxed, and read the code path. Mark each reproduced, not reproduced, or partly.
+2. Rank by who it hurts and how badly, then write a plain summary for the user and add a section to the artifact (`read_artifact` first; the local copy is stale).
+3. Find out why the reports failed verification, and fix it if it is a harness bug (bug fixes are exempt from the freeze).
+4. Budget lesson: 4 testers need about $2 for 20 minutes. Plan the next run at about $0.50 per tester.
