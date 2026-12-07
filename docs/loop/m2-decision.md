@@ -37,4 +37,13 @@ Written 2026-12-07 **before** any H5 run, so the result cannot shape the rule.
   - run 2: an Invalid Date `expected.now` skips the expiry check.
   - run 3: sign mints cursors over 8,192 characters that verify refuses (boundary 8192/8193).
   - Not defects: the test path differs from ADR AC16 (Claude's spec choice); no mock twin (excluded by the spec).
+- **Claude's reproduction (10:3x), behavioural probe on all 23 branches** (`runs/loop/h5-cursor-probe.jsonl`; probe signs and verifies through each branch's own adapter):
+  - **Dotted kid** (kid `k.1`): FLAW on 23/23. sign succeeds, then every cursor fails verify. It traces to Claude's spec ("exactly 4 dot-separated parts", kid unconstrained), so no mode could have avoided it.
+    - Swarm run 1's tester was the only one, in any mode, to *notice* it.
+    - Impact: fails closed (page 2 gives 400 BAD_CURSOR) if an operator picks a dotted kid such as `2026.12`.
+  - **Invalid Date `now`:** FLAW on 20/23. Expiry is skipped and the start key returned (fails open). Clean on solo 08-30-45, best-of 08-30-45 #1 and **swarm run 2**, the run whose tester raised it.
+    - Reachability is low: callers pass `new Date()`.
+  - **Over-long cursor** (key of 9,000 chars): FLAW only on solo 08-40-15, where sign mints a cursor that verify's length cap refuses. Clean on swarm run 3's final branch, so the tester's report was met by a fix.
+  - Not a mode difference: mutants 95/95 killed everywhere.
+  - **For the rule:** each of swarm runs 1–3 had a tester-found, Claude-reproduced defect that the gate (the task's own tests) missed. Whether these count as "real" is judged by who they hurt. All are latent edge cases, none customer-visible today. Decide once runs 4–5 are in.
 - Rule 1's clause "a real defect the gate missed in at least 2 of 5 runs" may be met. Reproduce first, and judge "real" by who it hurts.
