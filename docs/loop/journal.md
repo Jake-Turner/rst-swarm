@@ -118,3 +118,11 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - **H2d** ($0.014, 0.7 min → merged): navigation-only segments (`cd`, `pushd`, `popd`) are not citations. Re-verify: tester-1 now replays three probes (`leak`, `fuzz`, `final-d4`).
 - **Not to trust:** the verifier replays the first 3 cited commands in ledger order, not necessarily those behind the findings (tester-1's `totality` probe, its main finding, was not among them; Claude replayed it by hand). A replayed segment only has to run, not reproduce the original output. Stopping tuning here (§7a).
 - **Test:** 48/48. Spend: harness $0.112, TTech $0.492, total $0.604.
+
+## Cycles 9–10 — H3 repetitions runner + H3b make room (harness, pi headless)
+
+- **H3** ($0.032, 1.1 min, first attempt → merged): pure `src/core/metrics.ts` (summarise, toMarkdown, n < 5 warning), `src/adapters/fs/run-reader.ts`, `src/swarms/repeat.ts` (sequential live repetitions with a spend stop, and `--report` over existing runs at no cost). Clean code, but +238 source lines against a spec that asked for about 100: Claude's spec asked for three pieces. It took `src/` to ~1,704, past the 1,600 cap.
+- **Oracle:** `repeat.ts --report today` over today's real runs (`runs/comparisons/today/comparison.md`): solo 2/2 verified, $0.02, $0.01 per verified build; swarm 4/4 verified, $0.47, $0.12 per verified build, 50% rejected reports (cycle 4's H2b bug); n < 5 flagged. Matches Claude's hand tallies.
+- **H3b** ($0.029, 1.2 min → merged), per §7a rule 3 "delete first": `createFauxAgent` and `MemoryTrace` (test-only) moved to `test/`, the one-off `smoke-live.ts` deleted. `src/` back to exactly 1,600; 60/60 tests unchanged.
+- **§7a regular check (every third harness cycle):** did the last three harness changes improve a measured outcome? H2c turned 6 false rejections into 0 on cycle 4's real data; H3 produced the comparison table M2 needs. Yes: no early freeze.
+- **Spend:** harness $0.173 (22%), TTech $0.492, total $0.665.
