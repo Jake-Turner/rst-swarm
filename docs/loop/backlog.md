@@ -5,7 +5,7 @@ Specs for TTech items: `runs/2026-12-07T00-35-43-scout/shortlist.md` (refined by
 
 ## Harness
 
-Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (M2). `src/` cap 1,600 lines; harness cycles ≤ 25% of the day's spend.
+Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (M2). `src/` cap 2,150 formatted lines (was 1,600 raw; see §7a); harness cycles ≤ 25% of the day's spend.
 
 | id | item | status | oracle |
 |---|---|---|---|

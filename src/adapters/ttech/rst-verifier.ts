@@ -10,7 +10,13 @@ import type { Report, Task, Verifier } from "../../core/board.ts";
 import { lintSheet } from "../../../vendor/rst/sheet.ts";
 import { sandboxedShell, type GateShell } from "./gate.ts";
 
-export type Replay = { command: string; whole: boolean; originalError: boolean; replayOk: boolean; replayOutTail: string };
+export type Replay = {
+	command: string;
+	whole: boolean;
+	originalError: boolean;
+	replayOk: boolean;
+	replayOutTail: string;
+};
 
 type LedgerBash = { command: string; error: boolean };
 
@@ -89,14 +95,26 @@ export function rstVerifier(opts: {
 	return {
 		async verify(task: Task, report: Report) {
 			const dir = opts.rstDirOf(task);
-			if (!existsSync(join(dir, "closed"))) return { ok: false, detail: `no closed session in ${dir}: finish with rst_end until the sheet lint accepts it` };
+			if (!existsSync(join(dir, "closed")))
+				return {
+					ok: false,
+					detail: `no closed session in ${dir}: finish with rst_end until the sheet lint accepts it`,
+				};
 			const sheetPath = join(dir, "sheet.md");
 			if (!existsSync(sheetPath)) return { ok: false, detail: `no sheet.md in ${dir}: finish with rst_end` };
 			const sheet = readFileSync(sheetPath, "utf8");
 			// Do not trust `closed` alone: re-lint the sheet ourselves.
 			const lint = lintSheet(sheet);
-			if (!lint.ok) return { ok: false, detail: `sheet.md does not lint clean:\n${lint.problems.map((p) => `- ${p.rule}${p.line ? ` (line ${p.line})` : ""}: ${p.text}`).join("\n")}` };
-			if (!hasProblemWithOracle(sheet) && !noProblems.test(sheet)) return { ok: false, detail: "the sheet records no 'Problem' with an 'Oracle' and does not say that no problems were found" };
+			if (!lint.ok)
+				return {
+					ok: false,
+					detail: `sheet.md does not lint clean:\n${lint.problems.map((p) => `- ${p.rule}${p.line ? ` (line ${p.line})` : ""}: ${p.text}`).join("\n")}`,
+				};
+			if (!hasProblemWithOracle(sheet) && !noProblems.test(sheet))
+				return {
+					ok: false,
+					detail: "the sheet records no 'Problem' with an 'Oracle' and does not say that no problems were found",
+				};
 
 			const texts = [sheet, report.summary, report.evidence];
 			const cited: Array<{ command: string; whole: boolean; originalError: boolean }> = [];
@@ -108,7 +126,12 @@ export function rstVerifier(opts: {
 					cited.push({ command: seg, whole: seg === wholeCmd, originalError: entry.error });
 				}
 			}
-			if (!cited.length) return { ok: false, detail: "no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them)" };
+			if (!cited.length)
+				return {
+					ok: false,
+					detail:
+						"no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them)",
+				};
 
 			const worktree = opts.worktreeOf(task);
 			const replays: Replay[] = [];
@@ -117,12 +140,25 @@ export function rstVerifier(opts: {
 				// Whole-command cites must reproduce the ledger's status. A cited segment only has to have
 				// run: the ledger's flag covers the whole multi-line call, not the standalone line.
 				const replayOk = c.whole ? r.ok === !c.originalError : r.ok || !notFound.test(r.out);
-				replays.push({ command: c.command, whole: c.whole, originalError: c.originalError, replayOk, replayOutTail: tail(r.out) });
+				replays.push({
+					command: c.command,
+					whole: c.whole,
+					originalError: c.originalError,
+					replayOk,
+					replayOutTail: tail(r.out),
+				});
 			}
 			writeFileSync(join(dir, "replay.json"), JSON.stringify(replays, null, 2));
 			const bad = replays.filter((r) => !r.replayOk);
-			if (bad.length) return { ok: false, detail: `replayed command(s) did not reproduce the ledger's status:\n${bad.map((r) => `- ${r.command} (ledger ${r.originalError ? "failed" : "succeeded"}${r.whole ? "" : ", cited segment"}):\n${r.replayOutTail}`).join("\n")}` };
-			return { ok: true, detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched` };
+			if (bad.length)
+				return {
+					ok: false,
+					detail: `replayed command(s) did not reproduce the ledger's status:\n${bad.map((r) => `- ${r.command} (ledger ${r.originalError ? "failed" : "succeeded"}${r.whole ? "" : ", cited segment"}):\n${r.replayOutTail}`).join("\n")}`,
+				};
+			return {
+				ok: true,
+				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched`,
+			};
 		},
 	};
 }

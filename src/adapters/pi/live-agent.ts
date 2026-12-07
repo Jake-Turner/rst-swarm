@@ -33,26 +33,36 @@ export interface LiveAgentSpec {
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
 }
 
-const inside = (p: string, roots: string[]) => roots.some((r) => {
-	const rel = relative(r, p);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-});
+const inside = (p: string, roots: string[]) =>
+	roots.some((r) => {
+		const rel = relative(r, p);
+		return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	});
 
 /** One runtime per agent (R6). */
 async function liveRuntime(): Promise<ModelRuntime> {
-	return ModelRuntime.create({ authPath: join(homedir(), ".pi", "agent", "auth.json"), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
+	return ModelRuntime.create({
+		authPath: join(homedir(), ".pi", "agent", "auth.json"),
+		modelsPath: null,
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
 }
 
 export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 	const runtime = await liveRuntime();
 	const model = runtime.getModel(WORKER_MODEL.provider, WORKER_MODEL.id);
 	if (!model) throw new Error(`model ${WORKER_MODEL.provider}/${WORKER_MODEL.id} not available`);
-	const fileTools = spec.profile === "build" ? ["read", "grep", "find", "ls", "edit", "write"] : ["read", "grep", "find", "ls"];
+	const fileTools =
+		spec.profile === "build" ? ["read", "grep", "find", "ls", "edit", "write"] : ["read", "grep", "find", "ls"];
 	const lane = (pi: ExtensionAPI) => {
 		const bash = createBashTool(spec.cwd, {
 			spawnHook: (ctx) => ({ ...ctx, command: sandboxCommand({ ...spec.sandbox, cwd: ctx.cwd }, ctx.command) }),
 		});
-		pi.registerTool({ ...bash, execute: (id, params, signal, onUpdate) => bash.execute(id, params, signal, onUpdate) });
+		pi.registerTool({
+			...bash,
+			execute: (id, params, signal, onUpdate) => bash.execute(id, params, signal, onUpdate),
+		});
 		pi.on("tool_execution_end", (event) => {
 			spec.trace.write({
 				kind: "tool_result",
@@ -67,12 +77,16 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 			const input = event.input as Record<string, unknown>;
 			spec.trace.write({ kind: "tool", agent: spec.name, tool: event.toolName, input: summarize(input) });
 			if (!fileTools.includes(event.toolName)) return undefined;
-			const raw = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : ".";
+			const raw =
+				typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : ".";
 			const abs = resolve(spec.cwd, raw.replace(/^~(?=\/|$)/, homedir()));
 			const writing = event.toolName === "edit" || event.toolName === "write";
 			const roots = writing ? spec.writeRoots : spec.readRoots;
-			const deny = !inside(abs, roots) ? `path outside your lane (${writing ? "write" : "read"} roots: ${roots.join(", ")})`
-				: /^\.env/.test(basename(abs)) ? "secrets files are off-limits" : undefined;
+			const deny = !inside(abs, roots)
+				? `path outside your lane (${writing ? "write" : "read"} roots: ${roots.join(", ")})`
+				: /^\.env/.test(basename(abs))
+					? "secrets files are off-limits"
+					: undefined;
 			if (deny) {
 				spec.trace.write({ kind: "blocked", agent: spec.name, tool: event.toolName, path: abs, reason: deny });
 				return { block: true, reason: deny };
@@ -96,9 +110,14 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 	);
 	session.subscribe((e) => {
 		if (e.type === "message_end" && e.message.role === "assistant") {
-			const text = e.message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("").slice(0, 2000);
+			const text = e.message.content
+				.filter((b) => b.type === "text")
+				.map((b) => (b as { text: string }).text)
+				.join("")
+				.slice(0, 2000);
 			if (text) spec.trace.write({ kind: "say", agent: spec.name, text });
-			if (e.message.stopReason === "error") spec.trace.write({ kind: "model_error", agent: spec.name, error: e.message.errorMessage });
+			if (e.message.stopReason === "error")
+				spec.trace.write({ kind: "model_error", agent: spec.name, error: e.message.errorMessage });
 		}
 	});
 	return new PiAgent(spec.name, session);
@@ -108,7 +127,10 @@ function resultText(result: unknown): string {
 	const content = (result as { content?: unknown } | undefined)?.content;
 	if (Array.isArray(content)) {
 		return content
-			.filter((b): b is { type: string; text?: string } => !!b && typeof b === "object" && (b as { type?: unknown }).type === "text")
+			.filter(
+				(b): b is { type: string; text?: string } =>
+					!!b && typeof b === "object" && (b as { type?: unknown }).type === "text",
+			)
 			.map((b) => b.text ?? "")
 			.join("");
 	}
@@ -117,6 +139,7 @@ function resultText(result: unknown): string {
 
 function summarize(input: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(input)) out[k] = typeof v === "string" && v.length > 300 ? `${v.slice(0, 300)}…(${v.length})` : v;
+	for (const [k, v] of Object.entries(input))
+		out[k] = typeof v === "string" && v.length > 300 ? `${v.slice(0, 300)}…(${v.length})` : v;
 	return out;
 }

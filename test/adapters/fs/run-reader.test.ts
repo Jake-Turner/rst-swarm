@@ -8,7 +8,10 @@ import { readRunFacts } from "../../../src/adapters/fs/run-reader.ts";
 function runDir(outcome: unknown, events: unknown[]): string {
 	const dir = mkdtempSync(join(tmpdir(), "runfacts-"));
 	writeFileSync(join(dir, "outcome.json"), JSON.stringify(outcome, null, 2));
-	writeFileSync(join(dir, "trace.jsonl"), events.map((e) => JSON.stringify({ t: 1, ...(e as object) })).join("\n") + "\n");
+	writeFileSync(
+		join(dir, "trace.jsonl"),
+		events.map((e) => JSON.stringify({ t: 1, ...(e as object) })).join("\n") + "\n",
+	);
 	return dir;
 }
 
@@ -18,7 +21,11 @@ const outcome = {
 	durationMs: 604057,
 	mode: "swarm",
 	summary: [
-		{ spec: "B1spec", build: { status: "verified", attempts: 1, verdicts: [{ ok: true }] }, explore: { status: "failed", findings: [{ summary: "s" }, { summary: "s" }] } },
+		{
+			spec: "B1spec",
+			build: { status: "verified", attempts: 1, verdicts: [{ ok: true }] },
+			explore: { status: "failed", findings: [{ summary: "s" }, { summary: "s" }] },
+		},
 		{ spec: "B2spec", build: { status: "failed", attempts: 3 } },
 	],
 };
@@ -43,7 +50,12 @@ test("run-reader: counts messages, reports and refused claims from the trace", (
 		{ kind: "message", from: "b", to: "a", text: "hi" },
 		{ kind: "report", id: "B1", by: "a", verdict: { ok: true } },
 		{ kind: "report", id: "B2", by: "b", verdict: { ok: false } },
-		{ kind: "tool_result", agent: "a", tool: "claim", out: "ERROR: you have 2 unread messages; read them before claiming" },
+		{
+			kind: "tool_result",
+			agent: "a",
+			tool: "claim",
+			out: "ERROR: you have 2 unread messages; read them before claiming",
+		},
 		{ kind: "tool_result", agent: "a", tool: "claim", out: "claimed B1\n\nSPEC: ..." },
 		{ kind: "tool_result", agent: "b", tool: "report", out: "ERROR: task B2 is not claimed by you" },
 		{ kind: "tool_result", agent: "b", tool: "claim", out: "task B1 is not open" },
@@ -62,8 +74,16 @@ test("run-reader: rejected reports are the reports beyond the verified tasks", (
 });
 
 test("run-reader: a solo run with one verified build has no rejected reports", () => {
-	const solo = { reason: "done", costUsd: 0.0133, durationMs: 241926, summary: [{ spec: "C2", build: { status: "verified", attempts: 1 } }] };
-	const facts = readRunFacts(runDir(solo, [{ kind: "report" }, { kind: "tool_result", tool: "claim", out: "claimed B1" }]), "solo");
+	const solo = {
+		reason: "done",
+		costUsd: 0.0133,
+		durationMs: 241926,
+		summary: [{ spec: "C2", build: { status: "verified", attempts: 1 } }],
+	};
+	const facts = readRunFacts(
+		runDir(solo, [{ kind: "report" }, { kind: "tool_result", tool: "claim", out: "claimed B1" }]),
+		"solo",
+	);
 	assert.equal(facts.tasks.length, 1);
 	assert.equal(facts.rejectedReports, 0);
 	assert.equal(facts.refusedClaims, 0);

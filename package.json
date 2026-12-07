@@ -7,8 +7,9 @@
   },
   "scripts": {
     "build:pi": "scripts/build-pi.sh",
-    "check": "node --test --test-timeout=15000 \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "check": "vendor/pi/node_modules/.bin/biome format src test && node --test --test-timeout=15000 \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "format": "vendor/pi/node_modules/.bin/biome format --write src test"
   },
   "dependencies": {
     "@earendil-works/chord": "file:vendor/pi/packages/chord",

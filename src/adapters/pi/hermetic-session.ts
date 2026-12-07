@@ -7,7 +7,16 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Model } from "@earendil-works/pi-ai";
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession, type InlineExtension, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	ModelRuntime,
+	SessionManager,
+	SettingsManager,
+	type AgentSession,
+	type InlineExtension,
+	type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { bindSessionExtensions } from "./session-lifecycle.ts";
 
 export interface HermeticAgentOptions {
@@ -54,7 +63,9 @@ export async function createHermeticSession(
 		sessionManager: SessionManager.inMemory(),
 		settingsManager,
 		resourceLoader,
-		...(opts.tools ? { tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)] } : { noTools: "builtin" as const }),
+		...(opts.tools
+			? { tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)] }
+			: { noTools: "builtin" as const }),
 		customTools: opts.customTools ?? [],
 	});
 	// session_start (and every extension's record keeping) needs the host to bind extensions.

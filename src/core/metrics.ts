@@ -45,7 +45,9 @@ export function summarise(runs: RunFacts[]): ConditionSummary[] {
 	for (const r of runs) byCondition.set(r.condition, [...(byCondition.get(r.condition) ?? []), r]);
 	return [...byCondition].map(([condition, group]) => {
 		const buildTasks = group.flatMap((r) => r.tasks.filter((t) => t.kind === "build")).length;
-		const buildVerified = group.flatMap((r) => r.tasks.filter((t) => t.kind === "build" && t.status === "verified")).length;
+		const buildVerified = group.flatMap((r) =>
+			r.tasks.filter((t) => t.kind === "build" && t.status === "verified"),
+		).length;
 		const allTasks = group.reduce((n, r) => n + r.tasks.length, 0);
 		const costUsd = group.reduce((c, r) => c + r.costUsd, 0);
 		const messages = group.reduce((n, r) => n + r.messages, 0);
@@ -73,15 +75,36 @@ const num = (x: number) => x.toFixed(1);
 
 export function toMarkdown(rows: ConditionSummary[]): string {
 	const head = [
-		"Condition", "n", "Build tasks", "Verified", "Success", "Cost $", "$ per verified",
-		"Median min", "Rejected reports", "Refused claims", "Msgs per task",
+		"Condition",
+		"n",
+		"Build tasks",
+		"Verified",
+		"Success",
+		"Cost $",
+		"$ per verified",
+		"Median min",
+		"Rejected reports",
+		"Refused claims",
+		"Msgs per task",
 	];
 	const body = rows.map((r) => [
-		r.condition, String(r.n), String(r.buildTasks), String(r.buildVerified), pct(r.successRate),
-		money(r.costUsd), money(r.costPerVerifiedBuild), num(r.medianMinutes),
-		pct(r.rejectedReportRate), String(r.refusedClaims), num(r.messagesPerTask),
+		r.condition,
+		String(r.n),
+		String(r.buildTasks),
+		String(r.buildVerified),
+		pct(r.successRate),
+		money(r.costUsd),
+		money(r.costPerVerifiedBuild),
+		num(r.medianMinutes),
+		pct(r.rejectedReportRate),
+		String(r.refusedClaims),
+		num(r.messagesPerTask),
 	]);
-	const table = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...body.map((cells) => `| ${cells.join(" | ")} |`)];
+	const table = [
+		`| ${head.join(" | ")} |`,
+		`| ${head.map(() => "---").join(" | ")} |`,
+		...body.map((cells) => `| ${cells.join(" | ")} |`),
+	];
 	const thin = rows.filter((r) => r.n < 5).map((r) => r.condition);
 	if (thin.length) table.push("", `n < 5 for: ${thin.join(", ")}`);
 	return `${table.join("\n")}\n`;

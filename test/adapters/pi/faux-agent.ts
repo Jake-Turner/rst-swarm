@@ -5,10 +5,7 @@
 import { createFauxCore, InMemoryCredentialStore, type FauxResponseStep, type Model } from "@earendil-works/pi-ai";
 import { ModelRuntime, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { PiAgent } from "../../../src/adapters/pi/pi-agent.ts";
-import {
-	createHermeticSession,
-	type HermeticAgentOptions,
-} from "../../../src/adapters/pi/hermetic-session.ts";
+import { createHermeticSession, type HermeticAgentOptions } from "../../../src/adapters/pi/hermetic-session.ts";
 import { closeSession, closeSessionSoon } from "../../../src/adapters/pi/session-lifecycle.ts";
 
 export interface FauxAgent {

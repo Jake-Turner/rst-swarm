@@ -22,7 +22,9 @@ function liveRuns(tasks: string, mode: string, n: number, budget: number): RunFa
 		// Design §5: repetitions cost money, so stop once another run at the observed
 		// average price would push the campaign past N * budgetPerRun.
 		if (i > 1 && spent + spent / (i - 1) > totalBudget) {
-			console.error(`stopping after ${i - 1} of ${n} runs: spent $${spent.toFixed(3)} of $${totalBudget.toFixed(3)}`);
+			console.error(
+				`stopping after ${i - 1} of ${n} runs: spent $${spent.toFixed(3)} of $${totalBudget.toFixed(3)}`,
+			);
 			break;
 		}
 		console.error(`run ${i}/${n} (${mode}, budget $${budget})`);
@@ -51,7 +53,11 @@ function reportedRuns(specs: string[]): RunFacts[] {
 		const eq = spec.indexOf("=");
 		if (eq < 1) throw new Error(`expected <condition>=<runDir>[,<runDir>...], got "${spec}"`);
 		const condition = spec.slice(0, eq);
-		return spec.slice(eq + 1).split(",").filter(Boolean).map((dir) => readRunFacts(resolve(dir), condition));
+		return spec
+			.slice(eq + 1)
+			.split(",")
+			.filter(Boolean)
+			.map((dir) => readRunFacts(resolve(dir), condition));
 	});
 }
 
@@ -64,7 +70,8 @@ if (args[0] === "--report") {
 } else {
 	const [tasks, mode, n, budget, lab] = args;
 	label = lab;
-	if (!tasks || !mode || !n || !budget) throw new Error("usage: repeat.ts <tasks.json> <swarm|solo> <N> <budgetPerRun> <label>");
+	if (!tasks || !mode || !n || !budget)
+		throw new Error("usage: repeat.ts <tasks.json> <swarm|solo> <N> <budgetPerRun> <label>");
 	facts = liveRuns(tasks, mode, Number(n), Number(budget));
 }
 if (!label) throw new Error("usage: repeat.ts --report <label> <condition>=<runDir>[,...] ...");

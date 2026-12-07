@@ -88,7 +88,9 @@ test("ttech gate: onCommit receives the task id and the committed sha", async ()
 	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
 	const calls: Array<[string, string]> = [];
 	const { shell } = fakeShell();
-	const v = await gateVerifier(new MemoryTrace(), () => d, shell, { onCommit: (id, sha) => calls.push([id, sha]) }).verify(task, rep);
+	const v = await gateVerifier(new MemoryTrace(), () => d, shell, {
+		onCommit: (id, sha) => calls.push([id, sha]),
+	}).verify(task, rep);
 	assert.equal(v.ok, true, v.detail);
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0][0], "TT");
@@ -100,7 +102,10 @@ test("ttech gate: a failing gate never calls onCommit", async () => {
 	mkdirSync(join(d, "tests"));
 	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
 	let called = 0;
-	const { shell } = fakeShell([{ ok: true, out: "" }, { ok: false, out: "boom" }]);
+	const { shell } = fakeShell([
+		{ ok: true, out: "" },
+		{ ok: false, out: "boom" },
+	]);
 	await gateVerifier(new MemoryTrace(), () => d, shell, { onCommit: () => called++ }).verify(task, rep);
 	assert.equal(called, 0);
 });

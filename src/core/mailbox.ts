@@ -31,7 +31,8 @@ export class Mailbox {
 
 	send(from: string, to: string, text: string, re?: number): Message[] {
 		const targets = to === "all" ? this.names.filter((n) => n !== from) : [to];
-		for (const t of targets) if (!this.inbox.has(t)) throw new Error(`unknown recipient "${t}". Known: ${this.names.join(", ")}, all`);
+		for (const t of targets)
+			if (!this.inbox.has(t)) throw new Error(`unknown recipient "${t}". Known: ${this.names.join(", ")}, all`);
 		const sent = targets.map((t) => {
 			const m: Message = { id: this.nextId++, from, to: t, text, re, at: Date.now() };
 			this.inbox.get(t)!.push(m);

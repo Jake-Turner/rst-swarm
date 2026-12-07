@@ -185,7 +185,10 @@ test("R5: two agents settling at once and messaging each other lose nothing and 
 			});
 		}
 		await Promise.all([a.session.prompt("start-a"), b.session.prompt("start-b")]);
-		await waitFor(() => sent.length >= 2 * HOPS && a.session.isIdle && b.session.isIdle && received.length >= sent.length, 5000).catch(() => {});
+		await waitFor(
+			() => sent.length >= 2 * HOPS && a.session.isIdle && b.session.isIdle && received.length >= sent.length,
+			5000,
+		).catch(() => {});
 		await tick(100);
 		assert.equal(sent.length, 2 * HOPS, `sent ${sent.length}`);
 		assert.deepEqual([...received].sort(), [...sent].sort(), "every sent message must be received exactly once");

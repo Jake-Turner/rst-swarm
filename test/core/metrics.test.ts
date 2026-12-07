@@ -6,13 +6,34 @@ import { summarise, toMarkdown } from "../../src/core/metrics.ts";
 let seq = 0;
 function facts(condition: string, tasks: RunFacts["tasks"], over: Partial<RunFacts> = {}): RunFacts {
 	seq++;
-	return { condition, runDir: `/runs/${seq}`, costUsd: 0, durationMs: 0, reason: "done", tasks, messages: 0, reports: 0, rejectedReports: 0, refusedClaims: 0, ...over };
+	return {
+		condition,
+		runDir: `/runs/${seq}`,
+		costUsd: 0,
+		durationMs: 0,
+		reason: "done",
+		tasks,
+		messages: 0,
+		reports: 0,
+		rejectedReports: 0,
+		refusedClaims: 0,
+		...over,
+	};
 }
-const build = (status: string, attempts = 1): RunFacts["tasks"][number] => ({ id: "B1", kind: "build", status, attempts });
+const build = (status: string, attempts = 1): RunFacts["tasks"][number] => ({
+	id: "B1",
+	kind: "build",
+	status,
+	attempts,
+});
 
 test("metrics: success rate is verified builds over build tasks; explores do not count", () => {
 	const rows = summarise([
-		facts("solo", [build("verified"), build("failed"), { id: "X1", kind: "explore", status: "verified", attempts: 1 }]),
+		facts("solo", [
+			build("verified"),
+			build("failed"),
+			{ id: "X1", kind: "explore", status: "verified", attempts: 1 },
+		]),
 	]);
 	assert.equal(rows[0]!.buildTasks, 2);
 	assert.equal(rows[0]!.buildVerified, 1);
@@ -51,10 +72,15 @@ test("metrics: rejected report rate is null without reports, else rejected / rep
 test("metrics: refused claims, messages per task and one row per condition", () => {
 	const rows = summarise([
 		facts("solo", [build("verified")], { messages: 3, refusedClaims: 2 }),
-		facts("swarm", [build("verified"), { id: "X1", kind: "explore", status: "failed", attempts: 2 }], { messages: 8 }),
+		facts("swarm", [build("verified"), { id: "X1", kind: "explore", status: "failed", attempts: 2 }], {
+			messages: 8,
+		}),
 		facts("solo", [build("verified")], { messages: 1 }),
 	]);
-	assert.deepEqual(rows.map((r) => r.condition), ["solo", "swarm"]);
+	assert.deepEqual(
+		rows.map((r) => r.condition),
+		["solo", "swarm"],
+	);
 	assert.equal(rows[0]!.n, 2);
 	assert.equal(rows[0]!.refusedClaims, 2);
 	assert.equal(rows[0]!.messagesPerTask, 2);
@@ -62,9 +88,24 @@ test("metrics: refused claims, messages per task and one row per condition", () 
 });
 
 test("markdown: table columns, rounding and the n < 5 line", () => {
-	const rows = summarise([facts("solo", [build("verified")], { costUsd: 0.0134, durationMs: 241_926, reports: 1 }), facts("swarm", [build("failed")], { costUsd: 0.338 })]);
+	const rows = summarise([
+		facts("solo", [build("verified")], { costUsd: 0.0134, durationMs: 241_926, reports: 1 }),
+		facts("swarm", [build("failed")], { costUsd: 0.338 }),
+	]);
 	const md = toMarkdown(rows);
-	for (const column of ["Condition", "n", "Build tasks", "Verified", "Success", "Cost $", "$ per verified", "Median min", "Rejected reports", "Refused claims", "Msgs per task"]) {
+	for (const column of [
+		"Condition",
+		"n",
+		"Build tasks",
+		"Verified",
+		"Success",
+		"Cost $",
+		"$ per verified",
+		"Median min",
+		"Rejected reports",
+		"Refused claims",
+		"Msgs per task",
+	]) {
 		assert.ok(md.includes(column), `missing column ${column}`);
 	}
 	assert.match(md, /\| solo \| 1 \| 1 \| 1 \| 100% \| 0\.01 \| 0\.01 \| 4\.0 \|/);

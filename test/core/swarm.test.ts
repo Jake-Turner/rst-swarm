@@ -25,7 +25,11 @@ function rig(names: string[]) {
 	const trace = new MemoryTrace();
 	const mailbox = new Mailbox(names, trace);
 	const verdicts: boolean[] = [];
-	const board = new Board(trace, { build: { verify: async () => ({ ok: verdicts.shift() ?? true, detail: "gate" }) } }, (n) => mailbox.unread(n));
+	const board = new Board(
+		trace,
+		{ build: { verify: async () => ({ ok: verdicts.shift() ?? true, detail: "gate" }) } },
+		(n) => mailbox.unread(n),
+	);
 	const agents = names.map((n) => new ScriptedAgent(n));
 	return { trace, mailbox, board, agents, verdicts };
 }
@@ -62,7 +66,10 @@ test("board: a kind with no verifier is UNSUPPORTED, and dependencies gate claim
 	const { board } = rig(["w1"]);
 	board.create({ id: "A", kind: "mystery", title: "a", spec: "s", maxAttempts: 1 });
 	board.create({ id: "B", kind: "build", title: "b", spec: "s", after: ["A"] });
-	assert.deepEqual(board.claimable("w1").map((t: Task) => t.id), ["A"]);
+	assert.deepEqual(
+		board.claimable("w1").map((t: Task) => t.id),
+		["A"],
+	);
 	board.claim("A", "w1");
 	const r = await board.report("A", "w1", { status: "done", summary: "", evidence: "" });
 	assert.match(r.verdict!.detail, /UNSUPPORTED/);
@@ -96,7 +103,17 @@ test("swarm: builder claims and reports, tester is woken by mail, run ends done"
 			await board.report("T1", "builder", { status: "done", summary: "ok", evidence: "gate" });
 		}
 	})(builder.act);
-	const out = await runSwarm({ agents, mailbox, board, trace, briefs: {}, budgetUsd: 1, deadlineMs: 5000, tickMs: 20, quietMs: 100 });
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 20,
+		quietMs: 100,
+	});
 	assert.equal(out.reason, "done", JSON.stringify(out));
 	assert.equal(board.get("T1")!.status, "verified");
 });
@@ -104,18 +121,39 @@ test("swarm: builder claims and reports, tester is woken by mail, run ends done"
 test("swarm: stops on budget", async () => {
 	const { board, mailbox, trace, agents } = rig(["a", "b"]);
 	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
-	for (const a of agents) a.act = () => {
-		a.cost += 0.3;
-		mailbox.send(a.name, "all", "ping");
-	};
-	const out = await runSwarm({ agents, mailbox, board, trace, briefs: {}, budgetUsd: 1, deadlineMs: 5000, tickMs: 10 });
+	for (const a of agents)
+		a.act = () => {
+			a.cost += 0.3;
+			mailbox.send(a.name, "all", "ping");
+		};
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+	});
 	assert.equal(out.reason, "budget");
 });
 
 test("swarm: goes quiescent instead of nudging forever", async () => {
 	const { board, mailbox, trace, agents } = rig(["lazy"]);
 	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
-	const out = await runSwarm({ agents, mailbox, board, trace, briefs: {}, budgetUsd: 1, deadlineMs: 5000, tickMs: 10, quietMs: 30, maxNudges: 3 });
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+		quietMs: 30,
+		maxNudges: 3,
+	});
 	assert.equal(out.reason, "quiescent");
 	assert.ok(trace.events.filter((e) => e.kind === "wake").length <= 5);
 });

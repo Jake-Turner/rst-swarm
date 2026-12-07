@@ -18,7 +18,13 @@ export type Checker = (worktree: string) => { ok: boolean; out: string };
 /** The default checker: typecheck and the full node test suite, sandboxed, no network. */
 export const sandboxedChecks: Checker = (wt) => {
 	try {
-		const out = execSync(sandboxCommand({ ro: [HARNESS_ROOT], rw: [wt], cwd: wt }, "npm run -s typecheck 2>&1 && npm run -s check 2>&1"), { encoding: "utf8", timeout: 10 * 60_000, stdio: ["ignore", "pipe", "pipe"] });
+		const out = execSync(
+			sandboxCommand(
+				{ ro: [HARNESS_ROOT], rw: [wt], cwd: wt },
+				"npm run -s typecheck 2>&1 && npm run -s check 2>&1",
+			),
+			{ encoding: "utf8", timeout: 10 * 60_000, stdio: ["ignore", "pipe", "pipe"] },
+		);
 		return { ok: true, out };
 	} catch (e) {
 		const err = e as { stdout?: string; stderr?: string; message: string };
@@ -26,7 +32,11 @@ export const sandboxedChecks: Checker = (wt) => {
 	}
 };
 
-export function selfGate(trace: TraceSink, worktreeOf: (task: Task) => string, check: Checker = sandboxedChecks): Verifier {
+export function selfGate(
+	trace: TraceSink,
+	worktreeOf: (task: Task) => string,
+	check: Checker = sandboxedChecks,
+): Verifier {
 	return {
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
@@ -35,10 +45,18 @@ export function selfGate(trace: TraceSink, worktreeOf: (task: Task) => string, c
 			const stat = git(wt, "diff", "--cached", "--shortstat");
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
 			if (!files.length) return { ok: false, detail: "no changes staged: nothing to verify" };
-			if (!files.some((f) => /^test\/.*\.test\.ts$/.test(f))) return { ok: false, detail: `diff has no test file (test/**/*.test.ts). Files: ${files.join(", ")}` };
+			if (!files.some((f) => /^test\/.*\.test\.ts$/.test(f)))
+				return { ok: false, detail: `diff has no test file (test/**/*.test.ts). Files: ${files.join(", ")}` };
 			const r = check(wt);
 			if (!r.ok) return { ok: false, detail: `checks FAILED:\n${tail(r.out)}` };
-			git(wt, "commit", "-q", "--no-verify", "-m", `${task.title}\n\nHarness task ${task.id}, written by a pi/DeepSeek worker, gated by typecheck + tests.\n\n${report.summary}`);
+			git(
+				wt,
+				"commit",
+				"-q",
+				"--no-verify",
+				"-m",
+				`${task.title}\n\nHarness task ${task.id}, written by a pi/DeepSeek worker, gated by typecheck + tests.\n\n${report.summary}`,
+			);
 			const sha = git(wt, "rev-parse", "--short", "HEAD");
 			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
 			return { ok: true, detail: `checks passed; committed ${sha} (${stat})\n${tail(r.out, 8)}` };

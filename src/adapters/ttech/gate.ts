@@ -18,7 +18,11 @@ export type GateShell = (cwd: string, command: string) => { ok: boolean; out: st
 /** The default shell runner: every command runs inside the bwrap sandbox, no network. */
 export const sandboxedShell: GateShell = (cwd, command) => {
 	try {
-		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), { encoding: "utf8", timeout: 20 * 60_000, stdio: ["ignore", "pipe", "pipe"] });
+		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), {
+			encoding: "utf8",
+			timeout: 20 * 60_000,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
 		return { ok: true, out };
 	} catch (e) {
 		const err = e as { stdout?: string; stderr?: string; message: string };
@@ -44,7 +48,12 @@ export function worktreeDrift(wt: string, verifiedSha: string | null | undefined
 	return { verifiedSha: verifiedSha ?? null, headSha, extraCommits, dirtyFiles };
 }
 
-export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string, shell: GateShell = sandboxedShell, opts: { onCommit?: (taskId: string, sha: string) => void } = {}): Verifier {
+export function gateVerifier(
+	trace: TraceSink,
+	worktreeOf: (task: Task) => string,
+	shell: GateShell = sandboxedShell,
+	opts: { onCommit?: (taskId: string, sha: string) => void } = {},
+): Verifier {
 	return {
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
@@ -54,15 +63,26 @@ export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => strin
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
 			if (!files.length) return { ok: false, detail: "no changes staged: nothing to verify" };
 			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
-			if (!tests.length) return { ok: false, detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}` };
+			if (!tests.length)
+				return { ok: false, detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}` };
 			const pre = shell(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
 			if (!pre.ok) return { ok: false, detail: `pre-commit gate FAILED:\n${tail(pre.out)}` };
 			const lint = shell(wt, "npm run -s lint 2>&1");
 			if (!lint.ok) return { ok: false, detail: `lint FAILED:\n${tail(lint.out)}` };
 			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
-			const unit = shell(wt, `npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`);
+			const unit = shell(
+				wt,
+				`npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`,
+			);
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
-			git(wt, "commit", "-q", "--no-verify", "-m", `${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`);
+			git(
+				wt,
+				"commit",
+				"-q",
+				"--no-verify",
+				"-m",
+				`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
+			);
 			const sha = git(wt, "rev-parse", "--short", "HEAD");
 			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
 			opts.onCommit?.(task.id, sha);
@@ -76,6 +96,10 @@ export function makeWorktree(name: string): string {
 	git(`${TTECH_ROOT}/clone`, "worktree", "add", "-q", "-b", name, wt, "main");
 	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/node_modules`, `${wt}/node_modules`]);
 	// The repo's astro-check installs a pinned checker at gate time; the sandbox has no network.
-	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/tools/astro-check/node_modules`, `${wt}/tools/astro-check/node_modules`]);
+	execFileSync("ln", [
+		"-s",
+		`${TTECH_ROOT}/clone/tools/astro-check/node_modules`,
+		`${wt}/tools/astro-check/node_modules`,
+	]);
 	return wt;
 }

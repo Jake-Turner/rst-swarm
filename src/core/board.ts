@@ -84,8 +84,10 @@ export class Board {
 	claim(id: string, agent: string): Task {
 		const t = this.tasks.get(id);
 		if (!t) throw new Error(`no task ${id}`);
-		if (this.unreadOf(agent) > 0) throw new Error(`you have ${this.unreadOf(agent)} unread messages; read them before claiming`);
-		if (!this.claimable(agent).includes(t)) throw new Error(`task ${id} is not claimable by you (status ${t.status})`);
+		if (this.unreadOf(agent) > 0)
+			throw new Error(`you have ${this.unreadOf(agent)} unread messages; read them before claiming`);
+		if (!this.claimable(agent).includes(t))
+			throw new Error(`task ${id} is not claimable by you (status ${t.status})`);
 		t.status = "claimed";
 		t.owner = agent;
 		this.trace.write({ kind: "claim", id, by: agent });
@@ -103,17 +105,33 @@ export class Board {
 			report.verdict = { ok: false, detail: "reported blocked" };
 		} else {
 			const v = this.verifiers[t.kind];
-			report.verdict = v ? await v.verify(t, report) : { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };
+			report.verdict = v
+				? await v.verify(t, report)
+				: { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };
 		}
 		const attempts = t.reports.length;
 		if (report.verdict.ok) t.status = "verified";
 		else if (r.status === "blocked" || attempts >= t.maxAttempts) t.status = "failed";
-		this.trace.write({ kind: "report", id, by: agent, status: r.status, summary: r.summary, evidence: r.evidence, verdict: report.verdict, taskStatus: t.status });
+		this.trace.write({
+			kind: "report",
+			id,
+			by: agent,
+			status: r.status,
+			summary: r.summary,
+			evidence: r.evidence,
+			verdict: report.verdict,
+			taskStatus: t.status,
+		});
 		this.changed();
 		return report;
 	}
 
 	allSettled(): boolean {
-		return this.list().every((t) => t.status === "verified" || t.status === "failed" || (t.status === "open" && t.after.some((id) => this.tasks.get(id)?.status === "failed")));
+		return this.list().every(
+			(t) =>
+				t.status === "verified" ||
+				t.status === "failed" ||
+				(t.status === "open" && t.after.some((id) => this.tasks.get(id)?.status === "failed")),
+		);
 	}
 }

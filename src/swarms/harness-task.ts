@@ -17,7 +17,12 @@ import { createLiveAgent } from "../adapters/pi/live-agent.ts";
 import { boardTools } from "../adapters/pi/swarm-tools.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 
-interface Spec { id: string; title: string; spec: string; acceptance: string }
+interface Spec {
+	id: string;
+	title: string;
+	spec: string;
+	acceptance: string;
+}
 const [file, budget = "0.5"] = process.argv.slice(2);
 const s: Spec = JSON.parse(readFileSync(file, "utf8"));
 const dir = runDir(`harness-${s.id}`);
@@ -27,19 +32,52 @@ const wt = makeHarnessWorktree(branch);
 const mailbox = new Mailbox(["dev"], trace);
 const board = new Board(trace, { build: selfGate(trace, () => wt) }, (n) => mailbox.unread(n));
 board.create({
-	id: s.id, kind: "build", title: s.title, eligible: ["dev"], maxAttempts: 4,
+	id: s.id,
+	kind: "build",
+	title: s.title,
+	eligible: ["dev"],
+	maxAttempts: 4,
 	spec: `${s.spec}\n\nACCEPTANCE: ${s.acceptance}\n\nThe gate stages your worktree, requires a test/**/*.test.ts file in the diff, and runs \`npm run typecheck\` and \`npm run check\` (node --test). Do not commit yourself.`,
 });
 const agent = await createLiveAgent({
-	name: "dev", cwd: wt, profile: "build", trace,
+	name: "dev",
+	cwd: wt,
+	profile: "build",
+	trace,
 	sandbox: { ro: [HARNESS_ROOT], rw: [wt], cwd: wt },
-	readRoots: [wt, `${HARNESS_ROOT}/vendor/pi/packages`, `${HARNESS_ROOT}/vendor/rst`], writeRoots: [wt],
+	readRoots: [wt, `${HARNESS_ROOT}/vendor/pi/packages`, `${HARNESS_ROOT}/vendor/rst`],
+	writeRoots: [wt],
 	systemPrompt: `You are the developer for one change to a small TypeScript swarm harness (cwd = your git worktree, already on its branch). The repo is hexagonal: src/core holds pure ports and logic (no node:child_process, no pi imports), src/adapters hold adapters, src/swarms hold runnable compositions, test/ holds node:test tests (contract tests for ports, fake-model tests, no network, no API spend). Read docs/design.md §3 and the files the task names first. Make the smallest correct change and add tests that would fail without it. Run \`npm run typecheck\` and \`node --test <your test file>\` yourself before reporting. Node runs .ts directly: no parameter properties, no enums, imports end in .ts.\n${PROTOCOL}`,
 	swarmTools: boardTools("dev", board),
 });
-const outcome = await runSwarm({ agents: [agent], mailbox, board, trace, budgetUsd: Number(budget), deadlineMs: 45 * 60_000, maxNudges: 4, briefs: { dev: "Claim your build task and do it." } });
+const outcome = await runSwarm({
+	agents: [agent],
+	mailbox,
+	board,
+	trace,
+	budgetUsd: Number(budget),
+	deadlineMs: 45 * 60_000,
+	maxNudges: 4,
+	briefs: { dev: "Claim your build task and do it." },
+});
 const t = board.get(s.id)!;
-writeOutcome(dir, outcome, { task: s.id, branch, worktree: wt, status: t.status, verdicts: t.reports.map((r) => ({ verdict: r.verdict, summary: r.summary })) });
-console.log(JSON.stringify({ dir, branch, status: t.status, attempts: t.reports.length, reason: outcome.reason, costUsd: outcome.costUsd.toFixed(3), min: (outcome.durationMs / 60000).toFixed(1) }));
+writeOutcome(dir, outcome, {
+	task: s.id,
+	branch,
+	worktree: wt,
+	status: t.status,
+	verdicts: t.reports.map((r) => ({ verdict: r.verdict, summary: r.summary })),
+});
+console.log(
+	JSON.stringify({
+		dir,
+		branch,
+		status: t.status,
+		attempts: t.reports.length,
+		reason: outcome.reason,
+		costUsd: outcome.costUsd.toFixed(3),
+		min: (outcome.durationMs / 60000).toFixed(1),
+	}),
+);
 agent.dispose();
 process.exit(0);

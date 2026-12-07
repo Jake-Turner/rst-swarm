@@ -58,7 +58,10 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			if (n > maxNudges) return undefined;
 		}
 		const lines = [`[harness] Unread messages: ${unread}${unread ? " (call read_messages)" : ""}.`];
-		if (mine.length) lines.push(`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : ""}`).join("; ")}.`);
+		if (mine.length)
+			lines.push(
+				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : ""}`).join("; ")}.`,
+			);
 		if (claimable.length) lines.push(`Claimable tasks: ${claimable.map((t) => `${t.id} "${t.title}"`).join("; ")}.`);
 		const extra = o.describe?.(name);
 		if (extra) lines.push(extra);
@@ -102,10 +105,12 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			resolve(outcome);
 		};
 		for (const a of o.agents) unsubs.push(a.onSettled(() => setTimeout(() => schedule(a.name), 0)));
-		unsubs.push(o.mailbox.onDelivered((to) => {
-			nudges.set(to, 0);
-			setTimeout(() => schedule(to), 0);
-		}));
+		unsubs.push(
+			o.mailbox.onDelivered((to) => {
+				nudges.set(to, 0);
+				setTimeout(() => schedule(to), 0);
+			}),
+		);
 		unsubs.push(o.board.onChange(() => setTimeout(() => o.agents.forEach((a) => schedule(a.name)), 0)));
 		const timer = setInterval(() => {
 			if (stopping) return;
@@ -122,7 +127,12 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 				}
 			}
 		}, o.tickMs ?? 1000);
-		o.trace.write({ kind: "swarm_start", agents: o.agents.map((a) => a.name), budgetUsd: o.budgetUsd, deadlineMs: o.deadlineMs });
+		o.trace.write({
+			kind: "swarm_start",
+			agents: o.agents.map((a) => a.name),
+			budgetUsd: o.budgetUsd,
+			deadlineMs: o.deadlineMs,
+		});
 		for (const a of o.agents) wake(a, o.briefs[a.name] ?? "Start.", "brief");
 	});
 }

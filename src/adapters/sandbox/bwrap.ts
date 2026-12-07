@@ -25,18 +25,34 @@ export function nodeInstallDir(): string {
 export function bwrapArgs(spec: SandboxSpec): string[] {
 	const home = homedir();
 	const args = [
-		"--ro-bind", "/", "/",
-		"--dev", "/dev",
-		"--proc", "/proc",
-		"--tmpfs", "/tmp",
-		"--tmpfs", home,
-		"--tmpfs", `/run/user/${process.getuid?.() ?? 1000}`,
-		"--ro-bind", nodeInstallDir(), nodeInstallDir(),
+		"--ro-bind",
+		"/",
+		"/",
+		"--dev",
+		"/dev",
+		"--proc",
+		"/proc",
+		"--tmpfs",
+		"/tmp",
+		"--tmpfs",
+		home,
+		"--tmpfs",
+		`/run/user/${process.getuid?.() ?? 1000}`,
+		"--ro-bind",
+		nodeInstallDir(),
+		nodeInstallDir(),
 	];
 	for (const p of spec.ro ?? []) args.push("--ro-bind", p, p);
 	for (const p of spec.rw) args.push("--bind", p, p);
 	args.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "--chdir", spec.cwd);
-	args.push("--setenv", "HOME", "/tmp/home", "--setenv", "PATH", `${nodeInstallDir()}/bin:/usr/local/bin:/usr/bin:/bin`);
+	args.push(
+		"--setenv",
+		"HOME",
+		"/tmp/home",
+		"--setenv",
+		"PATH",
+		`${nodeInstallDir()}/bin:/usr/local/bin:/usr/bin:/bin`,
+	);
 	args.push("--unsetenv", "SSH_AUTH_SOCK", "--setenv", "CI", "1", "--setenv", "GIT_TERMINAL_PROMPT", "0");
 	return args;
 }

@@ -13,8 +13,10 @@ import { createFauxAgent, type FauxAgent } from "./faux-agent.ts";
 import { createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
 import { waitFor } from "./faux-steps.ts";
 
-const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
-const GOOD = "## Charter\nexplore x\n## Testing story\n### How good the testing was\nshallow, one probe\n## Not covered\neverything else";
+const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+	fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+const GOOD =
+	"## Charter\nexplore x\n## Testing story\n### How good the testing was\nshallow, one probe\n## Not covered\neverything else";
 
 /** A hermetic agent whose session is an RST testing session in <tmp>/rst/<name>. */
 async function rstAgent(name: string) {
@@ -45,7 +47,11 @@ test("host lifecycle: session_start opens the ledger, session_shutdown writes su
 		// The ledger exists because createHermeticSession bound extensions (session_start fired).
 		const ledger = file(rstDir, "ledger.jsonl");
 		assert.match(ledger, /"kind":"mode","at":\d+,"mode":"T"/, "mode recorded");
-		assert.match(ledger, /"name":"bash","args":\{"command":"echo hello"\},"mode":"T"/, "tool call recorded with its mode");
+		assert.match(
+			ledger,
+			/"name":"bash","args":\{"command":"echo hello"\},"mode":"T"/,
+			"tool call recorded with its mode",
+		);
 		assert.match(file(rstDir, "sheet.md"), /Oracle: o/, "the finding reached the rendered sheet");
 		assert.ok(existsSync(join(rstDir, "closed")), "rst_end accepted the sheet");
 
