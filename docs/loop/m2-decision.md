@@ -24,5 +24,7 @@ Written 2026-12-07 **before** any H5 run, so the result cannot shape the rule.
 ## Deviations
 - 08:59: the user reported the CPU was overloaded (load 28 on 20 cores, mostly TTech vitest pools: solo and best-of series ran in parallel, 4 workers). All H5 processes were reniced to 19 with idle IO priority, and from here series run one at a time. **Minutes are therefore not comparable across conditions**; cost and verified counts are unaffected.
 
+- 09:45 onward: at the user's request, the exploration swarm (4 rst testers, `src/swarms/explore.ts`) runs in parallel with the swarm series (6 sessions). Minutes are affected; cost and verdicts are not. The harness changed under the experiment only by adding explore.ts and deleting the unused scout runner; build.ts and the verifiers are unchanged since fe5e1b6.
+
 ## Result
 (after the runs)
