@@ -152,3 +152,17 @@ test("gate sandbox: Playwright browsers are visible and AI_AGENT is cleared, so 
 	assert.match(r.out, /agent=unset/);
 	assert.match(r.out, /chromium/);
 });
+
+test("sandbox: starts from an empty environment, so no host token or agent marker leaks to workers (H-fix-4)", () => {
+	const r = sandboxedShell(TTECH_ROOT, "env");
+	assert.ok(r.ok, r.out);
+	const names = r.out
+		.split("\n")
+		.map((l) => l.split("=")[0])
+		.filter(Boolean);
+	assert.deepEqual(
+		names.filter((n) => /CLAUDE|TOKEN|SECRET|KEY|AGENT|SOCK/i.test(n)),
+		[],
+	);
+	assert.ok(names.includes("HOME") && names.includes("PATH"));
+});

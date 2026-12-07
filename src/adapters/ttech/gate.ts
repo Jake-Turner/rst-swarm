@@ -22,10 +22,10 @@ export type GateShell = (cwd: string, command: string) => { ok: boolean; out: st
 export const sandboxedShell: GateShell = (cwd, command) => {
 	try {
 		// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
-		// `astro preview` backgrounds itself when AI_AGENT is set, which makes Playwright's webServer exit.
+		// `astro preview` backgrounds itself under agent env markers (cleared by the sandbox, H-fix-4).
 		const browsers = join(homedir(), ".cache/ms-playwright");
 		const ro = existsSync(browsers) ? [browsers] : [];
-		const env = `unset AI_AGENT; export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
+		const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
 		const out = execSync(sandboxCommand({ ro, rw: [TTECH_ROOT], cwd }, env + command), {
 			encoding: "utf8",
 			timeout: 20 * 60_000,

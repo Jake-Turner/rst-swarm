@@ -45,6 +45,8 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 	for (const p of spec.ro ?? []) args.push("--ro-bind", p, p);
 	for (const p of spec.rw) args.push("--bind", p, p);
 	args.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "--chdir", spec.cwd);
+	// H-fix-4: an empty environment. The host's (session tokens, agent markers, sockets) never reaches a worker.
+	args.push("--clearenv");
 	args.push(
 		"--setenv",
 		"HOME",
@@ -53,7 +55,7 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 		"PATH",
 		`${nodeInstallDir()}/bin:/usr/local/bin:/usr/bin:/bin`,
 	);
-	args.push("--unsetenv", "SSH_AUTH_SOCK", "--setenv", "CI", "1", "--setenv", "GIT_TERMINAL_PROMPT", "0");
+	args.push("--setenv", "CI", "1", "--setenv", "GIT_TERMINAL_PROMPT", "0", "--setenv", "LANG", "C.UTF-8");
 	return args;
 }
 
