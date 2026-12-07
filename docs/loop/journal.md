@@ -109,4 +109,4 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - Testers are where the value is again (80% of swarm spend: $0.251 of $0.338), and their claims reproduce.
 - Two harness defects, both with trace evidence (design §7a rule 2): (1) replay matching is too strict for multi-line probe commands; (2) builders keep changing the worktree after verification (one ungated commit, one ungated staged diff) and nothing records it. Backlog H2c.
 - Swarm vs solo on C2: same core behaviour, 26× the cost; the swarm's extra value is the tester's findings, half of which only exist in uncommitted edits.
-- **Spend today:** $0.152 + $0.011 (H1) ... running total ≈ $0.57 (harness $0.071, TTech $0.50).
+- **Spend today:** $0.563 (harness $0.071 = 13%: H1 0.011, H2a 0.039, H2b 0.021; TTech $0.492: cycle 2 0.141, cycle 4 0.351).
