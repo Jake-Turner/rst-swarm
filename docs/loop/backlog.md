@@ -62,3 +62,9 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
   Fix: bind the browser cache read-only (or set `PLAYWRIGHT_BROWSERS_PATH`), and clear `AI_AGENT` for the gate's shell. Test: a gate run on a `.tsx` change reaches the WCAG step and runs it. Then re-run T2 (fix-b B1, `swarm/T2-*`; the fix is implemented but uncommitted).
 - **H-fix-4 (FIXED 4e7ef01, security):** the bwrap sandbox inherited the host environment. Every worker shell could read this Claude Code session's `CLAUDE_CODE_MESSAGING_TOKEN`, socket paths and agent markers (`CLAUDECODE` and others, which also made `astro preview` background itself). The sandbox now starts with `--clearenv` and sets HOME, PATH, CI, GIT_TERMINAL_PROMPT and LANG. Test: `sandbox: starts from an empty environment`. No evidence that any worker read the token; the risk existed for every swarm run before 4e7ef01.
 - **T2:** re-gated by Claude after H-fix-3 and H-fix-4. The full pre-commit, including WCAG, passed; committed `swarm/T2-mxd8l3ci` 6dd1177c.
+- **H-fix-5 (open, found by Sonnet cycle 2):** `worktreeDrift.dirtyFiles` cuts the first character of the first path (`git()` trims the porcelain output before `slice(3)`).
+- **TTech follow-ups from the fixes:**
+  - **T12 regression:** leaf pages now show "From 250" with no £; the snapshots were regenerated to hide it.
+  - **T4:** `requirePhone` is not enforced server-side for main or the demos; the committed InquiryInboxCard crashes on a row with no phone (the fix is uncommitted in `swarm/T4-mxdbammf`).
+  - **T1:** a profile read error gives 500, and the 503 wording is off.
+  - **Unaddressed tester findings for T5, T6 and T11:** listed in `docs/loop/m3/sonnet-cycle-1.md`.
