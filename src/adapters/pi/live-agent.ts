@@ -25,6 +25,10 @@ export interface LiveAgentSpec {
 	/** edit/write only under these roots. */
 	writeRoots: string[];
 	swarmTools: ToolDefinition[];
+	/** Extra inline extensions, loaded after the lane policy (e.g. the RST tester). */
+	extensions?: ((pi: ExtensionAPI) => void)[];
+	/** Extra tool names added to the allowlist (e.g. an extension's own tools). */
+	extraTools?: string[];
 	trace: TraceSink;
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
 }
@@ -49,6 +53,16 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 			spawnHook: (ctx) => ({ ...ctx, command: sandboxCommand({ ...spec.sandbox, cwd: ctx.cwd }, ctx.command) }),
 		});
 		pi.registerTool({ ...bash, execute: (id, params, signal, onUpdate) => bash.execute(id, params, signal, onUpdate) });
+		pi.on("tool_execution_end", (event) => {
+			spec.trace.write({
+				kind: "tool_result",
+				agent: spec.name,
+				toolCallId: event.toolCallId,
+				tool: event.toolName,
+				isError: event.isError,
+				out: resultText(event.result).slice(0, 2000),
+			});
+		});
 		pi.on("tool_call", async (event) => {
 			const input = event.input as Record<string, unknown>;
 			spec.trace.write({ kind: "tool", agent: spec.name, tool: event.toolName, input: summarize(input) });
@@ -72,8 +86,8 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 			cwd: spec.cwd,
 			systemPrompt: spec.systemPrompt,
 			customTools: spec.swarmTools,
-			tools: [...fileTools, "bash"],
-			extensionFactories: [lane],
+			tools: [...fileTools, "bash", ...(spec.extraTools ?? [])],
+			extensionFactories: [lane, ...(spec.extensions ?? [])],
 			thinkingLevel: spec.thinkingLevel ?? "low",
 			settings: { compaction: { enabled: true } },
 		},
@@ -88,6 +102,17 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 		}
 	});
 	return new PiAgent(spec.name, session);
+}
+
+function resultText(result: unknown): string {
+	const content = (result as { content?: unknown } | undefined)?.content;
+	if (Array.isArray(content)) {
+		return content
+			.filter((b): b is { type: string; text?: string } => !!b && typeof b === "object" && (b as { type?: unknown }).type === "text")
+			.map((b) => b.text ?? "")
+			.join("");
+	}
+	return typeof result === "string" ? result : JSON.stringify(result ?? "");
 }
 
 function summarize(input: Record<string, unknown>): Record<string, unknown> {

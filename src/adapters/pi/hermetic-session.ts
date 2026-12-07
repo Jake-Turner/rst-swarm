@@ -18,6 +18,7 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { PiAgent } from "./pi-agent.ts";
+import { bindSessionExtensions, closeSession, closeSessionSoon } from "./session-lifecycle.ts";
 
 export interface HermeticAgentOptions {
 	name: string;
@@ -47,6 +48,8 @@ export interface FauxAgent {
 	resetScript(steps: FauxResponseStep[]): void;
 	pending(): number;
 	calls(): number;
+	/** Emit session_shutdown, then dispose (extensions write their summaries here). */
+	close(): Promise<void>;
 	dispose(): void;
 }
 
@@ -89,7 +92,8 @@ export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxA
 		resetScript: (steps) => core.setResponses(steps),
 		pending: () => core.getPendingResponseCount(),
 		calls: () => core.state.callCount,
-		dispose: () => session.dispose(),
+		close: () => closeSession(session),
+		dispose: () => closeSessionSoon(session),
 	};
 }
 
@@ -126,5 +130,7 @@ export async function createHermeticSession(
 		...(opts.tools ? { tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)] } : { noTools: "builtin" as const }),
 		customTools: opts.customTools ?? [],
 	});
+	// session_start (and every extension's record keeping) needs the host to bind extensions.
+	await bindSessionExtensions(session);
 	return session;
 }

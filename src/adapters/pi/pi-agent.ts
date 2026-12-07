@@ -6,6 +6,7 @@
  */
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AgentPort, AgentUsage } from "../../core/agent-port.ts";
+import { closeSession, closeSessionSoon } from "./session-lifecycle.ts";
 
 const COMPACTION_REFUSAL = /compaction|branch summar/i;
 
@@ -68,8 +69,14 @@ export class PiAgent implements AgentPort {
 		return { inputTokens: s.tokens.input, outputTokens: s.tokens.output, costUsd: s.cost };
 	}
 
+	/** Emit session_shutdown, then dispose. Await this when an extension must write its summary. */
+	async close(): Promise<void> {
+		await closeSession(this.session);
+		this.opts.onDispose?.();
+	}
+
 	dispose(): void {
-		this.session.dispose();
+		closeSessionSoon(this.session);
 		this.opts.onDispose?.();
 	}
 }

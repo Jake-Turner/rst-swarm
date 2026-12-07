@@ -1,0 +1,90 @@
+/**
+ * The RST tester extension through OUR host, not pi's CLI: createFauxAgent binds extensions
+ * (session_start) and close() emits session_shutdown before dispose. Faux model, no network.
+ * Mirrors vendor/rst/test/sdk.test.ts, which pins the same lifecycle in vendor/rst itself.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxAgent, type FauxAgent } from "../../../src/adapters/pi/hermetic-session.ts";
+import { createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
+import { waitFor } from "./faux-steps.ts";
+
+const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+const GOOD = "## Charter\nexplore x\n## Testing story\n### How good the testing was\nshallow, one probe\n## Not covered\neverything else";
+
+/** A hermetic agent whose session is an RST testing session in <tmp>/rst/<name>. */
+async function rstAgent(name: string) {
+	const dir = mkdtempSync(join(tmpdir(), `rst-host-${name}-`));
+	const rstDir = join(dir, "rst", name);
+	const agent = await createFauxAgent({
+		name,
+		tools: ["bash", ...RST_TOOLS],
+		extensionFactories: [createRstTester({ dir: rstDir, toolbox: join(dir, "rst", "toolbox") })],
+	});
+	return { agent, rstDir };
+}
+
+const file = (dir: string, name: string) => readFileSync(join(dir, name), "utf8");
+
+test("host lifecycle: session_start opens the ledger, session_shutdown writes summary.json", async () => {
+	const { agent, rstDir } = await rstAgent("t1");
+	try {
+		agent.script([
+			call("rst_mode", { mode: "T", why: "probe" }),
+			call("bash", { command: "echo hello" }),
+			call("rst_finding", { problem: "p", example: "e", oracle: "o" }),
+			call("rst_end", { narrative: GOOD }),
+			fauxAssistantMessage("done"),
+		]);
+		await agent.session.prompt("go");
+
+		// The ledger exists because createHermeticSession bound extensions (session_start fired).
+		const ledger = file(rstDir, "ledger.jsonl");
+		assert.match(ledger, /"kind":"mode","at":\d+,"mode":"T"/, "mode recorded");
+		assert.match(ledger, /"name":"bash","args":\{"command":"echo hello"\},"mode":"T"/, "tool call recorded with its mode");
+		assert.match(file(rstDir, "sheet.md"), /Oracle: o/, "the finding reached the rendered sheet");
+		assert.ok(existsSync(join(rstDir, "closed")), "rst_end accepted the sheet");
+
+		// close() emits session_shutdown, which is where the extension writes its summary.
+		await agent.close();
+		assert.ok(existsSync(join(rstDir, "summary.json")), "summary.json written on session_shutdown");
+	} finally {
+		agent.dispose();
+	}
+});
+
+test("host lifecycle: a certainty word in the narrative is not accepted (no closed)", async () => {
+	const { agent, rstDir } = await rstAgent("t2");
+	try {
+		agent.script([call("rst_end", { narrative: `${GOOD}\nThe upload works.` }), fauxAssistantMessage("done")]);
+		await agent.session.prompt("go");
+		assert.ok(existsSync(join(rstDir, "sheet.md")), "the sheet is written");
+		assert.equal(existsSync(join(rstDir, "closed")), false, "lint rejected the narrative");
+	} finally {
+		agent.dispose();
+	}
+});
+
+test("dispose() still flushes: fire-and-forget close emits session_shutdown", async () => {
+	const { agent, rstDir } = await rstAgent("t3");
+	agent.script([call("rst_mode", { mode: "S", why: "setup" }), fauxAssistantMessage("done")]);
+	await agent.session.prompt("go");
+	agent.dispose();
+	await waitFor(() => existsSync(join(rstDir, "summary.json")));
+	assert.ok(existsSync(join(rstDir, "summary.json")));
+});
+
+test("RST_TOOLS is the eight tools the extension registers", async () => {
+	const { agent } = await rstAgent("t4");
+	try {
+		const active = new Set(agent.session.getActiveToolNames());
+		for (const tool of RST_TOOLS) assert.ok(active.has(tool), `${tool} should be in the allowlist`);
+		assert.equal(RST_TOOLS.length, 8);
+	} finally {
+		agent.dispose();
+	}
+});
