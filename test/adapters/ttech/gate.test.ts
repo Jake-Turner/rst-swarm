@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Task } from "../../../src/core/board.ts";
-import { MemoryTrace } from "../../../src/core/trace.ts";
+import { MemoryTrace } from "../../core/memory-trace.ts";
 import { gateVerifier, worktreeDrift, type GateShell } from "../../../src/adapters/ttech/gate.ts";
 
 function repo() {

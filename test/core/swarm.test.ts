@@ -4,7 +4,7 @@ import type { Task } from "../../src/core/board.ts";
 import { Board } from "../../src/core/board.ts";
 import { Mailbox } from "../../src/core/mailbox.ts";
 import { runSwarm } from "../../src/core/swarm.ts";
-import { MemoryTrace } from "../../src/core/trace.ts";
+import { MemoryTrace } from "./memory-trace.ts";
 import { FakeAgent } from "./fake-agent.ts";
 
 /** A fake agent driven by a script: on each wake it can act on the mailbox/board. */

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { createFauxAgent, type FauxAgent } from "../../../src/adapters/pi/hermetic-session.ts";
+import { createFauxAgent, type FauxAgent } from "./faux-agent.ts";
 import { createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
 import { waitFor } from "./faux-steps.ts";
 

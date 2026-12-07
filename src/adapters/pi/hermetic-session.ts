@@ -6,19 +6,9 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFauxCore, InMemoryCredentialStore, type FauxResponseStep, type Model } from "@earendil-works/pi-ai";
-import {
-	createAgentSession,
-	DefaultResourceLoader,
-	ModelRuntime,
-	SessionManager,
-	SettingsManager,
-	type AgentSession,
-	type InlineExtension,
-	type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import { PiAgent } from "./pi-agent.ts";
-import { bindSessionExtensions, closeSession, closeSessionSoon } from "./session-lifecycle.ts";
+import { type Model } from "@earendil-works/pi-ai";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession, type InlineExtension, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { bindSessionExtensions } from "./session-lifecycle.ts";
 
 export interface HermeticAgentOptions {
 	name: string;
@@ -26,75 +16,12 @@ export interface HermeticAgentOptions {
 	customTools?: ToolDefinition[];
 	/** Working directory for file tools. Defaults to a fresh temp dir. */
 	cwd?: string;
-	/** Extra pi settings (merged over the hermetic defaults). */
-	settings?: Record<string, unknown>;
+	/** Extra pi settings (merged over the hermetic defaults). */ settings?: Record<string, unknown>;
 	/** Built-in tool allowlist (e.g. read, grep). Default: none. */
 	tools?: string[];
 	/** Inline extensions (lane policy, trace hooks, custom tools). User extensions stay off. */
 	extensionFactories?: InlineExtension[];
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
-}
-
-export interface FauxAgent {
-	name: string;
-	session: AgentSession;
-	/** The same agent seen through the core's AgentPort. */
-	port: PiAgent;
-	runtime: ModelRuntime;
-	model: Model<string>;
-	/** Queue scripted model responses. */
-	script(steps: FauxResponseStep[]): void;
-	/** Replace all queued responses. */
-	resetScript(steps: FauxResponseStep[]): void;
-	pending(): number;
-	calls(): number;
-	/** Emit session_shutdown, then dispose (extensions write their summaries here). */
-	close(): Promise<void>;
-	dispose(): void;
-}
-
-/** A hermetic agent backed by pi's own faux provider: no network, no spend. */
-export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxAgent> {
-	const provider = `faux-${opts.name}`;
-	const core = createFauxCore({ provider, api: `faux-api-${opts.name}` });
-	const runtime = await ModelRuntime.create({
-		credentials: new InMemoryCredentialStore(),
-		modelsPath: null,
-		allowModelNetwork: false,
-		refreshOnCreate: false,
-	});
-	runtime.registerProvider(provider, {
-		api: core.api,
-		baseUrl: "http://localhost:0",
-		apiKey: "faux-key",
-		streamSimple: core.streamSimple,
-		models: core.models.map((m) => ({
-			id: m.id,
-			name: m.name,
-			api: core.api,
-			reasoning: m.reasoning,
-			input: m.input,
-			cost: m.cost,
-			contextWindow: m.contextWindow,
-			maxTokens: m.maxTokens,
-		})),
-	});
-	const model = runtime.getModel(provider, core.models[0].id);
-	if (!model) throw new Error(`faux model not registered for ${opts.name}`);
-	const session = await createHermeticSession(opts, runtime, model);
-	return {
-		name: opts.name,
-		session,
-		port: new PiAgent(opts.name, session),
-		runtime,
-		model,
-		script: (steps) => core.appendResponses(steps),
-		resetScript: (steps) => core.setResponses(steps),
-		pending: () => core.getPendingResponseCount(),
-		calls: () => core.state.callCount,
-		close: () => closeSession(session),
-		dispose: () => closeSessionSoon(session),
-	};
 }
 
 export async function createHermeticSession(

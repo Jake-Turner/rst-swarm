@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { createFauxAgent, type FauxAgent } from "../../../src/adapters/pi/hermetic-session.ts";
+import { createFauxAgent, type FauxAgent } from "./faux-agent.ts";
 import { PiAgent } from "../../../src/adapters/pi/pi-agent.ts";
 import { gated, recording, tick, waitFor } from "./faux-steps.ts";
 

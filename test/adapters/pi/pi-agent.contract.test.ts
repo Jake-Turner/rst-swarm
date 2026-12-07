@@ -1,4 +1,4 @@
-import { createFauxAgent } from "../../../src/adapters/pi/hermetic-session.ts";
+import { createFauxAgent } from "./faux-agent.ts";
 import { agentPortContract } from "../../core/agent-port.contract.ts";
 import { gated, recording } from "./faux-steps.ts";
 
