@@ -55,3 +55,24 @@ Note: cycle 2 started seconds before H1 was merged, so its gate ran without lint
 
 - **Spec:** `runs/loop/H2a.json` (re-export `createRstTester`, fix our host lifecycle in hermetic/live sessions, trace tool results, wire testers in `build.ts`, faux tests through `createFauxAgent`).
 - **Swarm:** one pi/DeepSeek worker, budget $0.60, started 07:42.
+
+### Cycle 3 — closed
+
+- **Result:** verified first attempt, $0.039, 1.3 min (`loop/H2a-mxcypmdl`, dd3b1ff → main 1937d62).
+- **What it did:** `createRstTester` re-exported with `RST_TOOLS`; new `session-lifecycle.ts` (bind extensions after create; emit `session_shutdown` before dispose) used by hermetic sessions and `PiAgent.close()`; the lane extension now traces every tool's result (`tool_result`, first 2,000 chars); testers in `build.ts` run as rst sessions in `<run>/rst/<tester>/`, and each tester's `summary.json` lands in `outcome.json`.
+- **Slop check:** pass. Source +112 lines (near the ~100 cap), tests +90 and behavioural (ledger, sheet, `closed`, `summary.json`, lint refusal, dispose still flushes). One smell: the fire-and-forget close swallows errors.
+- **Test:** 33/33; `src/` now 1,325 of 1,600 lines.
+
+## Cycle 4 — skipped for now (TTech C8a + C2)
+
+Running H2b first, so the next TTech swarm is the first measured by the new tester record and replay. Harness spend so far: $0.05 of today's $0.19 (26%, at the §7a 25% line because TTech has run little; the share will fall as TTech cycles resume).
+
+## Cycle 5 — H2b: rst verifier with replay (harness, pi headless)
+
+- **Spec:** `runs/loop/H2b.json`. Started 07:47, budget $0.60.
+
+## Cycle 4 — refine (TTech C2 + C8a), prepared during cycle 5
+
+- **C8a refine, and a false alarm by Claude:** checking the C8 tester's claim that every adapter path classifies configuration before transient, Claude first read `findTenantIdByMandateId` and `saveMandateLink` (transient-first catch blocks) as a counter-example. Both call `this.send()`, which translates configuration errors first, so their own checks only ever see translated errors: **the tester was right**. C8a is test-only: pin the precedence at `send()` and prove the test fails with the two lines swapped.
+- **C2 refine:** applied the critic's correction: no `role` parameter (staff on special-category tenants are refused by the route, ADR 0080 D4); `undefined` profile → minimal; `firstNameToken` defined for empty names; schema objects `.strict()` so extra keys fail.
+- Tasks: `runs/loop/cycle4-tasks.json`. Runs after H2b merges, so the testers use the new rst record and replay.
