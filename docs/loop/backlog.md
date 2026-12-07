@@ -24,9 +24,11 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 |---|---|---|---|
 | C5 | IPv6 /48 masking | done (overnight); `swarm/C5-mxcjpmmu` passes gate + full lint | report §2 |
 | C6 | Presign expiry 300 s | done (overnight) | report §2 |
+| C6b | D2: drop the adapter `?? 900` fallback (caller must pass expiry); document uploads (ADR 0051) to 300 s | ready (needs refine) | unit tests + lint |
+| C10 | D3: ADR 0059 D9 example: label `/tenants/<id>/audio/…` as the S3 key, add the client URL | ready (doc only) | — |
 | C1 | ADR 0059 AC7: audio passes the edge rewrite | done (cycle 2): `swarm/C1-mxcwi29a`, `baseline/C1-mxcwi29c` ready for human | edge-rewrite-parity test + lint |
 | C8 | Pin DynamoDB error classification (ADR 0011) | done (cycle 2): `swarm/C8-mxcwi2k0` ready for human | new unit test + lint |
-| C2b | `projectInquiry` totality: decide fail-closed behaviour for malformed rows (empty id, unknown status, bad date) and the UTF-16 preview split; candidate fixes in `runs/loop/cycle4-C2-uncommitted.patch` | blocked-on-human (D4) | probe `totality.probe.ts` |
+| C2b | `projectInquiry` totality: decide fail-closed behaviour for malformed rows (empty id, unknown status, bad date) and the UTF-16 preview split; candidate fixes in `runs/loop/cycle4-C2-uncommitted.patch` | ready (D4 decided: minimal row) | probe `totality.probe.ts` |
 | C8a | Pin configuration-before-transient precedence (ADR 0011 §8.2) | done (cycle 4): `swarm/C8a-mxcyta17` incl. ungated 2nd commit; mutant-checked | new unit test fails on main + lint |
 | C2 | ADR 0080 `projectInquiry` projection | done (cycle 4): `swarm/C2-mxcyt9qe`, `baseline/C2-mxcyt9qu`; totality finding open (C2b) | new unit test + arch check + lint |
 | C3 | ADR 0080 HMAC cursor codec | needs refine (critic: R5 mock parity, test path) | arch check + lint |
@@ -38,7 +40,7 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 
 | id | decision | raised by |
 |---|---|---|
-| D1 | C5: should already-suffixed input (`198.51.100.7/32`) be re-masked? Only `swarm/C5-mxcjpmmu` does. | round-1 tester |
-| D4 | C2: should `projectInquiry` fail closed (minimal row or skip) on malformed stored rows, or throw? ADR 0080 §7 lists only 400/401/403/429/503 | cycle-4 tester-1 |
-| D3 | ADR 0059 D9's example `/tenants/<id>/audio/…` is the S3 key, not the client URI; fix the ADR text? | cycle-2 tester |
-| D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? | round-2 tester |
+| D1 | C5: should already-suffixed input (`198.51.100.7/32`) be re-masked? Only `swarm/C5-mxcjpmmu` does. **Decided 2026-12-07: re-mask.** Take `swarm/C5-mxcjpmmu`'s behaviour. | round-1 tester |
+| D4 | C2: should `projectInquiry` fail closed (minimal row or skip) on malformed stored rows, or throw? ADR 0080 §7 lists only 400/401/403/429/503 **Decided 2026-12-07: minimal row** (log and alert; never hide an enquiry). Unblocks C2b. | cycle-4 tester-1 |
+| D3 | ADR 0059 D9's example `/tenants/<id>/audio/…` is the S3 key, not the client URI; fix the ADR text? **Decided 2026-12-07: fix the ADR text** (label the S3 key, add the client URL). Task C10. | cycle-2 tester |
+| D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? **Decided 2026-12-07: drop `?? 900`; document uploads also 300 s.** Task C6b. | round-2 tester |
