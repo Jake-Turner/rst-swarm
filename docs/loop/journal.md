@@ -42,3 +42,16 @@ Note: cycle 2 started seconds before H1 was merged, so its gate ran without lint
   - C8: `AccessDeniedException` with a 500 status is classed as **both** transient and configuration; only the adapter's check order keeps it right, and no test pins that order. `TransactionCanceledException` is in neither set. **Claude replayed both claims in the sandbox: reproduced** (`true true`, `false false`).
 - **Reflect:** with good specs, value sits with the testers, and their claims held up when replayed. Ready for human: all three branches. New backlog items: C8a (pin config-before-transient precedence, ADR 0011 §8.2), D3 (ADR 0059 D9 example URI).
 - **Spend so far today:** $0.152 of $10.
+
+## Interlude — design decisions and rst (07:00–07:40, Claude)
+
+- **Good-enough limit (design §7a):** only H1–H4, then freeze for M2; `src/` cap 1,600 lines; harness ≤ 25% of spend; slop check on every worker diff. User: "I don't want ensloppification… the harness needs to be good enough".
+- **MCP orchestrator adapter dropped** for files on disk (design §3.0). User: "Surely text files on disk can do a better job".
+- **H2 rebuilt on the user's rst-tester** (gitlab `jake.turner94/rst`, vendored at `vendor/rst`, `RST_PIN`). User: "I'd like the testing we do to be very well documented, data gathered wherever we can". H2 split into H2a (testers run as rst sessions; tool outputs traced) and H2b (verifier: rst sheet re-lint + replay of cited commands, `replay.json`).
+- **rst updated for pi 1.8 (Claude, by hand, local branch `pi-1.8`, 802f25e, not pushed).** Unchanged rst already typechecked against 1.8.0 and passed its 49 unit tests. The real gap was SDK embedding: in the 1.8 SDK, `session_start` fires only after `session.bindExtensions({})`, and `session_shutdown` only when the host emits it, so the ledger never opened and `summary.json` was never written. Added `createRstTester(options)`, `PI_BIN`/`RST_MODEL`, peer deps on ^1.8.0, and `test/sdk.test.ts` (3 faux tests; 52/52 pass). The harness has the same lifecycle gap; H2a fixes it.
+- **Obstacle:** the Claude Code auto-mode classifier returned no verdict on most shell commands for about 30 minutes; work continued with file edits only.
+
+## Cycle 3 — H2a: testers as rst sessions (harness, pi headless)
+
+- **Spec:** `runs/loop/H2a.json` (re-export `createRstTester`, fix our host lifecycle in hermetic/live sessions, trace tool results, wire testers in `build.ts`, faux tests through `createFauxAgent`).
+- **Swarm:** one pi/DeepSeek worker, budget $0.60, started 07:42.
