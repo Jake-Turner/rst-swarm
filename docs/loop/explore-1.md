@@ -57,3 +57,6 @@ Each tester recorded more findings: read every findings.md in full. Their probes
 
 ### Tally
 4 of 4 claims confirmed: 3 defects (tenancy, money, golive) and 1 product question (visitor). The condition for the $3 explore budget is met.
+
+## Filed
+Written as tasks T1–T4 in TTech: `docs/plans/2026-12-07-explore-1-findings-fixes.md` on local branch `bugs/explore-1` (4bc42dac, worktree `runs/ttech/wt/bugs-explore-1`). Not pushed (no remote).
