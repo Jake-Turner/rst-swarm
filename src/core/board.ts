@@ -1,0 +1,119 @@
+/**
+ * Task board (§3.3). Claims are atomic; a claim is refused while the claimant has unread
+ * mail. A "done" report is a hypothesis (P3): the Verifier port decides, not the worker.
+ */
+import type { TraceSink } from "./trace.ts";
+
+export type TaskStatus = "open" | "claimed" | "verified" | "failed";
+
+export interface Report {
+	by: string;
+	status: "done" | "blocked";
+	summary: string;
+	evidence: string;
+	at: number;
+	verdict?: { ok: boolean; detail: string };
+}
+
+export interface Task {
+	id: string;
+	kind: string;
+	title: string;
+	spec: string;
+	status: TaskStatus;
+	/** Only these agents may claim it (empty = anyone). */
+	eligible: string[];
+	/** Task ids that must be verified before this one can be claimed. */
+	after: string[];
+	owner?: string;
+	reports: Report[];
+	maxAttempts: number;
+	meta: Record<string, unknown>;
+}
+
+export interface Verifier {
+	verify(task: Task, report: Report): Promise<{ ok: boolean; detail: string }>;
+}
+
+export class Board {
+	private readonly tasks = new Map<string, Task>();
+	private readonly listeners = new Set<() => void>();
+	private readonly trace: TraceSink;
+	private readonly verifiers: Record<string, Verifier>;
+	private readonly unreadOf: (agent: string) => number;
+
+	constructor(trace: TraceSink, verifiers: Record<string, Verifier>, unreadOf: (agent: string) => number) {
+		this.trace = trace;
+		this.verifiers = verifiers;
+		this.unreadOf = unreadOf;
+	}
+
+	onChange(listener: () => void) {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+	private changed() {
+		for (const l of this.listeners) l();
+	}
+
+	create(t: Partial<Task> & Pick<Task, "id" | "kind" | "title" | "spec">): Task {
+		if (this.tasks.has(t.id)) throw new Error(`task ${t.id} exists`);
+		const task: Task = { status: "open", eligible: [], after: [], reports: [], maxAttempts: 3, meta: {}, ...t };
+		this.tasks.set(task.id, task);
+		this.trace.write({ kind: "task_created", id: task.id, taskKind: task.kind, title: task.title });
+		this.changed();
+		return task;
+	}
+
+	get(id: string) {
+		return this.tasks.get(id);
+	}
+	list(): Task[] {
+		return [...this.tasks.values()];
+	}
+
+	claimable(agent: string): Task[] {
+		return this.list().filter(
+			(t) =>
+				t.status === "open" &&
+				(t.eligible.length === 0 || t.eligible.includes(agent)) &&
+				t.after.every((id) => this.tasks.get(id)?.status === "verified"),
+		);
+	}
+
+	claim(id: string, agent: string): Task {
+		const t = this.tasks.get(id);
+		if (!t) throw new Error(`no task ${id}`);
+		if (this.unreadOf(agent) > 0) throw new Error(`you have ${this.unreadOf(agent)} unread messages; read them before claiming`);
+		if (!this.claimable(agent).includes(t)) throw new Error(`task ${id} is not claimable by you (status ${t.status})`);
+		t.status = "claimed";
+		t.owner = agent;
+		this.trace.write({ kind: "claim", id, by: agent });
+		this.changed();
+		return t;
+	}
+
+	async report(id: string, agent: string, r: Omit<Report, "by" | "at" | "verdict">): Promise<Report> {
+		const t = this.tasks.get(id);
+		if (!t) throw new Error(`no task ${id}`);
+		if (t.owner !== agent || t.status !== "claimed") throw new Error(`task ${id} is not claimed by you`);
+		const report: Report = { ...r, by: agent, at: Date.now() };
+		t.reports.push(report);
+		if (r.status === "blocked") {
+			report.verdict = { ok: false, detail: "reported blocked" };
+		} else {
+			const v = this.verifiers[t.kind];
+			report.verdict = v ? await v.verify(t, report) : { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };
+		}
+		const attempts = t.reports.length;
+		if (report.verdict.ok) t.status = "verified";
+		else if (r.status === "blocked" || attempts >= t.maxAttempts) t.status = "failed";
+		this.trace.write({ kind: "report", id, by: agent, status: r.status, summary: r.summary, evidence: r.evidence, verdict: report.verdict, taskStatus: t.status });
+		this.changed();
+		return report;
+	}
+
+	allSettled(): boolean {
+		return this.list().every((t) => t.status === "verified" || t.status === "failed" || (t.status === "open" && t.after.some((id) => this.tasks.get(id)?.status === "failed")));
+	}
+}

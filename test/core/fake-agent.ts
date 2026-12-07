@@ -8,7 +8,7 @@ export class FakeAgent implements AgentPort {
 	private listeners = new Set<(i: { aborted: boolean }) => void>();
 	private hold?: { gate: Promise<void>; entered: () => void };
 	private abortRun?: () => void;
-	private tokens = 0;
+	protected tokens = 0;
 
 	readonly name: string;
 

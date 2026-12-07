@@ -1,0 +1,128 @@
+/**
+ * The run loop. Wakes idle agents when they have unread mail or claimable work (the
+ * notice goes in the prompt text itself: R1), enforces budget and deadline, and ends
+ * when the board settles, the swarm goes quiet, or a limit is hit (P4).
+ */
+import type { AgentPort, AgentUsage } from "./agent-port.ts";
+import type { Board } from "./board.ts";
+import type { Mailbox } from "./mailbox.ts";
+import type { TraceSink } from "./trace.ts";
+
+export interface SwarmOptions {
+	agents: AgentPort[];
+	mailbox: Mailbox;
+	board: Board;
+	trace: TraceSink;
+	briefs: Record<string, string>;
+	budgetUsd: number;
+	deadlineMs: number;
+	/** Wakes with no new mail allowed per agent (guards against nudge loops). */
+	maxNudges?: number;
+	tickMs?: number;
+	quietMs?: number;
+	done?: () => boolean;
+	/** Extra status appended to every notice (e.g. the board view). */
+	describe?: (agent: string) => string;
+}
+
+export type StopReason = "done" | "budget" | "deadline" | "quiescent";
+
+export interface SwarmOutcome {
+	reason: StopReason;
+	costUsd: number;
+	durationMs: number;
+	perAgent: Record<string, AgentUsage>;
+	errors: string[];
+}
+
+export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
+	const start = Date.now();
+	const maxNudges = o.maxNudges ?? 6;
+	const nudges = new Map(o.agents.map((a) => [a.name, 0]));
+	const byName = new Map(o.agents.map((a) => [a.name, a]));
+	const errors: string[] = [];
+	let stopping = false;
+	let quietSince: number | undefined;
+	const inFlight = new Set<string>();
+	const done = o.done ?? (() => o.board.allSettled() && o.mailbox.totalUnread() === 0);
+	const cost = () => o.agents.reduce((s, a) => s + a.usage().costUsd, 0);
+
+	const notice = (name: string): string | undefined => {
+		const unread = o.mailbox.unread(name);
+		const claimable = o.board.claimable(name);
+		const mine = o.board.list().filter((t) => t.owner === name && t.status === "claimed");
+		if (unread === 0 && claimable.length === 0 && mine.length === 0) return undefined;
+		if (unread === 0) {
+			const n = nudges.get(name)! + 1;
+			nudges.set(name, n);
+			if (n > maxNudges) return undefined;
+		}
+		const lines = [`[harness] Unread messages: ${unread}${unread ? " (call read_messages)" : ""}.`];
+		if (mine.length) lines.push(`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : ""}`).join("; ")}.`);
+		if (claimable.length) lines.push(`Claimable tasks: ${claimable.map((t) => `${t.id} "${t.title}"`).join("; ")}.`);
+		const extra = o.describe?.(name);
+		if (extra) lines.push(extra);
+		return lines.join("\n");
+	};
+
+	const wake = (agent: AgentPort, text: string, kind: string) => {
+		o.trace.write({ kind: "wake", agent: agent.name, why: kind, text });
+		inFlight.add(agent.name);
+		agent
+			.wake(text)
+			.catch((e: Error) => {
+				errors.push(`${agent.name}: ${e.message}`);
+				o.trace.write({ kind: "error", agent: agent.name, error: e.message });
+			})
+			.finally(() => {
+				inFlight.delete(agent.name);
+				setTimeout(() => schedule(agent.name), 0);
+			});
+	};
+
+	const schedule = (name: string) => {
+		if (stopping) return;
+		const agent = byName.get(name);
+		if (!agent || agent.isBusy() || inFlight.has(name)) return;
+		const text = notice(name);
+		if (text) wake(agent, text, "notice");
+	};
+
+	return await new Promise<SwarmOutcome>((resolve) => {
+		const unsubs: Array<() => void> = [];
+		const finish = async (reason: StopReason) => {
+			if (stopping) return;
+			stopping = true;
+			clearInterval(timer);
+			for (const u of unsubs) u();
+			await Promise.all(o.agents.map((a) => a.stop().catch(() => ({ discarded: [] }))));
+			const perAgent = Object.fromEntries(o.agents.map((a) => [a.name, a.usage()]));
+			const outcome: SwarmOutcome = { reason, costUsd: cost(), durationMs: Date.now() - start, perAgent, errors };
+			o.trace.write({ kind: "swarm_end", ...outcome });
+			resolve(outcome);
+		};
+		for (const a of o.agents) unsubs.push(a.onSettled(() => setTimeout(() => schedule(a.name), 0)));
+		unsubs.push(o.mailbox.onDelivered((to) => {
+			nudges.set(to, 0);
+			setTimeout(() => schedule(to), 0);
+		}));
+		unsubs.push(o.board.onChange(() => setTimeout(() => o.agents.forEach((a) => schedule(a.name)), 0)));
+		const timer = setInterval(() => {
+			if (stopping) return;
+			if (cost() >= o.budgetUsd) return void finish("budget");
+			if (Date.now() - start >= o.deadlineMs) return void finish("deadline");
+			if (done()) return void finish("done");
+			const quiet = inFlight.size === 0 && o.agents.every((a) => !a.isBusy()) && o.mailbox.totalUnread() === 0;
+			if (!quiet) quietSince = undefined;
+			else {
+				quietSince ??= Date.now();
+				if (Date.now() - quietSince >= (o.quietMs ?? 3000)) {
+					o.agents.forEach((a) => schedule(a.name));
+					if (inFlight.size === 0) return void finish("quiescent");
+				}
+			}
+		}, o.tickMs ?? 1000);
+		o.trace.write({ kind: "swarm_start", agents: o.agents.map((a) => a.name), budgetUsd: o.budgetUsd, deadlineMs: o.deadlineMs });
+		for (const a of o.agents) wake(a, o.briefs[a.name] ?? "Start.", "brief");
+	});
+}
