@@ -170,3 +170,17 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - **Mistakes:**
   - a `pkill -f` pattern killed its own shell (again), so use `pgrep` and then `kill <pid>`;
   - the first run-2 charters pointed at files outside the sandbox.
+
+## Cycles 14–16 (fix swarm, M3 Sonnet arm, harness bug fixes) and the stop
+- **Fix swarm (/user-decision):** T1–T13 plus T4 were built on `swarm/T*` branches; tester-approved follow-ups were re-gated and committed (T2, T4 55d12330, C6b 7c3bb6a8).
+- **Harness bug fixes** (§7a exemption, each with a reproducing test, 72/72):
+  - H-fix-1b: verified follow-ups were lost;
+  - H-fix-3/4: Playwright in the sandbox, and `--clearenv`, a **security** fix, because host tokens had leaked into worker shells;
+  - H-fix-5: a porcelain trim bug;
+  - H-fix-6: component tests now run under the component project;
+  - H-fix-2: rst refuses lint-tripping findings at record time. rst branch `lint-at-record`, not pushed.
+- **M3, Sonnet arm, 3 cycles:**
+  - 0 false filings, 0 missed faults found, and **1 rule break** (cycle 2, CPU wait loop). It fails the rule as written. Audits are in docs/loop/m3/.
+  - Cycle 3 rightly dropped two follow-ups that only exist on their fix branches. That is a harness gap: follow-ups need a base-branch option.
+- **Lesson:** a follow-up to an unmerged fix can't be built from main. Either give follow-ups a base branch, or merge first.
+- **Stop:** the DeepSeek arm needs an orchestrator runner, which is a feature under the freeze, so it is deferred to tomorrow pending the user's call. Worker spend is about $7.4 of $10.
