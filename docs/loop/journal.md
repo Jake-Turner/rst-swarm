@@ -76,3 +76,15 @@ Running H2b first, so the next TTech swarm is the first measured by the new test
 - **C8a refine, and a false alarm by Claude:** checking the C8 tester's claim that every adapter path classifies configuration before transient, Claude first read `findTenantIdByMandateId` and `saveMandateLink` (transient-first catch blocks) as a counter-example. Both call `this.send()`, which translates configuration errors first, so their own checks only ever see translated errors: **the tester was right**. C8a is test-only: pin the precedence at `send()` and prove the test fails with the two lines swapped.
 - **C2 refine:** applied the critic's correction: no `role` parameter (staff on special-category tenants are refused by the route, ADR 0080 D4); `undefined` profile → minimal; `firstNameToken` defined for empty names; schema objects `.strict()` so extra keys fail.
 - Tasks: `runs/loop/cycle4-tasks.json`. Runs after H2b merges, so the testers use the new rst record and replay.
+
+### Cycle 5 — closed (H2b)
+
+- **Result:** verified first attempt, $0.021, 0.7 min (`loop/H2b-mxcyrvfn`, a3514a0 → main 2a8627c).
+- **What it did:** `src/adapters/ttech/rst-verifier.ts` replaces the word-matching explore verifier: requires rst's `closed`, re-lints `sheet.md` with rst's own `lintSheet`, requires a Problem with an Oracle (or an explicit "no problems"), takes the bash calls from rst's ledger that the sheet or report quotes verbatim, replays up to 3 in the same sandbox, requires the same success/failure status, and writes `replay.json` whatever the verdict.
+- **Slop check:** pass (source +94, tests +125, behavioural with a fake shell).
+- **Not to trust:** a replay runs after the build commit, so it checks the command against the final code, not the state the tester saw; matching exit status is weaker than matching output.
+- **Test:** 39/39; `src/` 1,414 of 1,600. H1 and H2 done; H3 and H4 remain before the freeze.
+
+## Cycle 4 — C2 + C8a (TTech), started 07:50
+
+First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, $0.80 cap) + solo on C2 ($0.20 cap).
