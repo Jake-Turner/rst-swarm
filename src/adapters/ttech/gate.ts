@@ -1,0 +1,57 @@
+/**
+ * Verifier for TTech build tasks. The worker's claim is only a hypothesis (P3): this stages
+ * the worktree, requires a diff that includes a unit test, runs the repo's own pre-commit gate
+ * (--check-only) and the unit tests related to the change, all inside the sandbox, and commits
+ * to the task branch only if everything passes.
+ */
+import { execFileSync, execSync } from "node:child_process";
+import type { Report, Task, Verifier } from "../../core/board.ts";
+import type { TraceSink } from "../../core/trace.ts";
+import { sandboxCommand } from "../sandbox/bwrap.ts";
+
+export const TTECH_ROOT = "/home/esp/projects/harness/runs/ttech";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+function sh(cwd: string, command: string, timeoutMs = 20 * 60_000): { ok: boolean; out: string } {
+	try {
+		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "pipe"] });
+		return { ok: true, out };
+	} catch (e) {
+		const err = e as { stdout?: string; stderr?: string; message: string };
+		return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
+	}
+}
+
+const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
+
+export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string): Verifier {
+	return {
+		async verify(task: Task, report: Report) {
+			const wt = worktreeOf(task);
+			git(wt, "add", "-A");
+			const files = git(wt, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
+			const stat = git(wt, "diff", "--cached", "--shortstat");
+			trace.write({ kind: "gate_start", id: task.id, files, stat });
+			if (!files.length) return { ok: false, detail: "no changes staged: nothing to verify" };
+			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
+			if (!tests.length) return { ok: false, detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}` };
+			const pre = sh(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
+			if (!pre.ok) return { ok: false, detail: `pre-commit gate FAILED:\n${tail(pre.out)}` };
+			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
+			const unit = sh(wt, `npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`);
+			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
+			git(wt, "commit", "-q", "--no-verify", "-m", `${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`);
+			const sha = git(wt, "rev-parse", "--short", "HEAD");
+			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
+			return { ok: true, detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}` };
+		},
+	};
+}
+
+export function makeWorktree(name: string): string {
+	const wt = `${TTECH_ROOT}/wt/${name}`;
+	git(`${TTECH_ROOT}/clone`, "worktree", "add", "-q", "-b", name, wt, "main");
+	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/node_modules`, `${wt}/node_modules`]);
+	return wt;
+}
