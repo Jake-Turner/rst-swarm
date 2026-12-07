@@ -148,3 +148,13 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
   - TTech: $0.492. Total: $0.849.
   - Harness share: **42% of spend so far**, against the 25% rule. Two rejected H4 attempts did it. H5 spend is all TTech, so the share falls while the campaign runs.
 - **M2 rule pre-registered** in `docs/loop/m2-decision.md` before any H5 run. H5 task: C3 cursor codec, refined by Claude.
+
+## Interlude — the user's go-aheads (09:10)
+
+- **Size cap:** the user accepted 2,150 formatted lines (design §7a).
+- **rst pi-1.8:** pushed to GitLab as a branch; merge request jake.turner94/rst!1. Not merged.
+- **Dotfiles (not harness work, no worker spend):**
+  - The `rst` skill was imported from the Windows PC: dotfiles!3. Its support folder `~/.agents/rst` was copied to this machine only and kept out of git.
+  - A translator fix for "write_to_file" in prose: dotfiles!4.
+- **CPU:** H5 processes run at nice 19. The solo series was stopped after its run 4, and series now run one at a time (see m2-decision.md, Deviations).
+- **Still open:** D1–D4 are product questions with alternatives, so a "yes" does not answer them.

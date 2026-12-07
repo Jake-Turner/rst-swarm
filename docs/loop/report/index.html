@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness loop day report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap">
+<style>
+/* VOICE work report for the person who set the loop going: plain, honest, numbers first
+   IDEA an atlas plate of one working day: strips on one shared time axis
+   PICTURE money spent through the day as a stepped mass, each step a piece of work, coloured by kind
+   COLOUR deep sea ground in both themes, sky for product (TTech) work, white for harness work, pink for what went wrong
+   TYPE Hanken Grotesk 300 very large for the finding, Hanken Grotesk for text
+   LAYOUT finding and four figures across the top, the spend plate full width below; then horizontal bands */
+:root{color-scheme:dark;--bg:#0a2540;--panel:#0f3050;--line:#2a4d6e;--ink:#f3f8fc;--soft:#b9cde0;--sky:#8fd3ff;--pink:#ff5c8a;--white:#ffffff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.band+.band{border-top:1px solid var(--line)}
+h1{font-weight:300;font-size:clamp(32px,4.6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:24ch}
+h2{font-weight:600;font-size:clamp(22px,2.4vw,28px);line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;text-wrap:balance}
+p{margin:0 0 12px;max-width:68ch;color:var(--soft)}
+p strong,li strong{color:var(--ink)}
+.lede{font-size:17px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:0;margin:22px 0 8px;border-top:1px solid var(--line)}
+.figs div{padding:12px 16px 4px 0}
+.figs b{display:block;font-weight:300;font-size:clamp(30px,3.6vw,44px);line-height:1.1;white-space:nowrap}
+.figs span{font-size:14px;color:var(--soft)}
+.fig{position:relative;min-height:360px;margin-top:10px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:14px "Hanken Grotesk",sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--soft);margin-top:8px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.note{font-size:13px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px)}
+.route{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;margin:18px 0 6px;counter-reset:s}
+.route div{position:relative;padding:14px 12px 12px;border-top:6px solid var(--sky);background:var(--panel)}
+.route div+div{border-left:1px solid var(--bg)}
+.route div.w{border-top-color:var(--white)}
+.route b{display:block;font-size:17px}
+.route small{display:block;font-size:13px;color:var(--soft);line-height:1.4;margin-top:4px}
+.route em{font-style:normal;font-size:13px;color:var(--sky)}
+.route div.w em{color:var(--white)}
+.bars{margin:10px 0 4px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;align-items:center;gap:10px;margin:8px 0}
+.bar span{font-size:15px}
+.bar div{height:26px;background:var(--panel)}
+.bar div i{display:block;height:100%}
+.bar b{font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+ul{margin:0;padding-left:1.1em;max-width:70ch}
+li{margin:0 0 10px;color:var(--soft)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;font-size:14px;color:var(--soft);border-bottom:1px solid var(--line);padding:8px 12px 8px 0}
+td{border-bottom:1px solid var(--line);padding:10px 12px 10px 0;vertical-align:top;color:var(--soft)}
+td:first-child{color:var(--ink);font-weight:600}
+td.bad{color:var(--pink)}
+.meter{height:22px;background:var(--panel);position:relative;margin:6px 0 4px}
+.meter i{position:absolute;inset:0 auto 0 0;background:var(--white)}
+.meter u{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--pink)}
+.mlab{display:flex;justify-content:space-between;font-size:14px;color:var(--soft);gap:10px;flex-wrap:wrap}
+.runs{display:grid;grid-template-columns:8em minmax(0,1fr);gap:14px 16px;align-items:center;margin:14px 0}
+.runs span{font-size:15px}
+.dots{display:flex;gap:10px;flex-wrap:wrap}
+.dot{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:15px;font-weight:700;color:var(--bg)}
+.dot.ok{background:var(--sky);border-color:var(--sky)}
+.dot.run{border-color:var(--sky);border-style:dashed;animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.dot.run{animation:none}}
+.ask{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:14px;margin-top:14px}
+.ask div{background:var(--panel);padding:14px 16px;border-left:3px solid var(--pink)}
+.ask b{display:block;margin-bottom:4px}
+.ask p{font-size:15px;margin:0}
+code{font-size:14px;color:var(--sky);overflow-wrap:anywhere}
+@media(max-width:860px){.route{grid-template-columns:repeat(3,minmax(0,1fr))}.route div:nth-child(4){border-left:0}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.route{grid-template-columns:minmax(0,1fr)}.route div+div{border-left:0;border-top-width:4px}.fig{min-height:300px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--soft);font-weight:400;flex:none;width:6.5em}.bar{grid-template-columns:5.5em minmax(0,1fr) 4em}}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<h1>Day one of the loop: the harness is finished and frozen, and the experiment that picks solo or swarm is running</h1>
+<p class="lede">Since 06:40 Claude and cheap DeepSeek workers have run eleven cycles: harness improvements on odd cycles, real TTech tasks on even ones. About <strong>$1.00 of the $10 day budget</strong> is spent. Every change was checked by a gate (types, lint and tests) and then reviewed again by Claude.</p>
+<div class="figs">
+<div><b>$1.00</b><span>spent of $10 by 08:56</span></div>
+<div><b>8 of 10</b><span>harness changes merged; 2 rejected</span></div>
+<div><b>6</b><span>TTech branches ready for your review</span></div>
+<div><b>66</b><span>harness tests, all passing</span></div>
+</div>
+<div class="fig" id="spend" role="img" aria-label="Cumulative spend through the day, stepping up at each piece of work"><svg id="s"></svg></div>
+<div class="key"><span><i style="background:var(--sky)"></i>TTech work (the product)</span><span><i style="background:var(--white)"></i>Harness work (the tool)</span><span><i style="background:var(--pink)"></i>Rejected attempts</span></div>
+<p class="note">Times are when each run finished, to within a few minutes. The 07:00 to 07:40 gap is design work and the rst upgrade, which cost no worker spend.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Each cycle runs the same six steps, and the cheap model only does one of them</h2>
+<div class="route">
+<div class="w"><b>Pick up</b><small>Take the next item from the backlog.</small><em>Claude</em></div>
+<div class="w"><b>Refine</b><small>Turn it into a tight spec: files, tests, acceptance.</small><em>Claude</em></div>
+<div class="w"><b>Document</b><small>Write the plan into the journal before running it.</small><em>Claude</em></div>
+<div><b>Swarm</b><small>DeepSeek builders write the code; testers probe it.</small><em>DeepSeek workers</em></div>
+<div class="w"><b>Test</b><small>Re-run the checks, break the code on purpose, replay a tester's claim.</small><em>Claude</em></div>
+<div class="w"><b>Reflect</b><small>Journal, backlog, a local commit. Nothing is pushed.</small><em>Claude</em></div>
+</div>
+<p>DeepSeek's report that it is "done" is treated as a guess. Only the gate can close a task, and Claude then checks the gate: in cycle 4 it caught builders who kept editing after their work had passed.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap cols">
+<div>
+<h2>A swarm costs about twelve times more per working build, and the testers are why</h2>
+<p>On the same tasks a single worker and a swarm (builder plus tester) both got every build through the gate. Their code was nearly the same. The extra money buys the testers.</p>
+<div class="bars" id="cost"></div>
+<p class="note">Cost per build that passed the gate, from today's four earlier runs (2 solo, 2 swarm). Too few runs to be sure, which is what H5 below is for.</p>
+<div class="bars" id="share"></div>
+</div>
+<div>
+<h2>What the testers found that the gate could not</h2>
+<ul>
+<li><strong>A projection that says it never fails does fail:</strong> <code>projectInquiry</code> throws on an empty id, an unknown status, a bad date or a missing message. Claude reran it and got the same result. Your call (D4).</li>
+<li><strong>An error counted twice:</strong> an access-denied error with a 500 status is classed as both temporary and a configuration fault, and only the order of two checks keeps it right. A test now pins that order, and breaking it on purpose fails 3 of 5 tests.</li>
+<li><strong>An ADR example that misleads:</strong> ADR 0059's example address is the storage key, not the address a client uses (D3).</li>
+<li><strong>A test that covered one path of two:</strong> the precedence test missed <code>sendEnrolment()</code>. The wider test now covers both.</li>
+</ul>
+<p>Every tester session is recorded with rst: time spent per activity, every command run, each finding with its example and how it was spotted. A tester's report is accepted only if its quoted commands run again.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Four problems in the harness, each found in real runs and fixed</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Problem</th><th>How it showed up</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td>Tester replay too strict</td><td class="bad">All 6 tester reports in cycle 4 rejected, though every claim was true</td><td>A quoted line inside a longer command now counts. Recheck: 0 false rejections.</td></tr>
+<tr><td>Builders editing after passing</td><td class="bad">One commit and one set of changes nobody had checked</td><td>Each result now records anything changed after the gate. Builders are told to stop.</td></tr>
+<tr><td>Replays wasted on <code>cd</code></td><td>A bare directory change took one of three replay slots</td><td>Navigation commands no longer count as evidence.</td></tr>
+<tr><td>Size limit gamed</td><td class="bad">A worker crammed several statements per line to fit under 1,600 lines</td><td>Code is now auto-formatted, and the limit is counted on formatted code.</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap cols">
+<div>
+<h2>The harness has stopped growing on purpose</h2>
+<p>You asked for no "ensloppification", so the harness has a hard limit. Only the four planned improvements were allowed, and they are all in. From here, a change needs evidence from a real run.</p>
+<div class="mlab"><span>Source size</span><span>2,113 of 2,150 lines</span></div>
+<div class="meter"><i style="width:98.3%"></i><u style="left:100%"></u></div>
+<div class="mlab" style="margin-top:16px"><span>Harness share of spend</span><span>42%, the rule is 25%</span></div>
+<div class="meter"><i style="width:42%;background:var(--pink)"></i><u style="left:25%"></u></div>
+<p class="note">Over the line because two attempts at H4 were rejected. All spend from here is TTech, so the share falls as the experiment runs.</p>
+</div>
+<div>
+<h2>Running now: five runs each of solo, best-of-3 and swarm</h2>
+<p>All runs get the same TTech task, a signed page cursor for the enquiry inbox. The rule that picks the winner was written <strong>before</strong> the first run, so the result can't move it.</p>
+<div class="runs" id="runs"></div>
+<p class="note">Filled: passed the gate. Dashed: running now. Best-of run 1 had 3 of 3 workers pass, cost $0.077 and took 25 minutes. Solo runs cost $0.02 to $0.03 each.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Waiting on you</h2>
+<div class="ask">
+<div><b>Six TTech branches to review</b><p>C1 (swarm and solo), C8, C2 (swarm and solo), C8a. All are local in the TTech clone, which has no remote.</p></div>
+<div><b>Four product questions, D1 to D4</b><p>For example D4: should a malformed stored enquiry be skipped or shown as a minimal row instead of failing the whole page? In <code>docs/loop/backlog.md</code>.</p></div>
+<div><b>The new size limit</b><p>2,150 formatted lines replaced 1,600 raw lines. It is the same code counted fairly, plus room for H4. Veto it if you disagree.</p></div>
+<div><b>rst on pi 1.8</b><p>Your rst repo is updated on a local branch <code>pi-1.8</code> and not pushed. Say if you want it pushed to GitLab.</p></div>
+</div>
+</div>
+</section>
+
+<script>
+{
+const ev=[
+["06:42",.011,"h","H1"],["06:46",.141,"t","C1 + C8"],["07:44",.039,"h","H2a"],["07:47",.021,"h","H2b"],
+["07:55",.351,"t","C2 + C8a"],["08:06",.027,"h","H2c"],["08:16",.014,"h","H2d"],["08:18",.032,"h","H3"],
+["08:20",.029,"h","H3b"],["08:22",.043,"x","H4 try 1"],["08:26",.107,"x","H4 try 2"],["08:29",.034,"h","H4"],
+["08:40",.019,"t","solo"],["08:51",.023,"t","solo"],["08:56",.030,"t","solo"],["08:56",.077,"t","best-of"]];
+const notes=[["06:46","Cycle 2: first real tasks"],["07:55","Cycle 4: testers with rst"],["08:26","Harness changes, then freeze"],["08:56","Experiment"]];
+const col={t:"var(--sky)",h:"var(--white)",x:"var(--pink)"};
+const mins=t=>{const[a,b]=t.split(":");return a*60+ +b};
+const t0=mins("06:30"),t1=mins("09:05");
+const s=document.getElementById("s");
+const draw=()=>{
+const W=s.clientWidth,H=s.clientHeight,L=W<520?44:56,R=W<520?16:28,T=34,B=34;
+const x=t=>L+(mins(t)-t0)/(t1-t0)*(W-L-R),y=v=>H-B-v/1.05*(H-T-B);
+let c=0,area=`M${x("06:30")},${y(0)}`,rises="";
+for(const[t,v,k]of ev){const X=x(t);area+=`L${X},${y(c)}`;rises+=`<rect x="${X-3}" y="${y(c+v)}" width="6" height="${Math.max(2,y(c)-y(c+v))}" fill="${col[k]}"/>`;c+=v;area+=`L${X},${y(c)}`}
+area+=`L${x("09:05")},${y(c)}L${x("09:05")},${y(0)}Z`;
+let g="";for(const v of[0,.25,.5,.75,1]){g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+5}" text-anchor="end" style="fill:var(--soft)">$${v.toFixed(2)}</text>`}
+const ticks=W<520?["07:00","08:00","09:00"]:["06:30","07:00","07:30","08:00","08:30","09:00"];
+for(const t of ticks)g+=`<text x="${x(t)}" y="${H-10}" text-anchor="middle" style="fill:var(--soft)">${t}</text>`;
+let n="";if(W>=520){let cc=0;const at={};for(const[t,v]of ev){cc+=v;at[t]=cc}
+notes.forEach(([t,txt],i)=>{const X=x(t),Y=y(at[t]),ly=Y-22-(i%2)*0;const anchor=i==notes.length-1?"end":"start";const lx=anchor=="end"?X-8:X+8;
+n+=`<line x1="${X}" y1="${Y-4}" x2="${X}" y2="${ly+6}" stroke="var(--soft)"/><text x="${lx}" y="${ly}" text-anchor="${anchor}">${txt}</text>`})}
+s.innerHTML=g+`<path d="${area}" fill="var(--sky)" fill-opacity=".14"/>`+rises+n+`<text x="${W-R}" y="${y(c)-12}" text-anchor="end" style="font-weight:700;font-size:16px">$${c.toFixed(2)}</text>`;
+};
+const ro=new ResizeObserver(draw);ro.observe(s);
+
+const bar=(lab,v,max,txt,colr)=>`<div class="bar"><span>${lab}</span><div><i style="width:${Math.max(2,v/max*100)}%;background:${colr}"></i></div><b>${txt}</b></div>`;
+document.getElementById("cost").innerHTML=bar("Solo",.01,.12,"$0.01","var(--white)")+bar("Swarm",.12,.12,"$0.12","var(--sky)");
+document.getElementById("share").innerHTML='<p class="note" style="margin:14px 0 0">Share of swarm spend that went to testers</p>'+bar("Cycle 2",80,100,"80%","var(--sky)")+bar("Cycle 4",74,100,"74%","var(--sky)");
+
+const runs=[["Solo",["ok","ok","ok","run","",""]],["Best-of-3",["ok","run","","",""]],["Swarm",["","","","",""]]];
+document.getElementById("runs").innerHTML=runs.map(([n,d])=>`<span>${n}</span><div class="dots">${d.slice(0,5).map(k=>`<div class="dot ${k}">${k=="ok"?"✓":""}</div>`).join("")}</div>`).join("");
+}
+</script>
+</body>
+</html>
