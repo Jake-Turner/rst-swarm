@@ -88,3 +88,25 @@ Running H2b first, so the next TTech swarm is the first measured by the new test
 ## Cycle 4 — C2 + C8a (TTech), started 07:50
 
 First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, $0.80 cap) + solo on C2 ($0.20 cap).
+
+### Cycle 4 — closed (07:45–07:55; swarm $0.338 / 10.1 min, solo $0.013 / 4.0 min)
+
+| branch | gate | Claude's lint | Claude's tests | other |
+|---|---|---|---|---|
+| `swarm/C2-mxcyt9qe` (+201) | pass, 1st | pass (after moving the tester's untracked probes aside: they import a symbol that exists only in uncommitted edits) | 11/11 | **ungated staged edits left behind** (builder applied tester fixes after verification): saved to `runs/loop/cycle4-C2-uncommitted.patch` (350 lines), stashed |
+| `baseline/C2-mxcyt9qu` (+184) | pass, 1st | pass | 8/8 | — |
+| `swarm/C8a-mxcyta17` (+94, test only) | pass, 1st | pass | 5/5 | **ungated second commit** `c2a5a8a4` made by the builder itself after verification; Claude's mutant check (swap the two checks in `send()`): 3 of 5 tests fail, as they should |
+
+**Tester record (rst, first live use).** Both testers ran full rst sessions: tester-1 10.1 min (T 9.6, S 0.4; 62 shell commands; 3 findings), tester-2 10.1 min (T 8.1, B 2.0; 87 commands; 2 findings). Every sheet passed rst's lint and closed. Data per tester: `runs/2026-12-07T07-44-53-build-swarm/rst/tester-N/`.
+
+**But the verifier rejected both reports 3 times: a harness bug, not the testers'.** Testers write a probe and run it in one multi-line bash command; the ledger records that whole command, the sheet quotes only the run line (`npx tsx tests/probes/totality.probe.ts`), and H2b demanded an exact whole-command match. 6 of 6 rejections were false; both explore tasks ended `failed`.
+
+**Claude replayed tester-1's surviving C2 claim: reproduced.** On the committed code `projectInquiry` throws on an empty id (constructor-legal), an unknown status, an invalid date and an undefined message, though its doc says it is total. The solo baseline behaves the same on 5 of 6 probe cases (it accepts a whitespace id that the swarm version rejects). Tester-1's other findings (emoji surrogate split at 160 code units; id trimmed by the schema) were fixed only in the uncommitted edits.
+
+**Tester-2** found that the first committed pin covered only `send()`; the builder's ungated second commit added the `sendEnrolment()` path. Claude confirmed the wider test catches a swap in `send()`.
+
+**Reflect.**
+- Testers are where the value is again (80% of swarm spend: $0.251 of $0.338), and their claims reproduce.
+- Two harness defects, both with trace evidence (design §7a rule 2): (1) replay matching is too strict for multi-line probe commands; (2) builders keep changing the worktree after verification (one ungated commit, one ungated staged diff) and nothing records it. Backlog H2c.
+- Swarm vs solo on C2: same core behaviour, 26× the cost; the swarm's extra value is the tester's findings, half of which only exist in uncommitted edits.
+- **Spend today:** $0.152 + $0.011 (H1) ... running total ≈ $0.57 (harness $0.071, TTech $0.50).

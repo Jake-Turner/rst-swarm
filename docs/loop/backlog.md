@@ -12,6 +12,7 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | H0 | Pi headless route for harness changes: `src/swarms/harness-task.ts` + `selfGate` adapter | done (cycle 0, written by Claude as bootstrap) | `test/adapters/harness/self-gate.test.ts` |
 | H1 | Lint in the TTech gate: `gateVerifier` runs `npm run lint` (35 s, sandboxed) after pre-commit; checker injectable for tests | ready | fake-checker unit tests; re-gate `swarm/C5-mxcjpmmu` |
 | H2 | Re-runnable tester claims: probes saved as `tests/probes/<task>/*.sh` with expected output; explore verifier replays one | ready | fake-model test; one live run |
+| H2c | Evidence-backed fixes from cycle 4 (§7a rule 2): (1) a cited command may be a line or `&&`/`;` segment of a ledger bash command; replay it, keep status comparison only for whole-command cites; (2) post-gate drift: record each worktree's verified SHA and, at run end, report extra commits and uncommitted changes in `outcome.json`; tell builders changes after verification need a new report | ready | fake-shell tests; re-verify cycle 4's sheets offline |
 | H3 | Repetitions runner `src/swarms/repeat.ts` + pure `src/core/metrics.ts` (success rate, cost per verified task, time, duplicates, unsupported reports) | ready | unit tests on synthetic outcomes |
 | H4 | Best-of-N condition in `build.ts` | ready | fake-model test |
 | H5 | M2 decision: 5 reps each of solo, best-of-N, swarm on one TTech task; write `docs/loop/m2-decision.md` | ready (after H1–H4) | the comparison table |
@@ -25,8 +26,9 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | C6 | Presign expiry 300 s | done (overnight) | report §2 |
 | C1 | ADR 0059 AC7: audio passes the edge rewrite | done (cycle 2): `swarm/C1-mxcwi29a`, `baseline/C1-mxcwi29c` ready for human | edge-rewrite-parity test + lint |
 | C8 | Pin DynamoDB error classification (ADR 0011) | done (cycle 2): `swarm/C8-mxcwi2k0` ready for human | new unit test + lint |
-| C8a | Make `isTransientDynamoError` false for configuration errors (or pin the adapter's precedence), ADR 0011 §8.2; tester-found, replayed by Claude | ready | new unit test fails on main + lint |
-| C2 | ADR 0080 `projectInquiry` projection | ready (needs refine: drop `role` param per critic) | new unit test + arch check + lint |
+| C2b | `projectInquiry` totality: decide fail-closed behaviour for malformed rows (empty id, unknown status, bad date) and the UTF-16 preview split; candidate fixes in `runs/loop/cycle4-C2-uncommitted.patch` | blocked-on-human (D4) | probe `totality.probe.ts` |
+| C8a | Pin configuration-before-transient precedence (ADR 0011 §8.2) | done (cycle 4): `swarm/C8a-mxcyta17` incl. ungated 2nd commit; mutant-checked | new unit test fails on main + lint |
+| C2 | ADR 0080 `projectInquiry` projection | done (cycle 4): `swarm/C2-mxcyt9qe`, `baseline/C2-mxcyt9qu`; totality finding open (C2b) | new unit test + arch check + lint |
 | C3 | ADR 0080 HMAC cursor codec | needs refine (critic: R5 mock parity, test path) | arch check + lint |
 | C9 | ADR 0059 Sermon/Series entities | needs refine (critic: artwork + mime invariants) | new unit tests + lint |
 | C4 | ADR 0080 inbox repository port | needs refine (critic: reuse existing mock) | — |
@@ -37,5 +39,6 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | id | decision | raised by |
 |---|---|---|
 | D1 | C5: should already-suffixed input (`198.51.100.7/32`) be re-masked? Only `swarm/C5-mxcjpmmu` does. | round-1 tester |
+| D4 | C2: should `projectInquiry` fail closed (minimal row or skip) on malformed stored rows, or throw? ADR 0080 §7 lists only 400/401/403/429/503 | cycle-4 tester-1 |
 | D3 | ADR 0059 D9's example `/tenants/<id>/audio/…` is the S3 key, not the client URI; fix the ADR text? | cycle-2 tester |
 | D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? | round-2 tester |
