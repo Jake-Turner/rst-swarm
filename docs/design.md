@@ -51,7 +51,7 @@ Single Node process, TypeScript, built against **the latest pi from source** (`v
 ```
             ┌─────────────── Harness process ───────────────┐
             │                                               │
-  run.json ─► Runner ──► Broker ◄──── tools ──── Orchestrator port ◄── MCP ── Claude (outside)
+  run.json ─► Runner ──► Broker ◄──── tools ──── Orchestrator port ◄── files ── Claude (outside)
             │   │         │  ▲                     Agent: worker-1..N (pi AgentSession, DeepSeek Flash)
             │   │         │  └─ Pump (wakes idle agents on unread mail)
             │   │         ├─ TaskBoard (claims, reports, verification state)
@@ -62,12 +62,12 @@ Single Node process, TypeScript, built against **the latest pi from source** (`v
 ```
 
 ### 3.0a Hexagonal layout (from the spike onward)
-The core holds the broker, pump, board, budget, trace and run loop. It imports no pi, MCP or filesystem code. It talks to the outside only through ports in `src/core/`. Adapters live in `src/adapters/<tech>/`.
+The core holds the broker, pump, board, budget, trace and run loop. It imports no pi or filesystem code. It talks to the outside only through ports in `src/core/`. Adapters live in `src/adapters/<tech>/`.
 
 | Port | Adapters |
 |---|---|
 | `AgentPort`: `wake`, `stop`, `onSettled`, `isBusy`, `usage` (built at M0) | `adapters/pi`, `PiAgent` over a hermetic AgentSession; test `FakeAgent` |
-| Orchestrator port (§3.0) | `adapters/mcp` (Claude); later `adapters/pi` (in-process) |
+| Orchestrator port (§3.0) | files on disk (Claude): today the task and spec JSON plus `outcome.json`; a file-backed inbox only on evidence (§7a); later `adapters/pi` (in-process) |
 | Trace sink | JSONL file; in-memory for tests |
 | Clock | system; fake for deadline tests |
 
@@ -75,13 +75,13 @@ pi's quirks (R1, R3, R4) are handled inside the pi adapter, never in the core. E
 
 ### 3.0 The orchestrator port (Q1 decided)
 The orchestrator is a **role the harness defines, not a session it owns**. Its tools (`create_task`, `verify`, `finish`, `message`, `read_messages`, `check_notifications`, plus read-only views of the board and trace) form one port with two adapters:
-- **MCP adapter (first).** A local stdio MCP server exposes the port, and Claude acts as orchestrator from outside the process. This copies the existing `pi-supervisor` pattern and needs no new API key.
+- **Files on disk (first; replaces the MCP adapter, 2026-12-07).** Claude writes task and spec files and reads `outcome.json` and the trace between runs. If a run ever needs steering mid-run, the adapter is an `inbox/` folder: Claude only adds new files (written to a temporary name, then renamed), the harness is the single writer of the board and mailbox, takes in the inbox on each tick, and writes a `state.json` snapshot. Why not MCP: it would only be a transport. Files survive context compaction and crashes, are their own audit trail, need no server process or isolated Claude config, and runs last minutes, so no back-and-forth with live workers is needed. Claude is woken by background-task completion.
 - **In-process adapter (later).** A pi AgentSession on a Mistral-hosted model calls the same port as an extension's tools.
 
 Enforcement stays in the harness whichever adapter is used: atomic claims, the unread-mail claim refusal, evidence checks and spend caps (P1).
 
 Costs:
-- **The trace is thinner.** The MCP server traces every orchestrator tool call with its arguments and results, but not Claude's reasoning between calls. The headless JSON output is stored next to the trace to partly close this gap (P5).
+- **The trace is thinner.** The orchestrator's files are traced, but not Claude's reasoning between them. The journal (`docs/loop/journal.md`) records the reasons for each decision to partly close this gap (P5).
 - **Contamination.** The user's skills, memory and hooks must not leak into measured runs, so automated runs use an isolated Claude config.
 - **Cost is in different units.** Interactive use draws on the subscription. Only headless runs are costed in dollars and compared.
 
@@ -141,7 +141,7 @@ Plus `runs/<id>/summary.md`, generated from the trace: outcome, cost per role, m
 | Role | Model | Status |
 |---|---|---|
 | Worker | `mistral/deepseek-v4-1-flash-1017` (1M context, 128K output) | Works today via your Mistral key. |
-| Orchestrator | **Claude Opus, outside the process, through the harness's MCP server** (decided 2026-12-07). Interactive at first (Claude Code); automated runs use `claude -p --model opus --output-format json` with a stripped config (no skills, memory or hooks), and cost is read from `total_cost_usd`. | Decided (Q1). |
+| Orchestrator | **Claude Opus, outside the process, through files on disk** (decided 2026-12-07; MCP dropped the same day, §3.0). Interactive at first (Claude Code); automated runs use `claude -p --model opus --output-format json` with a stripped config (no skills, memory or hooks), and cost is read from `total_cost_usd`. | Decided (Q1). |
 | Orchestrator, later | An in-process pi orchestrator on Mistral (`glm-5-2` or `magistral-medium-latest`), behind the same orchestrator port. | Comparison condition. |
 
 Pick the orchestrator on process measures, not reasoning benchmarks. Strong reasoners can orchestrate badly because their context fills up ("Reasoning Trap") [05 #3, #4].
@@ -210,7 +210,7 @@ Reports follow the three-part story [02 §5]: what we learned about the swarm, h
 ## 7. Milestones
 
 **Scope guard (2026-12-07).** Up to the M2 decision point, build only the simple version:
-- one orchestrator (Claude, via MCP);
+- one orchestrator (Claude, via files on disk);
 - a fixed number of DeepSeek workers;
 - a flat hub mailbox;
 - the board;
@@ -229,9 +229,20 @@ Before the decision point, run only three conditions: a single cheap worker, bes
 
 Decision point after M2: if `hub` doesn't beat best-of-N on cost per verified task, stop and write up why before building M3.
 
+### 7a. Good enough: the limit on harness self-improvement (2026-12-07)
+
+The harness exists to give a trustworthy comparison of swarm, best-of-N and solo on real TTech tasks (the M2 decision). It is good enough when it can do that, and no better. The rules guard against slop:
+
+1. **A fixed list, then a freeze.** Only H1–H4 of `docs/loop/backlog.md` may be built (lint in the gate, re-runnable tester probes, the repetitions runner, best-of-N). Then the harness freezes and M2 runs on it unchanged. Everything else, including the orchestrator inbox and all of `ideas.md`, waits for the M2 verdict.
+2. **Changes after the freeze need evidence.** A change must cite a run where the harness's absence caused a wrong verdict, a lost result or wasted spend, with the trace line, and must come with a test that reproduces it. "It would be nicer if…" goes to `ideas.md`.
+3. **A size budget.** `src/` was 1,221 lines on 2026-12-07; the cap is 1,600 (+30%). A change that would pass it must delete something first. About 100 net lines per change. No abstraction with one user, except ports.
+4. **A spend share.** Harness cycles get at most 25% of each day's budget. After the freeze, the loop's odd cycles become TTech cycles.
+5. **A slop check on every worker diff,** before merging: does it duplicate something that exists; do the tests check behaviour rather than mock calls; is anything there the spec didn't ask for; could it be shorter? A failure means reject and re-specify, not patch up.
+6. **A regular check.** Every third harness cycle: did the last three harness changes improve a measured outcome? If none did, freeze early.
+
 ## 8. Open questions
 
-- ~~**Q1. The orchestrator model.**~~ **Decided 2026-12-07:** Claude through the MCP port (§3.0). A Mistral-hosted in-process orchestrator comes later as a comparison condition.
+- ~~**Q1. The orchestrator model.**~~ **Decided 2026-12-07:** Claude through the orchestrator port, files on disk (§3.0; MCP dropped). A Mistral-hosted in-process orchestrator comes later as a comparison condition.
 - **Q2. Real tasks.** Which waas tasks are small enough, and safe to run in a throwaway worktree? Is a shared worktree with locks ever needed, or always one worktree per worker?
 - **Q3. Who runs charter sessions?** Is it you, or agents gathering evidence for you to judge (P8)? This decides how much session tooling M4 needs.
 - **Q4. Budget per run.** A suggested starting cap is $0.50 per synthetic run and $3 per real-task run.

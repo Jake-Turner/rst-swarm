@@ -5,6 +5,8 @@ Specs for TTech items: `runs/2026-12-07T00-35-43-scout/shortlist.md` (refined by
 
 ## Harness
 
+Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (M2). `src/` cap 1,600 lines; harness cycles ≤ 25% of the day's spend.
+
 | id | item | status | oracle |
 |---|---|---|---|
 | H0 | Pi headless route for harness changes: `src/swarms/harness-task.ts` + `selfGate` adapter | done (cycle 0, written by Claude as bootstrap) | `test/adapters/harness/self-gate.test.ts` |
@@ -13,7 +15,7 @@ Specs for TTech items: `runs/2026-12-07T00-35-43-scout/shortlist.md` (refined by
 | H3 | Repetitions runner `src/swarms/repeat.ts` + pure `src/core/metrics.ts` (success rate, cost per verified task, time, duplicates, unsupported reports) | ready | unit tests on synthetic outcomes |
 | H4 | Best-of-N condition in `build.ts` | ready | fake-model test |
 | H5 | M2 decision: 5 reps each of solo, best-of-N, swarm on one TTech task; write `docs/loop/m2-decision.md` | ready (after H1–H4) | the comparison table |
-| H6 | MCP orchestrator adapter | blocked on H5 verdict | contract test vs AgentPort |
+| H6 | File-backed orchestrator inbox (`inbox/` → harness, `state.json` ← harness); MCP adapter dropped | frozen: only when a trace shows a run that needed mid-run steering (design §7a) | contract test vs the orchestrator port |
 
 ## TTech (isolated clone `runs/ttech/clone`, never pushed)
 
