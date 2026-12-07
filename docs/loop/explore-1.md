@@ -28,3 +28,18 @@ Each tester recorded more findings: read every findings.md in full. Their probes
 - **Plan:** once at least 2 of run 1's claims reproduce, run explore 2 at up to $3 (4 testers × $0.75, about 25 min). Each tester starts from its own `not-covered.md`, so it goes deeper instead of repeating.
 - **If fewer than 2 reproduce:** keep $1 and fix the charters or the prompt first.
 - **Day total:** stays at $10. About $3 is spent so far.
+
+## Reproduction (Claude)
+
+### tenancy: CONFIRMED, a latent defect that blocks go-live
+- `src/adapters/inbound/composition/inquiry.composition.ts:114` builds `SubmitInquiryUseCase` without `dataProtection`.
+- Every special-category control in `src/core/use-cases/submit-inquiry.use-case.ts:76-95` sits behind `if (this.dataProtection)`: the DPA go-live gate, `DATA_PROFILE_MISSING` fail-closed, minimal handling and the CRM-sync skip.
+- ADR 0055 (Accepted) requires this wiring: §Composition row "wires cipher and profile", and slice 1's go-live gate.
+- **Impact today: none.** `infra/terraform/runtime-mode.auto.tfvars.json` has `"inquiry": "disabled"`.
+- **Impact once live:** switching that one key to `live` would take special-category enquiries (prayer requests, health) unprotected.
+
+### visitor: CONFIRMED as behaviour; whether it is a problem is a product question
+- `src/core/schemas/inquiry.schema.ts:7`: `phone: ukPhoneSchema()` is required at the server, so a visitor with no phone, or an overseas number, cannot send an enquiry.
+- The rule fits the trades lead forms it came from. For a church's only contact route it shuts people out.
+
+### money, golive: not yet checked
