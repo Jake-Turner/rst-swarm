@@ -7,7 +7,7 @@ Orchestrator: Sonnet 5.5. Worker spend this cycle: **$0.00** (no swarm or explor
 - Batch `runs/2026-12-07T11-53-54-build-swarm` (reason `done`, $0.760, 24.5 min): `jq` over `outcome.json` for worktree, `drift.verifiedSha`, `drift.headSha`, `drift.dirtyFiles`.
 - Per worktree under `runs/ttech/wt/swarm/`: `git status --short` (ignoring `tests/probes/`), `git log --stat main..HEAD`, `git diff main...HEAD -- src` and `-- tests`, then the task's changed test files on the committed HEAD.
 - Read `rst/tester-{1,2,3}/{findings,issues}.md` and all `kind=="message"` entries in `trace.jsonl`.
-- Part 2: read the 11 leads' source findings in `runs/2026-12-07T10-07-33-explore/rst/tester-*/findings.md`, read the code in `runs/ttech/clone` (branch main, untouched), and re-ran two tester probes.
+- Part 2: read the 10 leads' source findings in `runs/2026-12-07T10-07-33-explore/rst/tester-*/findings.md`, read the code in `runs/ttech/clone` (branch main, untouched), and re-ran two tester probes.
 - I did not edit the bug task file, the clone, or any worktree.
 
 ## 2. Task results
@@ -60,7 +60,7 @@ I did not run the new tests against main to see them fail. That claim rests on t
 - tester-3: "guarantee" and "works" in two findings.
 - The rst tools are append-only, so re-recording corrected text, "supersedes" copies and an `rst_issue` did not clear the stored lines. `sheet.md` is in the run directory, outside the tester sandbox. Both asked the operator for a reword or an exemption (tester-3 `issues.md`, 12:14:03). The builds were not affected: all three tasks verified. Only the tester sheets and `findings.md` were left unaccepted. It is a harness (`src/`) and rst problem, written up in section 5; I did not touch `src/`.
 
-## 3. Bugs confirmed and unconfirmed (the 11 run-2 leads)
+## 3. Bugs confirmed and unconfirmed (the 10 run-2 leads)
 "Confirmed" = I read the code path (file:line) in `runs/ttech/clone`, and where marked also ran the tester's probe. I did not run `astro build` (it writes `dist/`, which is off limits), so the built-output claims are confirmed from source.
 
 | # | Lead | Verdict | Evidence |
@@ -81,7 +81,7 @@ Leads marked wrong: none. Leads marked unconfirmed: none.
 - #5, #6, #8, #9 and #10 are "built output" claims that I confirmed from source only.
 - Other findings in those `findings.md` files that are not on the task's lead list (plaintext offboard export, confirmation email wording, placeholder legal banner, "££250") were out of scope and not checked.
 
-There are 10 leads (2 money, 2 tenancy, 6 visitor); the brief's "11" was a miscount.
+There are 10 leads (2 money, 2 tenancy, 6 visitor); I counted 10 under the heading, not 11.
 
 ## 4. Spend
 Worker spend: **$0.00**. The batch I checked cost $0.760 (builders $0.206, testers $0.554), spent before this cycle. My CPU use: about six niced single-worker vitest or tsx runs, none longer than 8 s.
