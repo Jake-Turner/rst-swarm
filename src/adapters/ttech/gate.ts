@@ -53,5 +53,7 @@ export function makeWorktree(name: string): string {
 	const wt = `${TTECH_ROOT}/wt/${name}`;
 	git(`${TTECH_ROOT}/clone`, "worktree", "add", "-q", "-b", name, wt, "main");
 	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/node_modules`, `${wt}/node_modules`]);
+	// The repo's astro-check installs a pinned checker at gate time; the sandbox has no network.
+	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/tools/astro-check/node_modules`, `${wt}/tools/astro-check/node_modules`]);
 	return wt;
 }
