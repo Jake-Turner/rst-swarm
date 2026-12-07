@@ -23,8 +23,9 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 |---|---|---|---|
 | C5 | IPv6 /48 masking | done (overnight); `swarm/C5-mxcjpmmu` passes gate + full lint | report §2 |
 | C6 | Presign expiry 300 s | done (overnight) | report §2 |
-| C1 | ADR 0059 AC7: audio passes the edge rewrite | ready | edge-rewrite-parity test + lint |
-| C8 | Pin DynamoDB error classification (ADR 0011) | ready | new unit test + lint |
+| C1 | ADR 0059 AC7: audio passes the edge rewrite | done (cycle 2): `swarm/C1-mxcwi29a`, `baseline/C1-mxcwi29c` ready for human | edge-rewrite-parity test + lint |
+| C8 | Pin DynamoDB error classification (ADR 0011) | done (cycle 2): `swarm/C8-mxcwi2k0` ready for human | new unit test + lint |
+| C8a | Make `isTransientDynamoError` false for configuration errors (or pin the adapter's precedence), ADR 0011 §8.2; tester-found, replayed by Claude | ready | new unit test fails on main + lint |
 | C2 | ADR 0080 `projectInquiry` projection | ready (needs refine: drop `role` param per critic) | new unit test + arch check + lint |
 | C3 | ADR 0080 HMAC cursor codec | needs refine (critic: R5 mock parity, test path) | arch check + lint |
 | C9 | ADR 0059 Sermon/Series entities | needs refine (critic: artwork + mime invariants) | new unit tests + lint |
@@ -36,4 +37,5 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | id | decision | raised by |
 |---|---|---|
 | D1 | C5: should already-suffixed input (`198.51.100.7/32`) be re-masked? Only `swarm/C5-mxcjpmmu` does. | round-1 tester |
+| D3 | ADR 0059 D9's example `/tenants/<id>/audio/…` is the S3 key, not the client URI; fix the ADR text? | cycle-2 tester |
 | D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? | round-2 tester |
