@@ -16,7 +16,7 @@ All three: `outcome.json` build status `verified`; `drift` shows `verifiedSha ==
 | Task | Worktree | Committed SHAs (HEAD last) | My test run on HEAD |
 |---|---|---|---|
 | T5 (B1) | `swarm/T5-mxd7pi2p` | 1c9c86e9, **af4c2882** | 6 files, 191/191 pass |
-| T6 (B2) | `swarm/T6-mxd7pi8j` | 6e6ec3b4, **dfb11d57** | billing-use-cases 20/20 pass (single-table-repository.test.ts, also changed, was not run: the path I passed matched nothing under unit/adapters/persistence, so I did not check it) |
+| T6 (B2) | `swarm/T6-mxd7pi8j` | 6e6ec3b4, **dfb11d57** | billing-use-cases 20/20 and `tests/unit/core/persistence/single-table-repository.test.ts` 12/12 pass |
 | T11 (B3) | `swarm/T11-mxd7pie9` | 1b4d0af9, 523cfdcc, **16dcffbe** | 3 files, 117/117 pass |
 
 I did not run the new tests against main to see them fail. That claim rests on the builders' reports ("failed on main"), which I did not re-check.
@@ -75,14 +75,13 @@ I did not run the new tests against main to see them fail. That claim rests on t
 | 8 | `/contact?topic=` has no page | **confirmed (source)** | `src/rendering/timely-feed/row.ts:18` emits `/contact?topic=${item.id}`. `src/pages/` has no `contact*`, and Ark's slug is `contactus`. |
 | 9 | `og:image` is a relative favicon path | **confirmed (source)** | `src/components/static/SeoHead.astro:33` (`defaultOgImage = '/favicon.svg'`) and `:48,:55` use it for `og:image` and `twitter:image`. `ogImage` is defined in the schema (`seo.schema.ts:78,88`) and nothing in `src/` sets it. |
 | 10 | Demo layout switcher links to unbuilt layouts | **confirmed (source)** | `src/components/sections/LayoutSwitcher.astro:15` links every id in `LAYOUT_PRESET_IDS` (`presets.ts:34`, ten ids) under `basePath="/demos/church"`. `src/pages/demos/church/[layout].astro:13-14` emits only `split`. |
-| 11 | (listed twice in the brief's grouping: the Terraform lead is #4; the tenancy lead is #3) | n/a | The task file lists 2 money, 2 tenancy and 6 visitor leads: 10 items. I count 10 verdicts above. |
 
 Leads marked wrong: none. Leads marked unconfirmed: none.
 - No lead was falsified.
 - #5, #6, #8, #9 and #10 are "built output" claims that I confirmed from source only.
-- Still unconfirmed by me: the tenancy offboard-CLI cipher gap (lead 3's cause) beyond the cited line 121. The first tenancy and visitor leads in `findings.md` that are not in the task's list (plaintext export file, confirmation email, placeholder banner, "££250") were out of scope.
+- Other findings in those `findings.md` files that are not on the task's lead list (plaintext offboard export, confirmation email wording, placeholder legal banner, "££250") were out of scope and not checked.
 
-(The final row of the table above is a counting note, not a lead: there are 10 leads.)
+There are 10 leads (2 money, 2 tenancy, 6 visitor); the brief's "11" was a miscount.
 
 ## 4. Spend
 Worker spend: **$0.00**. The batch I checked cost $0.760 (builders $0.206, testers $0.554), spent before this cycle. My CPU use: about six niced single-worker vitest or tsx runs, none longer than 8 s.
