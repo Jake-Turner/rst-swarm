@@ -1,0 +1,3 @@
+repo: gitlab.com/jake.turner94/rst (cloned over SSH, remote removed)
+commit: 802f25ed8fd83ec9d5e6558a7594015bc9d4c5f1 (local branch pi-1.8 on top of 8480f43; not pushed)
+path: vendor/rst (gitignored, like vendor/pi)

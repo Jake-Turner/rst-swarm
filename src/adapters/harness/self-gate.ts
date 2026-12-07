@@ -51,5 +51,6 @@ export function makeHarnessWorktree(branch: string): string {
 	const wt = `${HARNESS_ROOT}/runs/harness-wt/${branch.replace(/\//g, "-")}`;
 	git(HARNESS_ROOT, "worktree", "add", "-q", "-b", branch, wt, "main");
 	execFileSync("ln", ["-s", `${HARNESS_ROOT}/node_modules`, `${wt}/node_modules`]);
+	execFileSync("ln", ["-s", `${HARNESS_ROOT}/vendor`, `${wt}/vendor`]);
 	return wt;
 }

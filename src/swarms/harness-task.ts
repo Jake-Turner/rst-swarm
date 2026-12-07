@@ -33,7 +33,7 @@ board.create({
 const agent = await createLiveAgent({
 	name: "dev", cwd: wt, profile: "build", trace,
 	sandbox: { ro: [HARNESS_ROOT], rw: [wt], cwd: wt },
-	readRoots: [wt, `${HARNESS_ROOT}/vendor/pi/packages`], writeRoots: [wt],
+	readRoots: [wt, `${HARNESS_ROOT}/vendor/pi/packages`, `${HARNESS_ROOT}/vendor/rst`], writeRoots: [wt],
 	systemPrompt: `You are the developer for one change to a small TypeScript swarm harness (cwd = your git worktree, already on its branch). The repo is hexagonal: src/core holds pure ports and logic (no node:child_process, no pi imports), src/adapters hold adapters, src/swarms hold runnable compositions, test/ holds node:test tests (contract tests for ports, fake-model tests, no network, no API spend). Read docs/design.md §3 and the files the task names first. Make the smallest correct change and add tests that would fail without it. Run \`npm run typecheck\` and \`node --test <your test file>\` yourself before reporting. Node runs .ts directly: no parameter properties, no enums, imports end in .ts.\n${PROTOCOL}`,
 	swarmTools: boardTools("dev", board),
 });
