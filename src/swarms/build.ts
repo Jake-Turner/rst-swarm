@@ -1,13 +1,16 @@
 /**
- * Build & Test swarm. Usage: node src/swarms/build.ts <tasks.json> <swarm|solo> [budgetUsd]
+ * Build & Test swarm. Usage: node src/swarms/build.ts <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
  * tasks.json: [{ id, title, spec, acceptance, sources }]
- *  swarm: per task one builder + one RST tester, each task in its own worktree/branch swarm/<id>.
- *  solo : one worker does the first task alone on branch baseline/<id> (the baseline).
+ *  swarm : per task one builder + one RST tester, each task in its own worktree/branch swarm/<id>.
+ *  solo  : one worker does the first task alone on branch baseline/<id> (the baseline floor).
+ *  bestof: the first task attempted N times (default 3, max 5) by workers that cannot message each
+ *          other, one branch bestof/<id>-<stamp>-<k> each (design §5's strong baseline).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
+import { pickWinner } from "../core/metrics.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { createLiveAgent } from "../adapters/pi/live-agent.ts";
@@ -24,61 +27,82 @@ interface Spec {
 	acceptance: string;
 	sources: string[];
 }
-const [file, mode = "swarm", budget = "0.5"] = process.argv.slice(2);
+/** One build attempt: its build task B<k>, its worker, and its own worktree. */
+interface Attempt {
+	spec: Spec;
+	taskId: string;
+	agent: string;
+	wt: string;
+}
+const [file, mode = "swarm", budget = "0.5", nArg = "3"] = process.argv.slice(2);
+if (!file || !["swarm", "solo", "bestof"].includes(mode))
+	throw new Error("usage: build.ts <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]");
 const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
-const chosen = mode === "solo" ? specs.slice(0, 1) : specs;
+/** Independent workers in one run, capped so the run stays under 6 concurrent sessions. */
+const N = Math.min(5, Math.max(1, Math.floor(Number(nArg)) || 3));
+const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 const clone = `${TTECH_ROOT}/clone`;
+const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";
+const branchOf = (s: Spec, k?: number) =>
+	`${prefix}/${s.id}-${Date.now().toString(36)}${k === undefined ? "" : `-${k}`}`;
 
-const roles = chosen.flatMap((s, i) =>
-	mode === "solo"
-		? [{ name: "solo", role: "builder" as const, s }]
-		: [
-				{ name: `builder-${i + 1}`, role: "builder" as const, s },
-				{ name: `tester-${i + 1}`, role: "tester" as const, s },
-			],
-);
-const names = roles.map((r) => r.name);
+const attempts: Attempt[] = [];
+for (const s of chosen) {
+	// bestof: one attempt per worker, all on the same spec; solo: one worker; swarm: one builder per spec.
+	const workers = mode === "bestof" ? Array.from({ length: N }, (_, j) => j + 1) : [undefined];
+	for (const k of workers) {
+		const n = attempts.length + 1;
+		attempts.push({
+			spec: s,
+			taskId: `B${n}`,
+			agent: mode === "bestof" ? `solo-${k}` : mode === "solo" ? "solo" : `builder-${n}`,
+			wt: makeWorktree(branchOf(s, k)),
+		});
+	}
+}
+const testers = mode === "swarm" ? attempts.map((_, i) => `tester-${i + 1}`) : [];
+const names = [...attempts.map((a) => a.agent), ...testers];
 const mailbox = new Mailbox(names, trace);
 const wtOf = new Map<string, string>();
-for (const s of chosen)
-	wtOf.set(s.id, makeWorktree(`${mode === "solo" ? "baseline" : "swarm"}/${s.id}-${Date.now().toString(36)}`));
+for (const a of attempts) wtOf.set(a.taskId, a.wt);
 
 const verifiedShas = new Map<string, string>();
 const board = new Board(
 	trace,
 	{
-		build: gateVerifier(trace, (t) => wtOf.get(t.meta.spec as string)!, undefined, {
+		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, undefined, {
 			onCommit: (taskId, sha) => verifiedShas.set(taskId, sha),
 		}),
 		explore: rstVerifier({
-			worktreeOf: (t) => wtOf.get(t.meta.spec as string)!,
+			worktreeOf: (t) => wtOf.get(t.id)!,
 			rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
 		}),
 	},
 	(n) => mailbox.unread(n),
 );
-chosen.forEach((s, i) => {
-	const b = mode === "solo" ? "solo" : `builder-${i + 1}`;
+attempts.forEach((a, i) => {
 	board.create({
-		id: `B${i + 1}`,
+		id: a.taskId,
 		kind: "build",
-		title: s.title,
-		eligible: [b],
+		title: a.spec.title,
+		eligible: [a.agent],
 		maxAttempts: 4,
-		meta: { spec: s.id },
-		spec: `${s.spec}\n\nACCEPTANCE: ${s.acceptance}\nSOURCES: ${s.sources.join(", ")}\n\nThe harness gate: stages your worktree, requires at least one tests/**/*.test.ts file in the diff, runs scripts/hooks/pre-commit.mjs --check-only and the related vitest unit tests. Do not commit yourself.`,
+		meta: { spec: a.spec.id },
+		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance}\nSOURCES: ${a.spec.sources.join(", ")}\n\nThe harness gate: stages your worktree, requires at least one tests/**/*.test.ts file in the diff, runs scripts/hooks/pre-commit.mjs --check-only and the related vitest unit tests. Do not commit yourself.`,
 	});
-	if (mode !== "solo")
-		board.create({
-			id: `X${i + 1}`,
-			kind: "explore",
-			title: `Explore: ${s.title}`,
-			eligible: [`tester-${i + 1}`],
-			after: [`B${i + 1}`],
-			spec: `Exploratory test of B${i + 1} (${s.title}). Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).`,
-		});
+	if (!testers[i]) return;
+	const x = `X${i + 1}`;
+	wtOf.set(x, a.wt);
+	board.create({
+		id: x,
+		kind: "explore",
+		title: `Explore: ${a.spec.title}`,
+		eligible: [testers[i]!],
+		after: [a.taskId],
+		spec: `Exploratory test of ${a.taskId} (${a.spec.title}). Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).`,
+	});
 });
 
 const BUILDER = (s: Spec) =>
@@ -98,38 +122,54 @@ Your session is an accountable RST session: the harness records everything in ${
 - Finish with rst_end: pass a markdown narrative with a '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.
 - Only then report your explore task, citing the sheet path ${dir}/sheet.md.`;
 
-const agents = await Promise.all(
-	roles.map((r) => {
-		const wt = wtOf.get(r.s.id)!;
-		const rstDir = join(dir, "rst", r.name);
-		return createLiveAgent({
-			name: r.name,
-			cwd: wt,
-			profile: "build",
-			trace,
-			sandbox: { ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt },
-			readRoots: [wt],
-			writeRoots: r.role === "builder" ? [wt] : [join(wt, "tests/probes")],
-			systemPrompt: `${r.role === "builder" ? BUILDER(r.s) : TESTER(r.s, rstDir)}\nTeammates: ${names.filter((n) => n !== r.name).join(", ") || "none"}.\n${PROTOCOL}`,
-			swarmTools: [
-				...(names.length > 1
-					? mailTools(
-							r.name,
-							mailbox,
-							names.filter((n) => n !== r.name),
-						)
-					: []),
-				...boardTools(r.name, board),
-			],
-			...(r.role === "tester"
-				? {
-						extensions: [createRstTester({ dir: rstDir, toolbox: join(dir, "rst", "toolbox") })],
-						extraTools: [...RST_TOOLS],
-					}
-				: {}),
-		});
-	}),
-);
+const sandboxOf = (wt: string) => ({ ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt });
+const othersOf = (name: string) => names.filter((n) => n !== name);
+
+function builderAgent(a: Attempt) {
+	// bestof workers get the same prompt as solo but no teammates and no mail tools: they are independent.
+	const teammates = mode === "bestof" ? [] : othersOf(a.agent);
+	return createLiveAgent({
+		name: a.agent,
+		cwd: a.wt,
+		profile: "build",
+		trace,
+		sandbox: sandboxOf(a.wt),
+		readRoots: [a.wt],
+		writeRoots: [a.wt],
+		systemPrompt: `${BUILDER(a.spec)}\nTeammates: ${teammates.join(", ") || "none"}.\n${PROTOCOL}`,
+		swarmTools: [...(teammates.length ? mailTools(a.agent, mailbox, teammates) : []), ...boardTools(a.agent, board)],
+	});
+}
+
+function testerAgent(a: Attempt, i: number) {
+	const name = testers[i]!;
+	const rstDir = join(dir, "rst", name);
+	return createLiveAgent({
+		name,
+		cwd: a.wt,
+		profile: "build",
+		trace,
+		sandbox: sandboxOf(a.wt),
+		readRoots: [a.wt],
+		writeRoots: [join(a.wt, "tests/probes")],
+		systemPrompt: `${TESTER(a.spec, rstDir)}\nTeammates: ${othersOf(name).join(", ") || "none"}.\n${PROTOCOL}`,
+		swarmTools: [...mailTools(name, mailbox, othersOf(name)), ...boardTools(name, board)],
+		extensions: [createRstTester({ dir: rstDir, toolbox: join(dir, "rst", "toolbox") })],
+		extraTools: [...RST_TOOLS],
+	});
+}
+
+const agents = await Promise.all([
+	...attempts.map(builderAgent),
+	...(mode === "swarm" ? attempts.map(testerAgent) : []),
+]);
+const briefs: Record<string, string> = {};
+for (const a of attempts) briefs[a.agent] = "Claim your build task and do it. Task spec follows on claim.";
+attempts.forEach((a, i) => {
+	if (testers[i])
+		briefs[testers[i]!] =
+			`Start your charter and review the sources now; your explore task unlocks when the build is verified. Message ${a.agent} with concrete problems.`;
+});
 const outcome = await runSwarm({
 	agents,
 	mailbox,
@@ -138,14 +178,7 @@ const outcome = await runSwarm({
 	budgetUsd: Number(budget),
 	deadlineMs: 45 * 60_000,
 	maxNudges: 4,
-	briefs: Object.fromEntries(
-		roles.map((r, i) => [
-			r.name,
-			r.role === "builder"
-				? `Claim your build task and do it. Task spec follows on claim.`
-				: `Start your charter and review the sources now; your explore task unlocks when the build is verified. Message builder-${Math.floor(i / 2) + 1} with concrete problems.`,
-		]),
-	),
+	briefs,
 });
 // Await the close: it emits session_shutdown, which is when rst writes each tester's summary.json.
 for (const a of agents) await a.close();
@@ -153,26 +186,37 @@ const readRstSummary = (name: string) => {
 	const p = join(dir, "rst", name, "summary.json");
 	return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined;
 };
-const summary = chosen.map((s, i) => {
-	const wt = wtOf.get(s.id)!;
-	const b = board.get(`B${i + 1}`)!;
-	const x = board.get(`X${i + 1}`);
+// One row per build task in every mode; bestof's rows are its N attempts, read by run-reader.
+const summary = attempts.map((a, i) => {
+	const b = board.get(a.taskId)!;
+	const x = testers[i] ? board.get(`X${i + 1}`) : undefined;
 	return {
-		spec: s.id,
-		title: s.title,
-		worktree: wt,
-		drift: worktreeDrift(wt, verifiedShas.get(`B${i + 1}`)),
+		spec: a.spec.id,
+		title: a.spec.title,
+		worktree: a.wt,
+		drift: worktreeDrift(a.wt, verifiedShas.get(a.taskId)),
 		build: { status: b.status, attempts: b.reports.length, verdicts: b.reports.map((r) => r.verdict) },
 		explore: x
 			? {
 					status: x.status,
 					findings: x.reports.map((r) => ({ summary: r.summary, evidence: r.evidence })),
-					rst: readRstSummary(`tester-${i + 1}`),
+					rst: readRstSummary(testers[i]!),
 				}
 			: undefined,
 	};
 });
-writeOutcome(dir, outcome, { mode, summary });
+// Best-of succeeds if any attempt passes the gate: the winner is the first gate_pass in the trace.
+const winner =
+	mode === "bestof"
+		? pickWinner(
+				readFileSync(trace.path, "utf8")
+					.split("\n")
+					.filter((l) => l.trim())
+					.map((l) => JSON.parse(l) as { kind: string; id?: string; t: number }),
+				attempts.map((a) => a.taskId),
+			)
+		: undefined;
+writeOutcome(dir, outcome, winner === undefined ? { mode, summary } : { mode, summary, winner });
 console.log(
 	JSON.stringify({
 		dir,
@@ -181,6 +225,7 @@ console.log(
 		costUsd: outcome.costUsd.toFixed(3),
 		min: (outcome.durationMs / 60000).toFixed(1),
 		board: board.list().map((t) => `${t.id}:${t.status}/${t.reports.length}`),
+		...(winner === undefined ? {} : { winner }),
 	}),
 );
 process.exit(0);

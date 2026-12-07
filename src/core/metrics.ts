@@ -33,6 +33,19 @@ export interface ConditionSummary {
 	messagesPerTask: number;
 }
 
+/**
+ * Best-of-N winner (design §5): the task id whose gate passed first, or null when none did.
+ * Only ids in `ids` count, so another task's pass cannot name the winner.
+ */
+export function pickWinner(events: { kind: string; id?: string; t: number }[], ids: string[]): string | null {
+	let best: { id: string; t: number } | undefined;
+	for (const e of events) {
+		if (e.kind !== "gate_pass" || e.id === undefined || !ids.includes(e.id)) continue;
+		if (!best || e.t < best.t) best = { id: e.id, t: e.t };
+	}
+	return best?.id ?? null;
+}
+
 function median(values: number[]): number {
 	const s = [...values].sort((a, b) => a - b);
 	const mid = Math.floor(s.length / 2);

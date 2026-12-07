@@ -89,6 +89,41 @@ test("run-reader: a solo run with one verified build has no rejected reports", (
 	assert.equal(facts.refusedClaims, 0);
 });
 
+test("run-reader: a bestof run with a winner is one verified build task with N attempts", () => {
+	const bestof = {
+		reason: "done",
+		costUsd: 0.42,
+		durationMs: 300000,
+		mode: "bestof",
+		winner: "B2",
+		summary: [
+			{ spec: "H4", build: { status: "verified", attempts: 1 } },
+			{ spec: "H4", build: { status: "verified", attempts: 1 } },
+			{ spec: "H4", build: { status: "failed", attempts: 2 } },
+		],
+	};
+	const facts = readRunFacts(runDir(bestof, []), "bestof");
+	assert.deepEqual(facts.tasks, [{ id: "H4", kind: "build", status: "verified", attempts: 3 }]);
+	assert.equal(facts.costUsd, 0.42, "the cost is the whole run's, not one attempt's");
+	assert.equal(facts.messages, 0);
+});
+
+test("run-reader: a bestof run without a winner is one failed build task", () => {
+	const bestof = {
+		reason: "done",
+		costUsd: 0.27,
+		durationMs: 280000,
+		mode: "bestof",
+		winner: null,
+		summary: [
+			{ spec: "H4", build: { status: "failed", attempts: 1 } },
+			{ spec: "H4", build: { status: "failed", attempts: 3 } },
+		],
+	};
+	const facts = readRunFacts(runDir(bestof, []), "bestof");
+	assert.deepEqual(facts.tasks, [{ id: "H4", kind: "build", status: "failed", attempts: 2 }]);
+});
+
 test("run-reader: tolerates a torn tail line in the trace", () => {
 	const dir = runDir(outcome, [{ kind: "message" }]);
 	writeFileSync(join(dir, "trace.jsonl"), '{"kind":"message"}\n{"kind":"mess', "utf8");
