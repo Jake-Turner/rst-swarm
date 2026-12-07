@@ -29,7 +29,35 @@ Written 2026-12-07 **before** any H5 run, so the result cannot shape the rule.
 ## Result
 (after the runs)
 
-## Work in progress (Claude, 09:58), not yet the result
+## Result (Claude, 2026-12-07 ~10:50)
+**By the pre-registered rule, the swarm becomes the default build mode, on rule 1's second clause.** The reasons it earns that default are narrower than the rule suggests; see the caveats below.
+
+| Mode | Verified | $ total | $ per verified | Mutants killed | Committed builds with a known cursor flaw |
+|---|---|---|---|---|---|
+| solo | 5/5 | 0.11 | 0.02 | 25/25 | 5/5 |
+| best-of-3 | 5/5 | 0.39 | 0.08 | 75/75 (15 attempts) | 5/5 |
+| swarm | 5/5 | 0.69 | 0.14 | 25/25 | 5/5 |
+
+Report: `runs/comparisons/h5/comparison.md`. Mutants: `runs/loop/h5-mutants.jsonl`. Cursor probe: `runs/loop/h5-cursor-probe.jsonl`.
+
+- **Rule 1, first clause:** fails. All three modes verified 5/5.
+- **Rule 1, second clause: met in 4 of 5 runs.** In each, testers found a defect the gate missed, and Claude reproduced it with a behavioural probe through the branch's own adapter:
+  - run 1: dotted kid;
+  - run 2: Invalid Date `now` fails open;
+  - run 3: over-long cursor refused by verify;
+  - run 5: dotted kid again.
+  - Run 4's "unbounded decode before MAC" was not reproduced.
+- **Cost:** $0.14 against $0.08 per verified build is 1.75×, inside the 5× limit.
+
+**Caveats (they change what "default" should mean):**
+1. **The swarm's fixes were lost.** In runs 2 and 3 the builder fixed the tester's finding, but the fix sat uncommitted when the run ended "done": the task was already verified, so nothing waited for it. Every *committed* swarm build carries the same flaws as solo and best-of, so delivered quality was identical (mutants 25/25 everywhere). This is a harness bug (H-fix-1 in the backlog), fixable under the §7a exemption.
+2. **The defects are latent edge cases,** and none is customer-visible today. The dotted-kid flaw comes from Claude's own spec and is on 25/25 builds. The swarm's value here was information, not code.
+3. **n = 5:** the cost and finding rates are rough.
+4. **A cheaper design is untested:** a solo build ($0.02) plus one exploratory tester review. The exploration swarm found 9 confirmed product defects for $1.77, which suggests testers are where the value is.
+
+**What this means in practice:** use the swarm for build tasks once H-fix-1 lands. Then test the cheaper "solo + tester review" against it before making it permanent (M3).
+
+## Work in progress (superseded by Result) (Claude, 09:58), not yet the result
 - solo 5/5 verified ($0.018 to $0.030); best-of 5/5 (15/15 attempts); mutants 95/95 killed on all 19 solo and best-of branches.
 - swarm runs 1 to 3 (09-37-40, 09-45-50, 09-52-39): 3/3 verified, $0.122 to $0.167, swarm $0.14 per verified build vs best-of about $0.079 (1.7x, inside rule 1's 5x). Runs 4 and 5 running (h5-swarm-b).
 - Candidate tester defects, each to be **reproduced by Claude** and checked against the solo and best-of branches before counting:

@@ -44,3 +44,8 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | D4 | C2: should `projectInquiry` fail closed (minimal row or skip) on malformed stored rows, or throw? ADR 0080 §7 lists only 400/401/403/429/503 **Decided 2026-12-07: minimal row** (log and alert; never hide an enquiry). Unblocks C2b. | cycle-4 tester-1 |
 | D3 | ADR 0059 D9's example `/tenants/<id>/audio/…` is the S3 key, not the client URI; fix the ADR text? **Decided 2026-12-07: fix the ADR text** (label the S3 key, add the client URL). Task C10. | cycle-2 tester |
 | D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? **Decided 2026-12-07: drop `?? 900`; document uploads also 300 s.** Task C6b. | round-2 tester |
+
+## Harness bug fixes (§7a exemption)
+- **H-fix-1: post-verify fixes are lost when a swarm run ends.** runSwarm ends "done" once every task is verified. Changes a builder makes afterwards, in answer to a tester report, stay uncommitted and unverified in its worktree (seen in H5 swarm runs 2 and 3).
+  - **Fix:** a tester report against a verified task reopens it (or blocks "done") until the builder commits and the gate re-verifies.
+  - **Test:** a faux-agent test where a defect report after verification is followed by a commit, and "done" waits for it.
