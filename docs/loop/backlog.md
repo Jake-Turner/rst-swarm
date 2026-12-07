@@ -68,3 +68,4 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
   - **T4:** `requirePhone` is not enforced server-side for main or the demos; the committed InquiryInboxCard crashes on a row with no phone (the fix is uncommitted in `swarm/T4-mxdbammf`).
   - **T1:** a profile read error gives 500, and the 503 wording is off.
   - **Unaddressed tester findings for T5, T6 and T11:** listed in `docs/loop/m3/sonnet-cycle-1.md`.
+- **H-fix-6 (FIXED, see the commit "H-fix-6"):** the gate ran changed tests under the vitest `unit` project only, so a change whose test is a component test (`tests/component/*.tsx`) failed with "No test files found" (the T4 follow-up).

@@ -175,3 +175,17 @@ test("worktreeDrift: a modified tracked file listed first keeps its full path (H
 	writeFileSync(join(d, "a-tracked.ts"), "export const a = 2;\n");
 	assert.deepEqual(worktreeDrift(d, null).dirtyFiles, ["a-tracked.ts"]);
 });
+
+test("ttech gate: a component test runs under the component project, not unit (H-fix-6)", async () => {
+	const { d } = repo();
+	mkdirSync(join(d, "src", "components"), { recursive: true });
+	mkdirSync(join(d, "tests", "component"), { recursive: true });
+	writeFileSync(join(d, "src", "components", "Card.tsx"), "export const C = 1;\n");
+	writeFileSync(join(d, "tests", "component", "Card.test.tsx"), "// t\n");
+	const { commands, shell } = fakeShell();
+	const v = await gateVerifier(new MemoryTrace(), () => d, shell).verify(task, rep);
+	assert.equal(v.ok, true, v.detail);
+	const run = commands.find((c) => c.includes("vitest run"))!;
+	assert.match(run, /-p component/);
+	assert.doesNotMatch(run, /vitest run -p unit 'tests\/component/);
+});

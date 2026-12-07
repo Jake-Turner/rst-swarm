@@ -60,6 +60,12 @@ export function worktreeDrift(wt: string, verifiedSha: string | null | undefined
 	return { verifiedSha: verifiedSha ?? null, headSha, extraCommits, dirtyFiles };
 }
 
+/** Vitest projects for the changed tests: tests/component/** is the `component` project, everything else `unit` (H-fix-6). */
+const projects = (tests: string[]) =>
+	[...new Set(tests.map((t) => (t.startsWith("tests/component/") ? "component" : "unit")))]
+		.map((p) => `-p ${p}`)
+		.join(" ");
+
 export function gateVerifier(
 	trace: TraceSink,
 	worktreeOf: (task: Task) => string,
@@ -84,7 +90,7 @@ export function gateVerifier(
 			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
 			const unit = shell(
 				wt,
-				`npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`,
+				`npx vitest run ${projects(tests)} ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit -p component ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`,
 			);
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
 			git(
