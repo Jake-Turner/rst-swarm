@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@earendil-works/chord": "file:vendor/pi/packages/chord",
     "@earendil-works/pi-agent-core": "file:vendor/pi/packages/agent",
     "@earendil-works/pi-ai": "file:vendor/pi/packages/ai",
     "@earendil-works/pi-codemode": "file:vendor/pi/packages/codemode",
@@ -21,10 +22,10 @@
     "@earendil-works/pi-schema": "file:vendor/pi/packages/schema",
     "@earendil-works/pi-telemetry": "file:vendor/pi/packages/telemetry",
     "@earendil-works/pi-tui": "file:vendor/pi/packages/tui",
-    "@earendil-works/chord": "file:vendor/pi/packages/chord"
+    "typebox": "^1.3.27"
   },
   "devDependencies": {
-    "typescript": "7.0.2",
-    "@types/node": "22.19.19"
+    "@types/node": "22.19.19",
+    "typescript": "7.0.2"
   }
 }

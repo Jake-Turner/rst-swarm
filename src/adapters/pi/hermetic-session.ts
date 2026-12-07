@@ -14,6 +14,7 @@ import {
 	SessionManager,
 	SettingsManager,
 	type AgentSession,
+	type InlineExtension,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { PiAgent } from "./pi-agent.ts";
@@ -26,6 +27,11 @@ export interface HermeticAgentOptions {
 	cwd?: string;
 	/** Extra pi settings (merged over the hermetic defaults). */
 	settings?: Record<string, unknown>;
+	/** Built-in tool allowlist (e.g. read, grep). Default: none. */
+	tools?: string[];
+	/** Inline extensions (lane policy, trace hooks, custom tools). User extensions stay off. */
+	extensionFactories?: InlineExtension[];
+	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
 }
 
 export interface FauxAgent {
@@ -104,6 +110,7 @@ export async function createHermeticSession(
 		noPromptTemplates: true,
 		noThemes: true,
 		noContextFiles: true,
+		extensionFactories: opts.extensionFactories ?? [],
 		systemPrompt: opts.systemPrompt ?? "You are a worker agent in a test harness.",
 	});
 	await resourceLoader.reload();
@@ -112,11 +119,11 @@ export async function createHermeticSession(
 		agentDir,
 		modelRuntime: runtime,
 		model,
-		thinkingLevel: "off",
+		thinkingLevel: opts.thinkingLevel ?? "off",
 		sessionManager: SessionManager.inMemory(),
 		settingsManager,
 		resourceLoader,
-		noTools: "builtin",
+		...(opts.tools ? { tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)] } : { noTools: "builtin" as const }),
 		customTools: opts.customTools ?? [],
 	});
 	return session;
