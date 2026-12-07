@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Report, Task } from "../../../src/core/board.ts";
 import type { GateShell } from "../../../src/adapters/ttech/gate.ts";
-import { rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
+import { commandSegments, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
 
 const GOOD_SHEET = [
 	"## Charter",
@@ -162,4 +162,29 @@ test("rst verifier: accepts a sheet that states no problems were found, if a cit
 	const v = await verifier(s, shell).verify(s.task, report("no problems found", "see sheet.md"));
 	assert.equal(v.ok, true, v.detail);
 	assert.deepEqual(commands, ["node calc.mjs avg"]);
+});
+
+test("rst verifier: a navigation-only segment (`cd`) is not a citation and does not take a replay slot", async () => {
+	const dir = "/home/esp/projects/harness/wt-tester-1";
+	const command = `cd ${dir} && npx tsx tests/probes/a.ts`;
+	const sheet = `${GOOD_SHEET}\n\n## Commands\n- \`cd ${dir}\`\n- \`npx tsx tests/probes/a.ts\`\n`;
+	const s = session({ sheet, ledger: [{ command, error: false }] });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report("avg of empty input returns NaN", "see sheet.md"));
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, ["npx tsx tests/probes/a.ts"], "only the probe line is replayed");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(replay.map((r: { command: string }) => r.command), ["npx tsx tests/probes/a.ts"]);
+});
+
+test("rst verifier: navigation-only commands yield no candidates at all", async () => {
+	const dir = "/home/esp/projects/harness/wt-tester-1";
+	const s = session({ ledger: [{ command: `cd ${dir}` }, { command: `pushd ${dir}` }, { command: `popd ${dir}` }] });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report("avg of empty input returns NaN", `ran \`cd ${dir}\`, \`pushd ${dir}\`, \`popd ${dir}\``));
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /cite/i);
+	assert.deepEqual(commands, []);
+	assert.deepEqual(commandSegments(`cd ${dir}`), []);
+	assert.deepEqual(commandSegments(`pushd ${dir}`), []);
 });

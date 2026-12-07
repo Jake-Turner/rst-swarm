@@ -18,12 +18,16 @@ type LedgerBash = { command: string; error: boolean };
  * Candidate citations from one ledger bash call: the whole trimmed command, each trimmed line, and
  * each part split on `&&` or `;`. Testers often write a probe and run it in one multi-line call,
  * then quote only the run line in the sheet.
+ *
+ * Navigation-only segments (`cd`, `pushd`, `popd`) are never candidates: replaying one proves
+ * nothing and would take one of the few replay slots (H2d).
  */
 export function commandSegments(command: string): string[] {
 	const out: string[] = [];
+	const navigation = /^(?:cd|pushd|popd)(?:\s|$)/;
 	const add = (s: string) => {
 		const t = s.trim();
-		if (t.length >= 8 && !out.includes(t)) out.push(t);
+		if (t.length >= 8 && !navigation.test(t) && !out.includes(t)) out.push(t);
 	};
 	add(command);
 	for (const line of command.split(/\r?\n/)) {
