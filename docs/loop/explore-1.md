@@ -22,3 +22,9 @@ Each tester recorded more findings: read every findings.md in full. Their probes
 2. Rank by who it hurts and how badly, then write a plain summary for the user and add a section to the artifact (`read_artifact` first; the local copy is stale).
 3. Find out why the reports failed verification, and fix it if it is a harness bug (bug fixes are exempt from the freeze).
 4. Budget lesson: 4 testers need about $2 for 20 minutes. Plan the next run at about $0.50 per tester.
+
+## Budget for the next run (user, 2026-12-07)
+"I think its worth bumping the budget. if the testers find value."
+- **Plan:** once at least 2 of run 1's claims reproduce, run explore 2 at up to $3 (4 testers × $0.75, about 25 min). Each tester starts from its own `not-covered.md`, so it goes deeper instead of repeating.
+- **If fewer than 2 reproduce:** keep $1 and fix the charters or the prompt first.
+- **Day total:** stays at $10. About $3 is spent so far.
