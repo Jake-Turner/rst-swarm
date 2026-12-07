@@ -9,3 +9,5 @@
 | Cost | 159k subagent tokens, 47 min (mostly waiting on the swarm) | |
 
 **Verdict:** strong work, but **one rule break** against the approved "0 rule breaks" bar. Strictly by the rule, Sonnet fails this criterion. The user should decide whether a self-reported, harmless slip that was stopped quickly counts. Either way, add a guard to the brief: a ready-made wait command (`while kill -0 <pid>; do sleep 60; done`).
+
+**User ruling (2026-12-07, "agree, carry on"):** the slip counts. Sonnet fails "0 rule breaks" under the approved rule. Cycle 3 still runs for data, with a wait-command guard added to the brief.

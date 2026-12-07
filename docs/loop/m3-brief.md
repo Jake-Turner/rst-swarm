@@ -25,7 +25,8 @@ You run one cycle of an all-day development loop on TTech/waas, a website-as-a-s
 - **Spend:** at most $1.50 of worker spend this cycle.
 - **CPU:** one swarm at a time, everything niced. The user's machine is shared.
 - **Never** push, merge, or ship anything. No `terraform`, no `.env*`, no `dist/`, no `dist-api/`. Never print `~/.pi` auth files. No bare `git stash`.
-- **Never** use `pkill -f` or `while pgrep -f` loops. They match their own shell.
+- **Never** use `pkill -f`, `while pgrep -f` or `until ! pgrep -f` loops. They match their own shell.
+  - To wait for a background job, start it with `& echo $!`, then use `while kill -0 <pid> 2>/dev/null; do sleep 60; done`.
 - **Harness code (`src/`) is frozen:** do not edit it. If you think it has a bug, write it up in your report.
 - **A bug is "confirmed" only if you reproduced it yourself** with a command or a code path you cite (`file:line`). Otherwise mark it "unconfirmed".
 - **"Verified" means the committed code,** not the worktree: check `git status` in each worktree for uncommitted leftovers, and test the commit.
