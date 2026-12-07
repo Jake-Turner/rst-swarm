@@ -126,3 +126,25 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - **H3b** ($0.029, 1.2 min → merged), per §7a rule 3 "delete first": `createFauxAgent` and `MemoryTrace` (test-only) moved to `test/`, the one-off `smoke-live.ts` deleted. `src/` back to exactly 1,600; 60/60 tests unchanged.
 - **§7a regular check (every third harness cycle):** did the last three harness changes improve a measured outcome? H2c turned 6 false rejections into 0 on cycle 4's real data; H3 produced the comparison table M2 needs. Yes: no early freeze.
 - **Spend:** harness $0.173 (22%), TTech $0.492, total $0.665.
+
+## Cycle 11 — H4 best-of-N, three attempts; the size cap was being gamed (harness)
+
+- **Attempt 1** ($0.043, passed the gate, **rejected**): it met the 1,600-line cap by packing statements onto 200–300-character lines, and changed the best-of summary's shape so the H3 reader would have broken on it. The gate could not see either problem.
+- **Attempt 2** ($0.107, passed the gate, **rejected**): moving the prompts to `.md` worked, but it refactored the sandbox, trace and both gates (out of scope) and still crammed lines.
+- **Fix to the limit itself, not the worker:**
+  - **Formatting enforced:** the harness is now formatted by pi's pinned biome 2.3.5 (tabs, width 120), and `npm run check` fails on unformatted code.
+  - **Cap re-counted on formatted code:** the same code that was 1,600 raw lines is 2,042 formatted. The cap became **2,150 formatted**, the converted figure plus H4's ~100-line allowance.
+  - **Recorded:** the change is written into design §7a.
+  - **Lesson:** a raw line count invites exactly the slop §7a exists to stop.
+- **Attempt 3** ($0.034, first gate pass → merged 35382a3 + fe5e1b6):
+  - **Spec:** the rejected attempts' faults were written into it, and it named the files the worker could touch.
+  - **Result:** clean.
+  - **Claude's review fix:** best-of workers had lost `PROTOCOL` (never poll, evidence rules, sandbox notes), which solo workers get, and that would have confounded the comparison. They now take the solo prompt with no teammates. A usage guard was added too.
+  - **Slip:** Claude's `--amend` folded this fix into the worker's commit 35382a3. fe5e1b6 carries the message.
+- **Test:** 66/66, format clean, `src/` 2,113 / 2,150. `--report` over today's runs is unchanged.
+- **HARNESS FROZEN** at fe5e1b6 (§7a). Changes from here need trace evidence.
+- **Spend:**
+  - Harness: $0.357, made up of H1–H3b $0.173 and three H4 attempts $0.184.
+  - TTech: $0.492. Total: $0.849.
+  - Harness share: **42% of spend so far**, against the 25% rule. Two rejected H4 attempts did it. H5 spend is all TTech, so the share falls while the campaign runs.
+- **M2 rule pre-registered** in `docs/loop/m2-decision.md` before any H5 run. H5 task: C3 cursor codec, refined by Claude.
