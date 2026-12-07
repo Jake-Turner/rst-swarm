@@ -98,7 +98,10 @@ export class Board {
 	async report(id: string, agent: string, r: Omit<Report, "by" | "at" | "verdict">): Promise<Report> {
 		const t = this.tasks.get(id);
 		if (!t) throw new Error(`no task ${id}`);
-		if (t.owner !== agent || t.status !== "claimed") throw new Error(`task ${id} is not claimed by you`);
+		// H-fix-1b: the owner of a verified task may report a follow-up fix; the verifier re-runs, the task stays verified.
+		const followUp = t.status === "verified" && t.owner === agent && r.status === "done";
+		if (t.owner !== agent || (t.status !== "claimed" && !followUp))
+			throw new Error(`task ${id} is not claimed by you`);
 		const report: Report = { ...r, by: agent, at: Date.now() };
 		t.reports.push(report);
 		if (r.status === "blocked") {
@@ -110,8 +113,9 @@ export class Board {
 				: { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };
 		}
 		const attempts = t.reports.length;
-		if (report.verdict.ok) t.status = "verified";
-		else if (r.status === "blocked" || attempts >= t.maxAttempts) t.status = "failed";
+		// A follow-up never changes status: a failed one leaves the verified commit standing.
+		if (!followUp && report.verdict.ok) t.status = "verified";
+		else if (!followUp && (r.status === "blocked" || attempts >= t.maxAttempts)) t.status = "failed";
 		this.trace.write({
 			kind: "report",
 			id,

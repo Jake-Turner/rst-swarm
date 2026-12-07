@@ -196,3 +196,22 @@ test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fi
 	assert.equal(out.reason, "done", JSON.stringify(out));
 	assert.ok(fixCommitted, "run ended while the builder was still applying the tester's fix");
 });
+
+test("board: the owner of a verified task can report a follow-up fix; it is re-verified and the task stays verified (H-fix-1b)", async () => {
+	const { board, verdicts } = rig(["builder", "other"]);
+	board.create({ id: "T1", kind: "build", title: "x", spec: "s", eligible: ["builder"] });
+	board.claim("T1", "builder");
+	await board.report("T1", "builder", { status: "done", summary: "first", evidence: "gate" });
+	assert.equal(board.get("T1")!.status, "verified");
+	verdicts.push(true);
+	const ok = await board.report("T1", "builder", { status: "done", summary: "tester's fix", evidence: "gate" });
+	assert.equal(ok.verdict!.ok, true);
+	verdicts.push(false, false, false);
+	for (let i = 0; i < 3; i++)
+		await board.report("T1", "builder", { status: "done", summary: "bad fix", evidence: "gate" });
+	assert.equal(board.get("T1")!.status, "verified", "failed follow-ups never unverify or fail the task");
+	await assert.rejects(
+		board.report("T1", "other", { status: "done", summary: "x", evidence: "y" }),
+		/not claimed by you/,
+	);
+});

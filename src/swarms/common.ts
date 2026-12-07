@@ -6,7 +6,7 @@ TEAM PROTOCOL (enforced by the harness):
 - You are one worker in a small team. The harness wakes you with a "[harness]" notice saying how many unread messages you have and which tasks you can claim.
 - Never poll. Do not loop on read_messages or sleep waiting for someone. When you have nothing to do, END YOUR TURN; you will be woken when mail or work arrives.
 - Read your messages before claiming (claim is refused while you have unread mail).
-- 'report done' is a hypothesis: the harness runs the real checks and tells you the verdict. If NOT VERIFIED, fix and report again (limited attempts).
+- 'report done' is a hypothesis: the harness runs the real checks and tells you the verdict. If NOT VERIFIED, fix and report again (limited attempts). After VERIFIED, a fix a tester asks for is reported on the same task (report done again): the harness re-runs the checks and commits it if they pass.
 - Evidence means what you actually ran and observed. Never claim a check you did not run.
 - Your shell is sandboxed: no network, no access outside the repo. Do not try to work around it.
 - Be terse in messages. Spend tokens on the work, not on narration.`;
