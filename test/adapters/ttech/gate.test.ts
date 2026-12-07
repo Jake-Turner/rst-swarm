@@ -166,3 +166,12 @@ test("sandbox: starts from an empty environment, so no host token or agent marke
 	);
 	assert.ok(names.includes("HOME") && names.includes("PATH"));
 });
+
+test("worktreeDrift: a modified tracked file listed first keeps its full path (H-fix-5)", () => {
+	const { d, g } = repo();
+	writeFileSync(join(d, "a-tracked.ts"), "export const a = 1;\n");
+	g("add", "-A");
+	g("commit", "-q", "--no-verify", "-m", "tracked");
+	writeFileSync(join(d, "a-tracked.ts"), "export const a = 2;\n");
+	assert.deepEqual(worktreeDrift(d, null).dirtyFiles, ["a-tracked.ts"]);
+});

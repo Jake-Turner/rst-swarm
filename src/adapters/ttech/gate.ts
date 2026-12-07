@@ -48,7 +48,11 @@ export type WorktreeDrift = { verifiedSha: string | null; headSha: string; extra
  */
 export function worktreeDrift(wt: string, verifiedSha: string | null | undefined): WorktreeDrift {
 	const headSha = git(wt, "rev-parse", "--short", "HEAD");
-	const dirtyFiles = git(wt, "status", "--porcelain", "--untracked-files=all")
+	// Untrimmed: git() trims, which would eat the leading status space of the first line (H-fix-5).
+	const dirtyFiles = execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
+		cwd: wt,
+		encoding: "utf8",
+	})
 		.split("\n")
 		.map((l) => l.slice(3).trim())
 		.filter((f) => f.length > 0 && !f.startsWith("tests/probes/"));
