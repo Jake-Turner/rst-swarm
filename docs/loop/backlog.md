@@ -60,3 +60,5 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
   - `astro preview` backgrounds itself under `AI_AGENT`, so Playwright's webServer exits.
 
   Fix: bind the browser cache read-only (or set `PLAYWRIGHT_BROWSERS_PATH`), and clear `AI_AGENT` for the gate's shell. Test: a gate run on a `.tsx` change reaches the WCAG step and runs it. Then re-run T2 (fix-b B1, `swarm/T2-*`; the fix is implemented but uncommitted).
+- **H-fix-4 (FIXED 4e7ef01, security):** the bwrap sandbox inherited the host environment. Every worker shell could read this Claude Code session's `CLAUDE_CODE_MESSAGING_TOKEN`, socket paths and agent markers (`CLAUDECODE` and others, which also made `astro preview` background itself). The sandbox now starts with `--clearenv` and sets HOME, PATH, CI, GIT_TERMINAL_PROMPT and LANG. Test: `sandbox: starts from an empty environment`. No evidence that any worker read the token; the risk existed for every swarm run before 4e7ef01.
+- **T2:** re-gated by Claude after H-fix-3 and H-fix-4. The full pre-commit, including WCAG, passed; committed `swarm/T2-mxd8l3ci` 6dd1177c.
