@@ -75,3 +75,4 @@ Report: `runs/comparisons/h5/comparison.md`. Mutants: `runs/loop/h5-mutants.json
   - Not a mode difference: mutants 95/95 killed everywhere.
   - **For the rule:** each of swarm runs 1–3 had a tester-found, Claude-reproduced defect that the gate (the task's own tests) missed. Whether these count as "real" is judged by who they hurt. All are latent edge cases, none customer-visible today. Decide once runs 4–5 are in.
 - Rule 1's clause "a real defect the gate missed in at least 2 of 5 runs" may be met. Reproduce first, and judge "real" by who it hurts.
+- H-fix-1 (after H5 finished, so it did not affect the H5 runs): `src/core/swarm.ts` "done" now waits for agents mid-turn. Test added; 67/67 pass; src at 2,008 lines.

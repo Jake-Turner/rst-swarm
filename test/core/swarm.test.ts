@@ -159,3 +159,40 @@ test("swarm: goes quiescent instead of nudging forever", async () => {
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fix was lost)", async () => {
+	const { board, mailbox, trace, agents } = rig(["builder", "tester"]);
+	const [builder, tester] = agents;
+	board.create({ id: "T1", kind: "build", title: "x", spec: "s", eligible: ["builder"] });
+	let fixCommitted = false;
+	builder.act = async () => {
+		if (board.get("T1")!.status === "open") {
+			board.claim("T1", "builder");
+			await board.report("T1", "builder", { status: "done", summary: "ok", evidence: "gate" });
+			mailbox.send("builder", "tester", "T1 verified, please test");
+			return;
+		}
+		if (!mailbox.unread("builder")) return;
+		mailbox.read("builder");
+		await new Promise((r) => setTimeout(r, 300)); // fixing the tester's finding, then committing
+		fixCommitted = true;
+	};
+	tester.act = async () => {
+		if (!mailbox.unread("tester")) return;
+		mailbox.read("tester");
+		mailbox.send("tester", "builder", "defect: dotted kid breaks verify");
+	};
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 20,
+		quietMs: 1000,
+	});
+	assert.equal(out.reason, "done", JSON.stringify(out));
+	assert.ok(fixCommitted, "run ended while the builder was still applying the tester's fix");
+});

@@ -44,7 +44,14 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 	let stopping = false;
 	let quietSince: number | undefined;
 	const inFlight = new Set<string>();
-	const done = o.done ?? (() => o.board.allSettled() && o.mailbox.totalUnread() === 0);
+	// Not done while any agent is mid-turn: a builder answering a tester after verification would lose its fix (H-fix-1).
+	const done =
+		o.done ??
+		(() =>
+			o.board.allSettled() &&
+			o.mailbox.totalUnread() === 0 &&
+			inFlight.size === 0 &&
+			o.agents.every((a) => !a.isBusy()));
 	const cost = () => o.agents.reduce((s, a) => s + a.usage().costUsd, 0);
 
 	const notice = (name: string): string | undefined => {

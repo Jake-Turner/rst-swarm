@@ -46,6 +46,6 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | D2 | C6: drop the adapter `?? 900` default? Should document uploads (ADR 0051) also be 300 s? **Decided 2026-12-07: drop `?? 900`; document uploads also 300 s.** Task C6b. | round-2 tester |
 
 ## Harness bug fixes (§7a exemption)
-- **H-fix-1: post-verify fixes are lost when a swarm run ends.** runSwarm ends "done" once every task is verified. Changes a builder makes afterwards, in answer to a tester report, stay uncommitted and unverified in its worktree (seen in H5 swarm runs 2 and 3).
+- **H-fix-1 (FIXED in this commit): post-verify fixes are lost when a swarm run ends.** The fix: "done" now also waits for no agent being mid-turn; budget and deadline still bound the run. Not yet done: re-verifying a post-verify commit. runSwarm ends "done" once every task is verified. Changes a builder makes afterwards, in answer to a tester report, stay uncommitted and unverified in its worktree (seen in H5 swarm runs 2 and 3).
   - **Fix:** a tester report against a verified task reopens it (or blocks "done") until the builder commits and the gate re-verifies.
   - **Test:** a faux-agent test where a defect report after verification is followed by a commit, and "done" waits for it.
