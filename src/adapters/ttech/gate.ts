@@ -13,19 +13,22 @@ export const TTECH_ROOT = "/home/esp/projects/harness/runs/ttech";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-function sh(cwd: string, command: string, timeoutMs = 20 * 60_000): { ok: boolean; out: string } {
+export type GateShell = (cwd: string, command: string) => { ok: boolean; out: string };
+
+/** The default shell runner: every command runs inside the bwrap sandbox, no network. */
+export const sandboxedShell: GateShell = (cwd, command) => {
 	try {
-		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "pipe"] });
+		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), { encoding: "utf8", timeout: 20 * 60_000, stdio: ["ignore", "pipe", "pipe"] });
 		return { ok: true, out };
 	} catch (e) {
 		const err = e as { stdout?: string; stderr?: string; message: string };
 		return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
 	}
-}
+};
 
 const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
 
-export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string): Verifier {
+export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string, shell: GateShell = sandboxedShell): Verifier {
 	return {
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
@@ -36,10 +39,12 @@ export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => strin
 			if (!files.length) return { ok: false, detail: "no changes staged: nothing to verify" };
 			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
 			if (!tests.length) return { ok: false, detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}` };
-			const pre = sh(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
+			const pre = shell(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
 			if (!pre.ok) return { ok: false, detail: `pre-commit gate FAILED:\n${tail(pre.out)}` };
+			const lint = shell(wt, "npm run -s lint 2>&1");
+			if (!lint.ok) return { ok: false, detail: `lint FAILED:\n${tail(lint.out)}` };
 			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
-			const unit = sh(wt, `npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`);
+			const unit = shell(wt, `npx vitest run -p unit ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`);
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
 			git(wt, "commit", "-q", "--no-verify", "-m", `${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`);
 			const sha = git(wt, "rev-parse", "--short", "HEAD");
