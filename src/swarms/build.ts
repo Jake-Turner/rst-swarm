@@ -6,7 +6,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Board, type Verifier } from "../core/board.ts";
+import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
@@ -14,6 +14,7 @@ import { createLiveAgent } from "../adapters/pi/live-agent.ts";
 import { createRstTester, RST_TOOLS } from "../adapters/pi/rst-extension.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, TTECH_ROOT } from "../adapters/ttech/gate.ts";
+import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 
 interface Spec { id: string; title: string; spec: string; acceptance: string; sources: string[] }
@@ -30,20 +31,14 @@ const mailbox = new Mailbox(names, trace);
 const wtOf = new Map<string, string>();
 for (const s of chosen) wtOf.set(s.id, makeWorktree(`${mode === "solo" ? "baseline" : "swarm"}/${s.id}-${Date.now().toString(36)}`));
 
-const toolCalls = (agent: string, tool: string) => readFileSync(trace.path, "utf8").split("\n").filter((l) => l.includes(`"kind":"tool","agent":"${agent}","tool":"${tool}"`)).length;
-const exploreVerifier: Verifier = {
-	async verify(task, r) {
-		const n = toolCalls(task.owner!, "bash");
-		if (n < 2) return { ok: false, detail: `UNSUPPORTED: you ran ${n} shell commands; exploration needs real experiments` };
-		if (!/problem|finding|no problems|issue/i.test(r.summary + r.evidence)) return { ok: false, detail: "report findings as Problem / Example / Oracle (or say explicitly that you found no problems and what you tried)" };
-		return { ok: true, detail: `findings recorded (${n} shell commands run)` };
-	},
-};
-const board = new Board(trace, { build: gateVerifier(trace, (t) => wtOf.get(t.meta.spec as string)!), explore: exploreVerifier }, (n) => mailbox.unread(n));
+const board = new Board(trace, {
+	build: gateVerifier(trace, (t) => wtOf.get(t.meta.spec as string)!),
+	explore: rstVerifier({ worktreeOf: (t) => wtOf.get(t.meta.spec as string)!, rstDirOf: (t) => join(dir, "rst", t.eligible[0]) }),
+}, (n) => mailbox.unread(n));
 chosen.forEach((s, i) => {
 	const b = mode === "solo" ? "solo" : `builder-${i + 1}`;
 	board.create({ id: `B${i + 1}`, kind: "build", title: s.title, eligible: [b], maxAttempts: 4, meta: { spec: s.id }, spec: `${s.spec}\n\nACCEPTANCE: ${s.acceptance}\nSOURCES: ${s.sources.join(", ")}\n\nThe harness gate: stages your worktree, requires at least one tests/**/*.test.ts file in the diff, runs scripts/hooks/pre-commit.mjs --check-only and the related vitest unit tests. Do not commit yourself.` });
-	if (mode !== "solo") board.create({ id: `X${i + 1}`, kind: "explore", title: `Explore: ${s.title}`, eligible: [`tester-${i + 1}`], after: [`B${i + 1}`], spec: `Exploratory test of B${i + 1} (${s.title}). Report findings as Problem / Example / Oracle.` });
+	if (mode !== "solo") board.create({ id: `X${i + 1}`, kind: "explore", title: `Explore: ${s.title}`, eligible: [`tester-${i + 1}`], after: [`B${i + 1}`], spec: `Exploratory test of B${i + 1} (${s.title}). Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).` });
 });
 
 const BUILDER = (s: Spec) => `You are the BUILDER for task "${s.title}" in the TTech/waas repo (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a unit test under tests/ that would fail without your change. Run the relevant vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence.`;

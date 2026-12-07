@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Report, Task } from "../../../src/core/board.ts";
+import type { GateShell } from "../../../src/adapters/ttech/gate.ts";
+import { rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
+
+const GOOD_SHEET = [
+	"## Charter",
+	"Probe the avg CLI with odd inputs.",
+	"",
+	"## Testing story",
+	"Product status: unconfirmed; I ran the CLI on several inputs.",
+	"",
+	"### How good the testing was",
+	"Shallow; a few shell runs on a small surface.",
+	"",
+	"## Findings recorded (rst_finding)",
+	"",
+	"- Problem: avg of no numbers prints NaN",
+	"  Example: `node calc.mjs avg`",
+	"  Oracle: user expectation (a teacher expects a message, not NaN)",
+	"  Found at 3m into the session",
+	"",
+	"## Not covered",
+	"- negative numbers",
+].join("\n");
+
+/** One rst session folder; ledger bash events as { command, error }. */
+function session(opts: { sheet?: string; closed?: boolean; ledger?: Array<{ command: string; error?: boolean }> } = {}) {
+	const root = mkdtempSync(join(tmpdir(), "rstverify-"));
+	const rstDir = join(root, "rst", "tester-1");
+	const worktree = join(root, "wt");
+	mkdirSync(rstDir, { recursive: true });
+	mkdirSync(worktree, { recursive: true });
+	writeFileSync(join(rstDir, "sheet.md"), opts.sheet ?? GOOD_SHEET);
+	if (opts.closed !== false) writeFileSync(join(rstDir, "closed"), "2026-01-01T00:00:00.000Z\n");
+	const events = [{ kind: "start", at: 1 }, ...(opts.ledger ?? [{ command: "node calc.mjs avg", error: false }]).map((c, i) => ({ kind: "tool", at: 10 + i, id: `t${i}`, name: "bash", args: { command: c.command }, mode: "T", error: !!c.error }))];
+	writeFileSync(join(rstDir, "ledger.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+	const task = { id: "X1", kind: "explore", title: "Explore", spec: "s", eligible: ["tester-1"], meta: { spec: "s1" } } as unknown as Task;
+	return { root, rstDir, worktree, task };
+}
+
+const report = (summary = "avg of empty input returns NaN", evidence = "sheet.md"): Report => ({ by: "tester-1", status: "done", summary, evidence, at: 0 });
+
+/** A fake shell mapping each command to a scripted result; records what ran, in order. */
+function fakeShell(results: Record<string, { ok: boolean; out: string }> = {}) {
+	const commands: string[] = [];
+	const shell: GateShell = (_cwd, command) => {
+		commands.push(command);
+		return results[command] ?? { ok: true, out: "" };
+	};
+	return { commands, shell };
+}
+
+function verifier(s: ReturnType<typeof session>, shell: GateShell, maxReplays?: number) {
+	return rstVerifier({ worktreeOf: () => s.worktree, rstDirOf: () => s.rstDir, shell, ...(maxReplays ? { maxReplays } : {}) });
+}
+
+test("rst verifier: refuses a session without `closed` and runs nothing", async () => {
+	const s = session({ closed: false });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /rst_end/);
+	assert.deepEqual(commands, []);
+});
+
+test("rst verifier: re-lints sheet.md itself; a certainty word is refused even though `closed` exists", async () => {
+	const sheet = GOOD_SHEET.replace("Product status: unconfirmed", "Product status: the CLI works");
+	// only the documented symptom differs: link it to the sheet
+	const s = session({ sheet });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report("avg of empty input returns NaN", "see sheet.md"));
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /certainty-word/);
+	assert.deepEqual(commands, []);
+});
+
+test("rst verifier: refuses when no ledger command is cited", async () => {
+	const s = session({ ledger: [{ command: "node calc.mjs sum 1 2", error: false }] });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /cite/i);
+	assert.deepEqual(commands, []);
+});
+
+test("rst verifier: refuses when a replayed command's status differs from the ledger, and records it", async () => {
+	const s = session();
+	const { commands, shell } = fakeShell({ "node calc.mjs avg": { ok: false, out: "Error: boom" } });
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /did not reproduce/);
+	assert.deepEqual(commands, ["node calc.mjs avg"]);
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(replay.map((r: { command: string; originalError: boolean; replayOk: boolean }) => [r.command, r.originalError, r.replayOk]), [["node calc.mjs avg", false, false]]);
+	assert.match(replay[0].replayOutTail, /boom/);
+});
+
+test("rst verifier: all cited commands match; each runs once, at most maxReplays, and replay.json is written", async () => {
+	const cmds = ["node calc.mjs avg", "node calc.mjs avg 1", "node calc.mjs sum 1 2", "node calc.mjs sum 1", "node -e 'process.exit(3)'"];
+	const sheet = `${GOOD_SHEET}\n\n## Commands\n${cmds.map((c) => `- \`${c}\``).join("\n")}\n`;
+	const s = session({ sheet, ledger: cmds.map((command) => ({ command })) });
+	const { commands, shell } = fakeShell({ "node -e 'process.exit(3)'": { ok: false, out: "" } });
+	const v = await verifier(s, shell, 3).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.match(v.detail, /replayed 3 of 5/);
+	assert.deepEqual(commands, cmds.slice(0, 3));
+	assert.deepEqual(commands, [...new Set(commands)], "no command ran twice");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.equal(replay.length, 3);
+	assert.ok(replay.every((r: { replayOk: boolean }) => r.replayOk));
+});
+
+test("rst verifier: accepts a sheet that states no problems were found, if a cited command replays", async () => {
+	const sheet = GOOD_SHEET.replace(/- Problem: avg of no numbers prints NaN\n  Example: `node calc.mjs avg`\n  Oracle: user expectation \(a teacher expects a message, not NaN\)\n  Found at 3m into the session/, "I found no problems in the inputs I tried. Ran: `node calc.mjs avg`.");
+	const s = session({ sheet });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report("no problems found", "see sheet.md"));
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, ["node calc.mjs avg"]);
+});
