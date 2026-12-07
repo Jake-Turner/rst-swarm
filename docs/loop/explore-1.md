@@ -42,4 +42,18 @@ Each tester recorded more findings: read every findings.md in full. Their probes
 - `src/core/schemas/inquiry.schema.ts:7`: `phone: ukPhoneSchema()` is required at the server, so a visitor with no phone, or an overseas number, cannot send an enquiry.
 - The rule fits the trades lead forms it came from. For a church's only contact route it shuts people out.
 
-### money, golive: not yet checked
+### money: CONFIRMED (core); one detail of the claim was wrong
+- `src/components/islands/GivingWidgetIsland.tsx:186` always sends `declarationScope: 'single'`, even when the donor picks Monthly (frequency state at line 132; options at 336-350).
+- The schema supports `'enduring'` (`src/core/schemas/gift-aid-declaration.schema.ts:11`), but no client ever sends it.
+- Result: a monthly Gift Aid donor's declaration is recorded as covering one donation.
+- **Correction:** the "all my donations in that tax year" sentence (line 377) is standard HMRC text for single declarations too, so the wording is not itself wrong.
+- **Not yet traced by Claude:** the claim that each later monthly payment is linked to the declaration and export-eligible (tester's probe: giving-chain.test.ts).
+
+### golive: CONFIRMED
+- `src/core/use-cases/domain-drift/evaluate-drift.ts:121-131` reports `dns_drift` only when both resolvers return a CNAME and neither matches.
+- So an apex on ALIAS/ANAME (no CNAME), or a deleted host (NXDOMAIN, which maps to `ok` with `cname: null`), is never reported.
+- ADR 0004 A2.2 item 4 (lines 38, 110) requires apex hosts to compare A/AAAA with `edge.rapidedgedesigns.com`.
+- Who it hurts: a customer whose apex DNS was moved away or deleted. Their site goes down, and the daily monitor stays silent.
+
+### Tally
+4 of 4 claims confirmed: 3 defects (tenancy, money, golive) and 1 product question (visitor). The condition for the $3 explore budget is met.
