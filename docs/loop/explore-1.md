@@ -60,3 +60,16 @@ Each tester recorded more findings: read every findings.md in full. Their probes
 
 ## Filed
 Written as tasks T1–T4 in TTech: `docs/plans/2026-12-07-explore-1-findings-fixes.md` on local branch `bugs/explore-1` (4bc42dac, worktree `runs/ttech/wt/bugs-explore-1`). Not pushed (no remote).
+
+## Run 2 (`runs/2026-12-07T10-07-33-explore`, $3 budget)
+- **Spend and time:** $0.767 in 7.4 min. The run ended "done", with all testers finished, rather than on budget, so the bigger budget was not the limit.
+- **Verifier:** tenancy and visitor verified; money failed/3; golive failed/2.
+- **Findings:** 24 raised, about 20 distinct, and none repeat run 1. That supports starting each tester from run 1's not-covered list.
+- **Reproduced by Claude (5):**
+  - £0-setup plans cannot onboard (probe re-run);
+  - negotiated price means no subscription (code);
+  - the offboard CLI has no cipher and leaves a tenant half-offboarded (probe re-run);
+  - editable content is never swept (code, plus the handler's own comment);
+  - placeholder text on the agency's live legal pages (code).
+- **Filed** as T5–T9 in TTech `docs/plans/2026-12-07-explore-1-findings-fixes.md` (6ec99ca7), with the other ~14 as unreproduced leads.
+- **Value per dollar so far:** 2 runs, $1.77, 9 confirmed defects (3 in money, 2 that block go-live).
