@@ -1,8 +1,7 @@
-/** pi ToolDefinitions bridging a worker to the core mailbox, board and candidates. */
+/** pi ToolDefinitions bridging a worker to the core mailbox and board. */
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Board } from "../../core/board.ts";
-import type { Candidates } from "../../core/candidates.ts";
 import type { Mailbox } from "../../core/mailbox.ts";
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -95,63 +94,6 @@ export function boardTools(me: string, board: Board): ToolDefinition[] {
 						evidence: p.evidence,
 					});
 					return `verdict: ${r.verdict!.ok ? "VERIFIED" : "NOT VERIFIED"}\n${r.verdict!.detail}`;
-				}),
-		}),
-	];
-}
-
-export function scoutTools(me: string, candidates: Candidates): ToolDefinition[] {
-	return [
-		defineTool({
-			name: "propose",
-			label: "Propose task",
-			description: "Propose one candidate task for the build swarm.",
-			parameters: Type.Object({
-				title: Type.String(),
-				sources: Type.Array(Type.String(), {
-					description: "repo-relative paths of the ADRs/specs/plans/code this comes from",
-				}),
-				spec: Type.String({ description: "what to change and where, concretely (files, functions)" }),
-				acceptance: Type.String({ description: "how a machine can check it: which unit tests to add or run" }),
-				est_lines: Type.Number({ description: "estimated changed lines" }),
-			}),
-			execute: async (_id, p) =>
-				guard(
-					() =>
-						`proposed ${candidates.propose({ by: me, title: p.title, sources: p.sources, spec: p.spec, acceptance: p.acceptance, estLines: p.est_lines }).id}`,
-				),
-		}),
-		defineTool({
-			name: "candidates",
-			label: "Candidates",
-			description: "List all proposed candidates with critiques so far.",
-			parameters: Type.Object({}),
-			execute: async () =>
-				guard(
-					() =>
-						candidates
-							.list()
-							.map(
-								(c) =>
-									`${c.id} by ${c.by}: ${c.title} (~${c.estLines} lines) sources=${c.sources.join(",")}\n  spec: ${c.spec}\n  acceptance: ${c.acceptance}\n  critiques: ${c.critiques.map((k) => `${k.keep ? "KEEP" : "DROP"} ${k.score}/5 ${k.objections}`).join(" | ") || "none"}`,
-							)
-							.join("\n\n") || "none yet",
-				),
-		}),
-		defineTool({
-			name: "critique",
-			label: "Critique",
-			description: "Judge a candidate: keep or drop, score 1-5, objections.",
-			parameters: Type.Object({
-				id: Type.String(),
-				keep: Type.Boolean(),
-				score: Type.Number(),
-				objections: Type.String(),
-			}),
-			execute: async (_id, p) =>
-				guard(() => {
-					candidates.critique(p.id, me, p.keep, p.score, p.objections);
-					return `critiqued ${p.id}`;
 				}),
 		}),
 	];
