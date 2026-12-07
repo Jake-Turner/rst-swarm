@@ -71,5 +71,5 @@ Written as tasks T1–T4 in TTech: `docs/plans/2026-12-07-explore-1-findings-fix
   - the offboard CLI has no cipher and leaves a tenant half-offboarded (probe re-run);
   - editable content is never swept (code, plus the handler's own comment);
   - placeholder text on the agency's live legal pages (code).
-- **Filed** as T5–T9 in TTech `docs/plans/2026-12-07-explore-1-findings-fixes.md` (6ec99ca7), with the other ~14 as unreproduced leads.
+- **Filed** as T5–T13 in TTech `docs/plans/2026-12-07-explore-1-findings-fixes.md` (6ec99ca7, ae28c4b5); about 10 leads remain unreproduced.
 - **Value per dollar so far:** 2 runs, $1.77, 9 confirmed defects (3 in money, 2 that block go-live).

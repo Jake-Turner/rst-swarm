@@ -158,3 +158,15 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
   - A translator fix for "write_to_file" in prose: dotfiles!4.
 - **CPU:** H5 processes run at nice 19. The solo series was stopped after its run 4, and series now run one at a time (see m2-decision.md, Deviations).
 - **Still open:** D1–D4 are product questions with alternatives, so a "yes" does not answer them.
+
+## Cycles 12–13 (H5 finished, exploration runs 1–2)
+- **H5 done.** solo, best-of-3 and swarm all verified 5/5; mutants were killed on every build. The swarm wins on rule 1 clause 2: tester-found, Claude-reproduced defects in 4 of 5 runs, at 1.75× best-of's cost. Result and caveats are in m2-decision.md.
+- **Surprise:** the swarm's fixes were never committed, because the run ended while the builder was mid-turn. Fixed as H-fix-1 (f7d3c4d) under the §7a bug-fix exemption, with a reproducing test.
+- **Lesson:** "verified" covers the commit the gate saw, not what is in the worktree when the run ends. Probe committed state.
+- **Exploration:** run 1 cost $1.00, with 4/4 claims reproduced. Run 2 cost $0.77, starting from run 1's not-covered lists: about 20 new findings, 9 reproduced.
+  - 13 tasks are filed in TTech on bugs/explore-1.
+  - Testers cost about $0.13 per confirmed defect, the best value of the day.
+- **Lesson:** the probe-first EXPLORER prompt plus Claude's reproduction works. About 1 in 3 tester claims had a detail wrong (for example, Gift Aid wording), so never file without reproducing.
+- **Mistakes:**
+  - a `pkill -f` pattern killed its own shell (again), so use `pgrep` and then `kill <pid>`;
+  - the first run-2 charters pointed at files outside the sandbox.
