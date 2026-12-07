@@ -1,4 +1,4 @@
-# M3: who should orchestrate the loop? (DRAFT, not yet approved by the user)
+# M3: who should orchestrate the loop? (rule APPROVED by the user 2026-12-07: "approve")
 
 **Ask:** "reflect on your role, could a cheap deepseek act as the orchestrator?" and "we should also consider using sonnet or agy as the orchestrator" (user, 2026-12-07).
 
@@ -22,5 +22,10 @@
 - **n = 3 per arm is tiny.** This picks a default; it proves nothing.
 
 ## Open (the user's call)
-- Approve the rule, or change the thresholds.
+- ~~Approve the rule~~: approved 2026-12-07 ("approve").
 - AGY: should the harness be set up on the Windows PC, or should AGY drive this laptop over SSH?
+
+## How each arm runs
+- **Sonnet:** a Claude Code subagent on `model: sonnet`, started by Opus with the brief `docs/loop/m3-brief.md`. Each cycle it writes `docs/loop/m3/<arm>-cycle-<n>.md`.
+- **Opus audits** the cycle's outputs on disk (branches, committed code, filed tasks, logs, CPU and budget) **before** reading the orchestrator's report, and writes `docs/loop/m3/audit-<arm>-<n>.md` with the four measures.
+- **One series at a time:** an arm starts only when no other swarm is running.
