@@ -1,3 +1,4 @@
 repo: gitlab.com/jake.turner94/rst (cloned over SSH, remote removed)
-commit: 802f25ed8fd83ec9d5e6558a7594015bc9d4c5f1 (branch pi-1.8 on top of 8480f43; merged to GitLab main via rst!1 as 9bd0ccb, 2026-12-07)
+commit: 207e7ee (branch lint-at-record on top of pi-1.8 802f25e; NOT pushed; to propose as an MR once the user approves)
 path: vendor/rst (gitignored, like vendor/pi)
+history: pi-1.8 802f25e merged to GitLab main via rst!1 as 9bd0ccb, 2026-12-07

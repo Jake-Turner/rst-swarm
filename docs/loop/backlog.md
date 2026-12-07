@@ -52,7 +52,7 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 - **H-fix-1b (FIXED, see the commit "H-fix-1b"):** H-fix-1 is not enough. The builder finished its turn, but a verified task cannot be reported again ("not claimed by you"), and builders must not commit. So a tester-confirmed follow-up diff stays uncommitted (`swarm/C6b-mxd7c3pq`: an expiry guard plus a new test).
   - **Fix:** `Board.report` accepts a follow-up report from the owner of a verified task. The gate re-runs on the new diff and commits if it passes; the task stays verified either way and the verdict is recorded. PROTOCOL tells builders about it.
   - **Test:** a faux-agent amend after verify produces a second gate run and commit.
-- **H-fix-2 (open, found by the Sonnet orchestrator in cycle 1):** the rst `rst_end` lint rejects certainty words that sit in append-only findings, which the tester cannot edit, so the explore/test report dead-ends (fix-a X2/X3 blocked).
+- **H-fix-2 (FIXED in vendor/rst 207e7ee on local branch lint-at-record; RST_PIN updated; NOT pushed):** the rst `rst_end` lint rejects certainty words that sit in append-only findings, which the tester cannot edit, so the explore/test report dead-ends (fix-a X2/X3 blocked).
   - **Fix:** lint only the narrative passed to `rst_end`, or let a finding be amended.
   - **Test:** a finding containing "works", followed by a clean narrative, closes.
 - **H-fix-3 (FIXED, see the commit "H-fix-3"):** the gate cannot pass any UI-file change. The repo pre-commit runs the WCAG Playwright suite, and inside the bwrap sandbox:
