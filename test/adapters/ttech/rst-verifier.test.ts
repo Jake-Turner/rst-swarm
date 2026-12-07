@@ -97,7 +97,47 @@ test("rst verifier: refuses when a replayed command's status differs from the le
 	assert.deepEqual(commands, ["node calc.mjs avg"]);
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
 	assert.deepEqual(replay.map((r: { command: string; originalError: boolean; replayOk: boolean }) => [r.command, r.originalError, r.replayOk]), [["node calc.mjs avg", false, false]]);
+	assert.equal(replay[0].whole, true, "a single-line cite is the whole ledger command");
 	assert.match(replay[0].replayOutTail, /boom/);
+});
+
+test("rst verifier: a multi-line probe+run command cited by its run line is replayed and accepted", async () => {
+	const command = ["cat > tests/probes/avg.ts <<'EOF'", "import { avg } from '../../src/calc.ts';", "console.log(avg([]));", "EOF", "npx tsx tests/probes/avg.ts"].join("\n");
+	const sheet = `${GOOD_SHEET}\n\n## Commands\n- \`npx tsx tests/probes/avg.ts\`\n`;
+	const s = session({ sheet, ledger: [{ command, error: false }] });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, ["npx tsx tests/probes/avg.ts"], "only the cited segment is replayed");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(replay.map((r: { command: string; whole: boolean; replayOk: boolean }) => [r.command, r.whole, r.replayOk]), [["npx tsx tests/probes/avg.ts", false, true]]);
+});
+
+test("rst verifier: a cited segment that did not run (command not found) is refused", async () => {
+	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
+	const s = session({ ledger: [{ command, error: false }] });
+	const { commands, shell } = fakeShell({ "npx tsx tests/probes/x.ts": { ok: false, out: "sh: 1: npx: command not found" } });
+	const v = await verifier(s, shell).verify(s.task, report("avg of empty input returns NaN", "ran npx tsx tests/probes/x.ts"));
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /did not reproduce/);
+	assert.match(v.detail, /command not found/);
+	assert.deepEqual(commands, ["npx tsx tests/probes/x.ts"]);
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.equal(replay[0].replayOk, false);
+	assert.equal(replay[0].whole, false);
+});
+
+test("rst verifier: a multi-line ledger command cited in full keeps the ledger status comparison", async () => {
+	const command = `node calc.mjs avg\nnode calc.mjs sum 1 2`;
+	const s = session({ ledger: [{ command, error: true }] });
+	const { commands, shell } = fakeShell({ [command.trim()]: { ok: true, out: "ok" } });
+	const v = await verifier(s, shell).verify(s.task, report("boom", `ran\n${command}`));
+	assert.equal(v.ok, false, "the whole command succeeded while the ledger recorded a failure");
+	assert.match(v.detail, /did not reproduce/);
+	assert.equal(commands[0], command.trim(), "the whole command is tried first");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.equal(replay[0].whole, true);
+	assert.equal(replay[0].replayOk, false);
 });
 
 test("rst verifier: all cited commands match; each runs once, at most maxReplays, and replay.json is written", async () => {

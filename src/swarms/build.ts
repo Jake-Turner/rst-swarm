@@ -13,7 +13,7 @@ import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { createLiveAgent } from "../adapters/pi/live-agent.ts";
 import { createRstTester, RST_TOOLS } from "../adapters/pi/rst-extension.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
-import { gateVerifier, makeWorktree, TTECH_ROOT } from "../adapters/ttech/gate.ts";
+import { gateVerifier, makeWorktree, worktreeDrift, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 
@@ -31,8 +31,9 @@ const mailbox = new Mailbox(names, trace);
 const wtOf = new Map<string, string>();
 for (const s of chosen) wtOf.set(s.id, makeWorktree(`${mode === "solo" ? "baseline" : "swarm"}/${s.id}-${Date.now().toString(36)}`));
 
+const verifiedShas = new Map<string, string>();
 const board = new Board(trace, {
-	build: gateVerifier(trace, (t) => wtOf.get(t.meta.spec as string)!),
+	build: gateVerifier(trace, (t) => wtOf.get(t.meta.spec as string)!, undefined, { onCommit: (taskId, sha) => verifiedShas.set(taskId, sha) }),
 	explore: rstVerifier({ worktreeOf: (t) => wtOf.get(t.meta.spec as string)!, rstDirOf: (t) => join(dir, "rst", t.eligible[0]) }),
 }, (n) => mailbox.unread(n));
 chosen.forEach((s, i) => {
@@ -41,7 +42,7 @@ chosen.forEach((s, i) => {
 	if (mode !== "solo") board.create({ id: `X${i + 1}`, kind: "explore", title: `Explore: ${s.title}`, eligible: [`tester-${i + 1}`], after: [`B${i + 1}`], spec: `Exploratory test of B${i + 1} (${s.title}). Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).` });
 });
 
-const BUILDER = (s: Spec) => `You are the BUILDER for task "${s.title}" in the TTech/waas repo (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a unit test under tests/ that would fail without your change. Run the relevant vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence.`;
+const BUILDER = (s: Spec) => `You are the BUILDER for task "${s.title}" in the TTech/waas repo (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a unit test under tests/ that would fail without your change. Run the relevant vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
 const TESTER = (s: Spec, dir: string) => `You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd). Do not edit source files; you may write probe tests ONLY under tests/probes/ (never committed).
 
 Your session is an accountable RST session: the harness records everything in ${dir}. Work through it, do not summarise it afterwards:
@@ -83,7 +84,7 @@ const summary = chosen.map((s, i) => {
 	const wt = wtOf.get(s.id)!;
 	const b = board.get(`B${i + 1}`)!;
 	const x = board.get(`X${i + 1}`);
-	return { spec: s.id, title: s.title, worktree: wt, build: { status: b.status, attempts: b.reports.length, verdicts: b.reports.map((r) => r.verdict) }, explore: x ? { status: x.status, findings: x.reports.map((r) => ({ summary: r.summary, evidence: r.evidence })), rst: readRstSummary(`tester-${i + 1}`) } : undefined };
+	return { spec: s.id, title: s.title, worktree: wt, drift: worktreeDrift(wt, verifiedShas.get(`B${i + 1}`)), build: { status: b.status, attempts: b.reports.length, verdicts: b.reports.map((r) => r.verdict) }, explore: x ? { status: x.status, findings: x.reports.map((r) => ({ summary: r.summary, evidence: r.evidence })), rst: readRstSummary(`tester-${i + 1}`) } : undefined };
 });
 writeOutcome(dir, outcome, { mode, summary });
 console.log(JSON.stringify({ dir, mode, reason: outcome.reason, costUsd: outcome.costUsd.toFixed(3), min: (outcome.durationMs / 60000).toFixed(1), board: board.list().map((t) => `${t.id}:${t.status}/${t.reports.length}`) }));

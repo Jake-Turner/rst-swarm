@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../../src/core/trace.ts";
-import { gateVerifier, type GateShell } from "../../../src/adapters/ttech/gate.ts";
+import { gateVerifier, worktreeDrift, type GateShell } from "../../../src/adapters/ttech/gate.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "ttechgate-"));
@@ -80,4 +80,55 @@ test("ttech gate: a lint failure returns ok:false and does not commit", async ()
 	assert.match(v.detail, /no-unused-vars/);
 	assert.equal(commands.length, 2, "lint failure must stop before vitest");
 	assert.equal(g("rev-list", "--count", "HEAD").trim(), "1");
+});
+
+test("ttech gate: onCommit receives the task id and the committed sha", async () => {
+	const { d, g } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	const calls: Array<[string, string]> = [];
+	const { shell } = fakeShell();
+	const v = await gateVerifier(new MemoryTrace(), () => d, shell, { onCommit: (id, sha) => calls.push([id, sha]) }).verify(task, rep);
+	assert.equal(v.ok, true, v.detail);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0][0], "TT");
+	assert.equal(calls[0][1], g("rev-parse", "--short", "HEAD").trim());
+});
+
+test("ttech gate: a failing gate never calls onCommit", async () => {
+	const { d } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	let called = 0;
+	const { shell } = fakeShell([{ ok: true, out: "" }, { ok: false, out: "boom" }]);
+	await gateVerifier(new MemoryTrace(), () => d, shell, { onCommit: () => called++ }).verify(task, rep);
+	assert.equal(called, 0);
+});
+
+test("worktreeDrift: counts commits after the verified sha and lists dirty files, ignoring probes", () => {
+	const { d, g } = repo();
+	const verified = g("rev-parse", "--short", "HEAD").trim();
+	writeFileSync(join(d, "late.ts"), "export const y = 2;\n");
+	g("add", "-A");
+	g("commit", "-q", "--no-verify", "-m", "late");
+	writeFileSync(join(d, "staged.ts"), "export const z = 3;\n");
+	g("add", "staged.ts");
+	writeFileSync(join(d, "notes.md"), "dirty\n");
+	mkdirSync(join(d, "tests", "probes"), { recursive: true });
+	writeFileSync(join(d, "tests", "probes", "p.ts"), "// probe\n");
+
+	const drift = worktreeDrift(d, verified);
+	assert.equal(drift.verifiedSha, verified);
+	assert.equal(drift.headSha, g("rev-parse", "--short", "HEAD").trim());
+	assert.equal(drift.extraCommits, 1);
+	assert.deepEqual(drift.dirtyFiles.sort(), ["notes.md", "staged.ts"]);
+});
+
+test("worktreeDrift: no verified sha leaves the extra-commit count at zero", () => {
+	const { d } = repo();
+	writeFileSync(join(d, "notes.md"), "dirty\n");
+	const drift = worktreeDrift(d, undefined);
+	assert.equal(drift.verifiedSha, null);
+	assert.equal(drift.extraCommits, 0);
+	assert.deepEqual(drift.dirtyFiles, ["notes.md"]);
 });

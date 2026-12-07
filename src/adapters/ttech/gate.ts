@@ -28,7 +28,23 @@ export const sandboxedShell: GateShell = (cwd, command) => {
 
 const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
 
-export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string, shell: GateShell = sandboxedShell): Verifier {
+export type WorktreeDrift = { verifiedSha: string | null; headSha: string; extraCommits: number; dirtyFiles: string[] };
+
+/**
+ * What changed in a worktree after the gate verified it: commits made later and uncommitted files
+ * (probe tests are the tester's allowed scratch space and are not drift).
+ */
+export function worktreeDrift(wt: string, verifiedSha: string | null | undefined): WorktreeDrift {
+	const headSha = git(wt, "rev-parse", "--short", "HEAD");
+	const dirtyFiles = git(wt, "status", "--porcelain", "--untracked-files=all")
+		.split("\n")
+		.map((l) => l.slice(3).trim())
+		.filter((f) => f.length > 0 && !f.startsWith("tests/probes/"));
+	const extraCommits = verifiedSha ? Number(git(wt, "rev-list", "--count", `${verifiedSha}..HEAD`)) : 0;
+	return { verifiedSha: verifiedSha ?? null, headSha, extraCommits, dirtyFiles };
+}
+
+export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => string, shell: GateShell = sandboxedShell, opts: { onCommit?: (taskId: string, sha: string) => void } = {}): Verifier {
 	return {
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
@@ -49,6 +65,7 @@ export function gateVerifier(trace: TraceSink, worktreeOf: (task: Task) => strin
 			git(wt, "commit", "-q", "--no-verify", "-m", `${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`);
 			const sha = git(wt, "rev-parse", "--short", "HEAD");
 			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
+			opts.onCommit?.(task.id, sha);
 			return { ok: true, detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}` };
 		},
 	};
