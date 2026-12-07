@@ -1,0 +1,30 @@
+{
+  "name": "swarm-harness",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:pi": "scripts/build-pi.sh",
+    "check": "node --test --test-timeout=15000 \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "file:vendor/pi/packages/agent",
+    "@earendil-works/pi-ai": "file:vendor/pi/packages/ai",
+    "@earendil-works/pi-codemode": "file:vendor/pi/packages/codemode",
+    "@earendil-works/pi-coding-agent": "file:vendor/pi/packages/coding-agent",
+    "@earendil-works/pi-durable": "file:vendor/pi/packages/durable",
+    "@earendil-works/pi-env": "file:vendor/pi/packages/env",
+    "@earendil-works/pi-mcp": "file:vendor/pi/packages/mcp",
+    "@earendil-works/pi-schema": "file:vendor/pi/packages/schema",
+    "@earendil-works/pi-telemetry": "file:vendor/pi/packages/telemetry",
+    "@earendil-works/pi-tui": "file:vendor/pi/packages/tui",
+    "@earendil-works/chord": "file:vendor/pi/packages/chord"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "@types/node": "22.19.19"
+  }
+}

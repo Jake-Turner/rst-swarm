@@ -1,0 +1,5 @@
+# pi is built from source in vendor/pi (not committed). Reproduce with scripts/build-pi.sh.
+repo=https://github.com/earendil-works/pi
+tag=v1.8.0
+commit=867444aa64f64a5dd69efe74a620530fa5fd37ea
+model-data=from published @earendil-works/pi-ai@1.8.0 (dist/providers/data), not live-hydrated
