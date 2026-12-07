@@ -28,3 +28,13 @@ Written 2026-12-07 **before** any H5 run, so the result cannot shape the rule.
 
 ## Result
 (after the runs)
+
+## Work in progress (Claude, 09:58), not yet the result
+- solo 5/5 verified ($0.018 to $0.030); best-of 5/5 (15/15 attempts); mutants 95/95 killed on all 19 solo and best-of branches.
+- swarm runs 1 to 3 (09-37-40, 09-45-50, 09-52-39): 3/3 verified, $0.122 to $0.167, swarm $0.14 per verified build vs best-of about $0.079 (1.7x, inside rule 1's 5x). Runs 4 and 5 running (h5-swarm-b).
+- Candidate tester defects, each to be **reproduced by Claude** and checked against the solo and best-of branches before counting:
+  - run 1: a kid containing '.' (for example `2026.12`) makes sign emit 5 dot-parts, so every cursor fails verify. Latent and configuration-dependent; the ADR does not restrict the kid format.
+  - run 2: an Invalid Date `expected.now` skips the expiry check.
+  - run 3: sign mints cursors over 8,192 characters that verify refuses (boundary 8192/8193).
+  - Not defects: the test path differs from ADR AC16 (Claude's spec choice); no mock twin (excluded by the spec).
+- Rule 1's clause "a real defect the gate missed in at least 2 of 5 runs" may be met. Reproduce first, and judge "real" by who it hurts.
