@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
-import { gateVerifier, worktreeDrift, type GateShell } from "../../../src/adapters/ttech/gate.ts";
+import {
+	gateVerifier,
+	sandboxedShell,
+	TTECH_ROOT,
+	worktreeDrift,
+	type GateShell,
+} from "../../../src/adapters/ttech/gate.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "ttechgate-"));
@@ -136,4 +142,13 @@ test("worktreeDrift: no verified sha leaves the extra-commit count at zero", () 
 	assert.equal(drift.verifiedSha, null);
 	assert.equal(drift.extraCommits, 0);
 	assert.deepEqual(drift.dirtyFiles, ["notes.md"]);
+});
+
+test("gate sandbox: Playwright browsers are visible and AI_AGENT is cleared, so the repo's WCAG step can run (H-fix-3)", (t) => {
+	const browsers = join(homedir(), ".cache/ms-playwright");
+	if (!existsSync(browsers)) return t.skip("no Playwright browser cache on this machine");
+	const r = sandboxedShell(TTECH_ROOT, 'echo "agent=${AI_AGENT-unset}"; ls "${PLAYWRIGHT_BROWSERS_PATH:-/nowhere}"');
+	assert.ok(r.ok, r.out);
+	assert.match(r.out, /agent=unset/);
+	assert.match(r.out, /chromium/);
 });

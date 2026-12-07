@@ -5,6 +5,9 @@
  * to the task branch only if everything passes.
  */
 import { execFileSync, execSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
 import type { TraceSink } from "../../core/trace.ts";
 import { sandboxCommand } from "../sandbox/bwrap.ts";
@@ -18,7 +21,12 @@ export type GateShell = (cwd: string, command: string) => { ok: boolean; out: st
 /** The default shell runner: every command runs inside the bwrap sandbox, no network. */
 export const sandboxedShell: GateShell = (cwd, command) => {
 	try {
-		const out = execSync(sandboxCommand({ rw: [TTECH_ROOT], cwd }, command), {
+		// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
+		// `astro preview` backgrounds itself when AI_AGENT is set, which makes Playwright's webServer exit.
+		const browsers = join(homedir(), ".cache/ms-playwright");
+		const ro = existsSync(browsers) ? [browsers] : [];
+		const env = `unset AI_AGENT; export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
+		const out = execSync(sandboxCommand({ ro, rw: [TTECH_ROOT], cwd }, env + command), {
 			encoding: "utf8",
 			timeout: 20 * 60_000,
 			stdio: ["ignore", "pipe", "pipe"],
