@@ -24,3 +24,8 @@ export interface AgentPort {
 	usage(): AgentUsage;
 	dispose(): void;
 }
+
+export interface CloseableAgentPort extends AgentPort {
+	/** Flush session records (e.g. the RST summary.json) and release resources. Await before reading them. */
+	close(): Promise<void>;
+}
