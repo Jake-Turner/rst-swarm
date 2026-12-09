@@ -210,6 +210,55 @@ test("swarm: a retryable verdict reads REFUSED (no attempt used), not FAILED", a
 	assert.doesNotMatch(String(notice?.text), /FAILED/);
 });
 
+test("swarm: settling between ticks ends the run on budget (tickMs 60s never fires)", async () => {
+	const { board, mailbox, trace, agents } = rig(["spend"]);
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	const [spend] = agents;
+	spend.act = () => {
+		spend.cost = 2;
+	};
+	const t0 = Date.now();
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 60_000,
+		tickMs: 60_000,
+		quietMs: 30,
+	});
+	assert.equal(out.reason, "budget", JSON.stringify(out));
+	assert.ok(Date.now() - t0 < 1000, "the budget was spent between ticks; the settle has to notice");
+});
+
+test("swarm: settling after a verified report ends the run done between ticks (tickMs 60s never fires)", async () => {
+	const { board, mailbox, trace, agents } = rig(["w"]);
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	const [w] = agents;
+	w.act = async () => {
+		if (board.get("T")!.status !== "open") return;
+		board.claim("T", "w");
+		await board.report("T", "w", { status: "done", summary: "ok", evidence: "gate" });
+	};
+	const t0 = Date.now();
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 60_000,
+		tickMs: 60_000,
+		quietMs: 30,
+	});
+	assert.equal(out.reason, "done", JSON.stringify(out));
+	assert.equal(board.get("T")!.status, "verified");
+	assert.ok(Date.now() - t0 < 1000, "the board settled between ticks; the settle has to notice");
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 test("swarm: outcome names a task left unattempted behind a failed dependency", async () => {

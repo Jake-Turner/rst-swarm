@@ -87,6 +87,9 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 		return lines.join("\n");
 	};
 
+	// Budget, deadline and done, in that order; assigned once the run has something to finish with.
+	let limited: () => StopReason | undefined = () => undefined;
+
 	const wake = (agent: AgentPort, text: string, kind: string) => {
 		o.trace.write({ kind: "wake", agent: agent.name, why: kind, text });
 		inFlight.add(agent.name);
@@ -98,6 +101,8 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			})
 			.finally(() => {
 				inFlight.delete(agent.name);
+				// No longer in flight: this is where a run's last settle becomes visible to done().
+				if (stopping || limited()) return;
 				setTimeout(() => schedule(agent.name), 0);
 			});
 	};
@@ -132,7 +137,25 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			o.trace.write({ kind: "swarm_end", ...outcome });
 			resolve(outcome);
 		};
-		for (const a of o.agents) unsubs.push(a.onSettled(() => setTimeout(() => schedule(a.name), 0)));
+		const limits = (): StopReason | undefined => {
+			if (cost() >= o.budgetUsd) return "budget";
+			if (Date.now() - start >= o.deadlineMs) return "deadline";
+			if (done()) return "done";
+			return undefined;
+		};
+		// An agent settling between ticks is when budget, deadline or done can change: check before waking it again.
+		limited = () => {
+			const reason = limits();
+			if (reason) void finish(reason);
+			return reason;
+		};
+		for (const a of o.agents)
+			unsubs.push(
+				a.onSettled(() => {
+					if (stopping || limited()) return;
+					setTimeout(() => schedule(a.name), 0);
+				}),
+			);
 		unsubs.push(
 			o.mailbox.onDelivered((to) => {
 				nudges.set(to, 0);
@@ -141,10 +164,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 		);
 		unsubs.push(o.board.onChange(() => setTimeout(() => o.agents.forEach((a) => schedule(a.name)), 0)));
 		const timer = setInterval(() => {
-			if (stopping) return;
-			if (cost() >= o.budgetUsd) return void finish("budget");
-			if (Date.now() - start >= o.deadlineMs) return void finish("deadline");
-			if (done()) return void finish("done");
+			if (stopping || limited()) return;
 			const quiet = inFlight.size === 0 && o.agents.every((a) => !a.isBusy()) && o.mailbox.totalUnread() === 0;
 			if (!quiet) quietSince = undefined;
 			else {
