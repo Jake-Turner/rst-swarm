@@ -7,6 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { Board } from "../../../src/core/board.ts";
+import { Mailbox } from "../../../src/core/mailbox.ts";
+import { runSwarm } from "../../../src/core/swarm.ts";
 import type { WorkerSpec, WorkerTool } from "../../../src/core/worker-port.ts";
 import { estimateDeepSeekFlashUsd } from "../../../src/adapters/pricing.ts";
 import { createVibeWorkerFactory, vibeEnv, writeVibeHome } from "../../../src/adapters/vibe/vibe-agent.ts";
@@ -173,6 +176,44 @@ test("vibe agent: prices vibe's cached input tokens at the cache-hit rate", asyn
 		outputTokens: 7,
 		costUsd: estimateDeepSeekFlashUsd(sent, 7, sent >> 1),
 	});
+	await agent.close();
+});
+
+test("vibe agent: usage counts vibe's mid-turn usage_update, before the turn ends", async () => {
+	const { agent, fake } = await start();
+	const run = agent.wake("USAGE 50000 400 10000\nWAIT");
+	while (!existsSync(join(fake, "started"))) await new Promise((r) => setTimeout(r, 5));
+	assert.deepEqual(agent.usage(), {
+		inputTokens: 50000,
+		outputTokens: 400,
+		costUsd: estimateDeepSeekFlashUsd(50000, 400, 10000),
+	});
+	writeFileSync(join(fake, "release"), "");
+	await run;
+	// The end-of-turn figure (the fake bills the prompt's length) is lower: the session totals stand.
+	assert.equal(agent.usage().inputTokens, 50000);
+	await agent.close();
+});
+
+test("vibe swarm: the budget cap ends the run mid-turn, not when the turn ends", async () => {
+	const { agent, fake, trace } = await start();
+	const mailbox = new Mailbox(["v1"], trace);
+	const board = new Board(trace, {}, (n) => mailbox.unread(n));
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	// ~$0.03 of shadow cost lands mid-turn; the turn itself would never end on its own.
+	const out = await runSwarm({
+		agents: [agent],
+		mailbox,
+		board,
+		trace,
+		briefs: { v1: "USAGE 100000 1000 0\nWAIT" },
+		budgetUsd: 0.01,
+		deadlineMs: 10_000,
+		tickMs: 20,
+		quietMs: 5000,
+	});
+	assert.equal(out.reason, "budget", JSON.stringify(out));
+	assert.ok(existsSync(join(fake, "started")), "the turn was still open when the cap bound");
 	await agent.close();
 });
 

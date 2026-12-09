@@ -6,6 +6,8 @@
  * (vibe-acp stalling after session/new, seen live). Prompt lines:
  *   CALL <tool> <json-args>  call a tool on the session's MCP server (results -> <dir>/results.jsonl)
  *   ASKPERM                  ask the client for permission to run a native tool (outcome -> results)
+ *   USAGE <in> <out> <cached> send a mid-turn usage_update with these session-cumulative totals
+ *   WAIT                     hold the turn here (writing `started`) until `release` or session/cancel
  */
 import { appendFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -59,6 +61,27 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 		if (cancelled) return out({ id, result: { stopReason: "cancelled" } });
 	}
 	for (const line of text.split("\n")) {
+		// Like vibe-acp 3.2.1 after each model call: session-cumulative token totals in usage_update._meta.
+		const usage = /^USAGE (\d+) (\d+) (\d+)$/.exec(line);
+		if (usage)
+			out({
+				method: "session/update",
+				params: {
+					sessionId: params.sessionId,
+					update: {
+						sessionUpdate: "usage_update",
+						used: 0,
+						size: 128000,
+						_meta: { promptTokens: +usage[1]!, completionTokens: +usage[2]!, cachedTokens: +usage[3]! },
+					},
+				},
+			});
+		if (line === "WAIT") {
+			appendFileSync(join(dir, "started"), "1");
+			while (!cancelled && !existsSync(join(dir, "release"))) await new Promise((r) => setTimeout(r, 5));
+			rmSync(join(dir, "release"), { force: true });
+			if (cancelled) return out({ id, result: { stopReason: "cancelled" } });
+		}
 		const call = /^CALL (\S+) (.*)$/.exec(line);
 		if (call) {
 			await mcpCall("initialize", {

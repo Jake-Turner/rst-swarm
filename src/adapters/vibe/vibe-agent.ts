@@ -82,6 +82,8 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	private running: Promise<void> = Promise.resolve();
 	private readonly listeners = new Set<(info: { aborted: boolean }) => void>();
 	private tokens = { input: 0, output: 0, cached: 0 };
+	/** Session totals from vibe's usage_update, sent after every model call: lets the budget bind mid-turn. */
+	private live = { input: 0, output: 0, cached: 0 };
 	private said = "";
 	private estimated = false;
 	private primed = false;
@@ -206,6 +208,9 @@ export class VibeAcpAgent implements CloseableAgentPort {
 		this.pulse.last = Date.now();
 		const u = method === "session/update" ? (p.update ?? {}) : {};
 		if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.said += u.content.text;
+		const m = u.sessionUpdate === "usage_update" ? u._meta : undefined;
+		if (typeof m?.promptTokens === "number" && typeof m.completionTokens === "number")
+			this.live = { input: m.promptTokens, output: m.completionTokens, cached: m.cachedTokens ?? 0 };
 		if (u.sessionUpdate === "tool_call")
 			this.spec.trace.write({ kind: "acp_tool_call", agent: this.name, title: u.title, toolKind: u.kind });
 	}
@@ -239,7 +244,13 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	}
 
 	usage(): AgentUsage {
-		const { input, output, cached } = this.tokens;
+		// Both are session totals; the live one runs ahead mid-turn, the per-turn sum covers a vibe that sends none.
+		const [t, l] = [this.tokens, this.live];
+		const [input, output, cached] = [
+			Math.max(t.input, l.input),
+			Math.max(t.output, l.output),
+			Math.max(t.cached, l.cached),
+		];
 		return { inputTokens: input, outputTokens: output, costUsd: estimateDeepSeekFlashUsd(input, output, cached) };
 	}
 
