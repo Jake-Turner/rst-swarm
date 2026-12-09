@@ -13,8 +13,7 @@ import type { SandboxSpec } from "../sandbox/bwrap.ts";
 import { fileToolNames, laneDenial, resultText, sandboxHook, summarize } from "../tools/worker-tools.ts";
 import { createHermeticSession } from "./hermetic-session.ts";
 import { PiAgent } from "./pi-agent.ts";
-
-export const WORKER_MODEL = { provider: "mistral", id: "deepseek-v4-1-flash-1017" };
+import { WORKER_MODEL } from "../pricing.ts";
 
 export interface LiveAgentSpec {
 	name: string;

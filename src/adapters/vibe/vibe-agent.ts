@@ -10,13 +10,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentUsage, CloseableAgentPort } from "../../core/agent-port.ts";
-import {
-	DEEPSEEK_FLASH_MODEL,
-	estimateDeepSeekFlashUsd,
-	type WorkerFactory,
-	type WorkerSpec,
-	type WorkerTool,
-} from "../../core/worker-port.ts";
+import type { WorkerFactory, WorkerSpec, WorkerTool } from "../../core/worker-port.ts";
+import { estimateDeepSeekFlashUsd, WORKER_MODEL } from "../pricing.ts";
 import { hostRst, laneTools, mailNotice, traced } from "../tools/worker-tools.ts";
 import { AcpClient, type Params } from "./acp-client.ts";
 import { startMcpBridge } from "./mcp-bridge.ts";
@@ -38,7 +33,7 @@ export function writeVibeHome(home: string): void {
 		'disabled_skills = ["*"]',
 		"include_project_context = false",
 		"\n[[models]]",
-		`name = "${DEEPSEEK_FLASH_MODEL}"`,
+		`name = "${WORKER_MODEL.id}"`,
 		'provider = "mistral"',
 		'alias = "harness-worker"',
 	];

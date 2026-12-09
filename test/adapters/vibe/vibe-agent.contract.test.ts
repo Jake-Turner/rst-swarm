@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { estimateDeepSeekFlashUsd, type WorkerSpec, type WorkerTool } from "../../../src/core/worker-port.ts";
+import type { WorkerSpec, WorkerTool } from "../../../src/core/worker-port.ts";
+import { estimateDeepSeekFlashUsd } from "../../../src/adapters/pricing.ts";
 import { createVibeWorkerFactory, vibeEnv, writeVibeHome } from "../../../src/adapters/vibe/vibe-agent.ts";
 import { agentPortContract } from "../../core/agent-port.contract.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
