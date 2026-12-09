@@ -4,7 +4,10 @@
  * Host lifecycle: bindSessionExtensions() after createAgentSession, closeSession() before dispose
  * (both below); without them the ledger never opens and summary.json is never written.
  */
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { pinLine } from "../ttech/rst-verifier.ts";
 import { createRstTester as vendorRstTester } from "../../../vendor/rst/index.ts";
 import { maskQuotes, RULES } from "../../../vendor/rst/sheet.ts";
 
@@ -30,12 +33,27 @@ export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}
 			return { content: [{ type: "text", text }], details: {} };
 		},
 	});
+	// rst_end writes `closed` only when the sheet lints clean; pin that sheet so the verifier can refuse
+	// one rewritten afterwards (e.g. by a later rst_end the lint rejected).
+	const pin = (t: Tool): Tool => ({
+		...t,
+		execute: async (id, p, ...rest) => {
+			const closed = opts.dir && join(opts.dir, "closed");
+			const before = closed && existsSync(closed) ? readFileSync(closed, "utf8") : undefined;
+			const out = await t.execute(id, p, ...rest);
+			if (closed && existsSync(closed) && readFileSync(closed, "utf8") !== before) {
+				const sheet = readFileSync(join(opts.dir as string, "sheet.md"), "utf8");
+				appendFileSync(closed, `\n${pinLine(sheet)}\n`);
+			}
+			return out;
+		},
+	});
+	const wrap = (t: Tool) => (GUARDED.has(t.name) ? guard(t) : t.name === "rst_end" ? pin(t) : t);
 	return (pi) =>
 		make(
 			new Proxy(pi, {
 				get(target, key) {
-					if (key === "registerTool")
-						return (t: Tool) => target.registerTool((GUARDED.has(t.name) ? guard(t) : t) as never);
+					if (key === "registerTool") return (t: Tool) => target.registerTool(wrap(t) as never);
 					const v = Reflect.get(target, key);
 					return typeof v === "function" ? v.bind(target) : v;
 				},

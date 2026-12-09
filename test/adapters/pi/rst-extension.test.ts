@@ -4,6 +4,7 @@
  * Mirrors vendor/rst/test/sdk.test.ts, which pins the same lifecycle in vendor/rst itself.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createFauxAgent, type FauxAgent } from "./faux-agent.ts";
 import { createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
+import { sheetPinProblem } from "../../../src/adapters/ttech/rst-verifier.ts";
 import { waitFor } from "./faux-steps.ts";
 
 const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
@@ -82,6 +84,24 @@ test("dispose() still flushes: fire-and-forget close emits session_shutdown", as
 	agent.dispose();
 	await waitFor(() => existsSync(join(rstDir, "summary.json")));
 	assert.ok(existsSync(join(rstDir, "summary.json")));
+});
+
+test("rst_end pins the accepted sheet in `closed`; a later rejected rst_end leaves the pin stale", async () => {
+	const { agent, rstDir } = await rstAgent("t5");
+	try {
+		agent.script([call("rst_end", { narrative: GOOD }), fauxAssistantMessage("done")]);
+		await agent.session.prompt("go");
+		const sha = createHash("sha256").update(file(rstDir, "sheet.md")).digest("hex");
+		assert.match(file(rstDir, "closed"), new RegExp(`^sheet-sha256 ${sha}$`, "m"));
+		assert.equal(sheetPinProblem(rstDir), undefined, "the pinned sheet is unchanged");
+
+		// rst_end again with a narrative lint refuses: sheet.md is rewritten, `closed` is not.
+		agent.script([call("rst_end", { narrative: `${GOOD}\nThe upload works.` }), fauxAssistantMessage("done")]);
+		await agent.session.prompt("again");
+		assert.match(sheetPinProblem(rstDir) ?? "", /sheet changed since rst_end/);
+	} finally {
+		agent.dispose();
+	}
 });
 
 test("RST_TOOLS is the eight tools the extension registers", async () => {

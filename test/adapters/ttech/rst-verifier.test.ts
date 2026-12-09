@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Report, Task } from "../../../src/core/board.ts";
 import type { GateShell } from "../../../src/adapters/ttech/gate.ts";
-import { commandSegments, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
+import { commandSegments, pinLine, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
 import { verifierContract } from "../../core/verifier.contract.ts";
 
 const GOOD_SHEET = [
@@ -29,6 +29,9 @@ const GOOD_SHEET = [
 	"- negative numbers",
 ].join("\n");
 
+/** GOOD_SHEET whose finding's Example quotes `cmd` (the command that shows the problem). */
+const sheetCiting = (cmd: string) => GOOD_SHEET.replace("`node calc.mjs avg`", `\`${cmd}\``);
+
 /** One rst session folder; ledger bash events as { command, error }. */
 function session(
 	opts: { sheet?: string; closed?: boolean; ledger?: Array<{ command: string; error?: boolean }> } = {},
@@ -38,8 +41,10 @@ function session(
 	const worktree = join(root, "wt");
 	mkdirSync(rstDir, { recursive: true });
 	mkdirSync(worktree, { recursive: true });
-	writeFileSync(join(rstDir, "sheet.md"), opts.sheet ?? GOOD_SHEET);
-	if (opts.closed !== false) writeFileSync(join(rstDir, "closed"), "2026-01-01T00:00:00.000Z\n");
+	const sheet = opts.sheet ?? GOOD_SHEET;
+	writeFileSync(join(rstDir, "sheet.md"), sheet);
+	// What the harness's rst_end wrapper writes: the close time and the accepted sheet's hash.
+	if (opts.closed !== false) writeFileSync(join(rstDir, "closed"), `2026-01-01T00:00:00.000Z\n${pinLine(sheet)}\n`);
 	const events = [
 		{ kind: "start", at: 1 },
 		...(opts.ledger ?? [{ command: "node calc.mjs avg", error: false }]).map((c, i) => ({
@@ -152,7 +157,7 @@ test("rst verifier: a multi-line probe+run command cited by its run line is repl
 		"EOF",
 		"npx tsx tests/probes/avg.ts",
 	].join("\n");
-	const sheet = `${GOOD_SHEET}\n\n## Commands\n- \`npx tsx tests/probes/avg.ts\`\n`;
+	const sheet = sheetCiting("npx tsx tests/probes/avg.ts");
 	const s = session({ sheet, ledger: [{ command, error: false }] });
 	const { commands, shell } = fakeShell();
 	const v = await verifier(s, shell).verify(s.task, report());
@@ -167,7 +172,7 @@ test("rst verifier: a multi-line probe+run command cited by its run line is repl
 
 test("rst verifier: a cited segment that did not run (command not found) is refused", async () => {
 	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
-	const s = session({ ledger: [{ command, error: false }] });
+	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: false }] });
 	const { commands, shell } = fakeShell({
 		"npx tsx tests/probes/x.ts": { ok: false, out: "sh: 1: npx: command not found" },
 	});
@@ -191,10 +196,10 @@ test("rst verifier: a multi-line ledger command cited in full keeps the ledger s
 	const v = await verifier(s, shell).verify(s.task, report("boom", `ran\n${command}`));
 	assert.equal(v.ok, false, "the whole command succeeded while the ledger recorded a failure");
 	assert.match(v.detail, /did not exit the way they did when you ran them/);
-	assert.equal(commands[0], command.trim(), "the whole command is tried first");
+	assert.ok(commands.includes(command.trim()), "the whole command is replayed");
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
-	assert.equal(replay[0].whole, true);
-	assert.equal(replay[0].replayOk, false);
+	const whole = replay.find((r: { whole: boolean }) => r.whole);
+	assert.equal(whole.replayOk, false);
 });
 
 test("rst verifier: all cited commands match; each runs once, at most maxReplays, and replay.json is written", async () => {
@@ -233,7 +238,7 @@ test("rst verifier: accepts a sheet that states no problems were found, if a cit
 test("rst verifier: a navigation-only segment (`cd`) is not a citation and does not take a replay slot", async () => {
 	const dir = "/home/esp/projects/harness/wt-tester-1";
 	const command = `cd ${dir} && npx tsx tests/probes/a.ts`;
-	const sheet = `${GOOD_SHEET}\n\n## Commands\n- \`cd ${dir}\`\n- \`npx tsx tests/probes/a.ts\`\n`;
+	const sheet = `${sheetCiting("npx tsx tests/probes/a.ts")}\n\n## Commands\n- \`cd ${dir}\`\n`;
 	const s = session({ sheet, ledger: [{ command, error: false }] });
 	const { commands, shell } = fakeShell();
 	const v = await verifier(s, shell).verify(s.task, report("avg of empty input returns NaN", "see sheet.md"));
@@ -289,4 +294,86 @@ verifierContract("rstVerifier", () => {
 		change: () =>
 			writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n\n## Commands\n- \`node calc.mjs avg\`\n`),
 	};
+});
+
+test("E1.1 rst verifier: a sheet rewritten after rst_end is refused (retryable) and nothing is replayed", async () => {
+	const s = session();
+	writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n- one more thing`);
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /sheet changed since rst_end/);
+	assert.equal(v.retryable, true);
+	assert.deepEqual(commands, []);
+});
+
+test("E1.1 rst verifier: a `closed` without the harness's sheet pin is refused (retryable)", async () => {
+	const s = session();
+	writeFileSync(join(s.rstDir, "closed"), "2026-01-01T00:00:00.000Z\n");
+	const v = await verifier(s, fakeShell().shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /rst_end/);
+	assert.equal(v.retryable, true);
+});
+
+test("E1.2 rst verifier: a cite in a finding's Example is replayed first; the verdict names the cites not replayed", async () => {
+	const cmds = ["node a.mjs one", "node a.mjs two", "node a.mjs three", "node calc.mjs avg", "node a.mjs five"];
+	const sheet = `${GOOD_SHEET}\n\n## Commands\n${cmds.map((c) => `- \`${c}\``).join("\n")}\n`;
+	const s = session({ sheet, ledger: cmds.map((command) => ({ command })) });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell, 3).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, ["node calc.mjs avg", "node a.mjs one", "node a.mjs two"], "the finding's example first");
+	assert.match(v.detail, /not replayed \(2\): node a\.mjs three; node a\.mjs five/);
+
+	const { shell: failing } = fakeShell({ "node a.mjs one": { ok: false, out: "AssertionError" } });
+	const refused = await verifier(s, failing, 3).verify(s.task, report());
+	assert.equal(refused.ok, false);
+	assert.match(refused.detail, /not replayed \(2\)/, "a refusal discloses the skipped cites too");
+});
+
+test("E1.3 rst verifier: a cited segment that fails on replay (not not-found) is refused when the whole command passed", async () => {
+	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
+	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: false }] });
+	const { shell } = fakeShell({ "npx tsx tests/probes/x.ts": { ok: false, out: "AssertionError: expected 1" } });
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /AssertionError/);
+	assert.match(v.detail, /your run exited 0, the replay failed/);
+});
+
+test("E1.3 rst verifier: a failing segment of a failed whole command is accepted; red→green is disclosed", async () => {
+	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
+	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: true }] });
+	const red = fakeShell({ "npx tsx tests/probes/x.ts": { ok: false, out: "AssertionError" } });
+	const stillRed = await verifier(s, red.shell).verify(s.task, report());
+	assert.equal(stillRed.ok, true, stillRed.detail);
+
+	const green = await verifier(s, fakeShell().shell).verify(s.task, report());
+	assert.equal(green.ok, true, green.detail);
+	assert.match(green.detail, /npx tsx tests\/probes\/x\.ts: failed when you ran it, passes now/);
+});
+
+test("E1.4 rst verifier: a finding whose Example cites no command, plus an unrelated passing command, is refused", async () => {
+	const vague = GOOD_SHEET.replace("`node calc.mjs avg`", "the average looks off");
+	const sheet = `${vague}\n\n## Commands\n- \`node calc.mjs sum 1 2\`\n`;
+	const s = session({ sheet, ledger: [{ command: "node calc.mjs sum 1 2" }] });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /Example/);
+	assert.equal(v.retryable, true, "nothing was replayed yet");
+	assert.deepEqual(commands, []);
+});
+
+test("E1.4 rst verifier: a 'no problems found' sheet needs a non-empty Not covered section", async () => {
+	const sheet = GOOD_SHEET.replace(
+		/- Problem: avg of no numbers prints NaN\n {2}Example: `node calc.mjs avg`\n {2}Oracle: [^\n]*\n {2}Found at 3m into the session/,
+		"I found no problems in the inputs I tried. Ran: `node calc.mjs avg`.",
+	).replace("## Not covered\n- negative numbers", "## Not covered\n");
+	const s = session({ sheet });
+	const v = await verifier(s, fakeShell().shell).verify(s.task, report("no problems found", "see sheet.md"));
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /Not covered/);
+	assert.equal(v.retryable, true);
 });

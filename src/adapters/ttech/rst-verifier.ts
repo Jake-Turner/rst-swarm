@@ -4,6 +4,7 @@
  * clean here, and the cited bash commands must replay with the same success/failure status the
  * ledger recorded. Everything written for humans (replay.json) is written whatever the verdict.
  */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
@@ -15,10 +16,46 @@ export type Replay = {
 	whole: boolean;
 	originalError: boolean;
 	replayOk: boolean;
+	/** A cited segment of a call that failed passes on replay: disclosed, not refused. */
+	redToGreen: boolean;
 	replayOutTail: string;
 };
 
 type LedgerBash = { command: string; error: boolean };
+
+/** The line the harness's rst_end wrapper adds to `closed`: the hash of the sheet rst_end accepted. */
+export const pinLine = (sheet: string) => `sheet-sha256 ${createHash("sha256").update(sheet).digest("hex")}`;
+
+/** Why the closed session's sheet cannot be trusted as the one rst_end accepted, if it cannot. */
+export function sheetPinProblem(dir: string): string | undefined {
+	const closed = existsSync(join(dir, "closed")) ? readFileSync(join(dir, "closed"), "utf8") : "";
+	const pin = closed.match(/^sheet-sha256 [0-9a-f]{64}$/m)?.[0];
+	if (!pin) return `no sheet pin in ${dir}/closed: finish with rst_end`;
+	const sheet = existsSync(join(dir, "sheet.md")) ? readFileSync(join(dir, "sheet.md"), "utf8") : "";
+	if (pinLine(sheet) !== pin)
+		return "sheet changed since rst_end: call rst_end again so the sheet you report is the one accepted";
+}
+
+/** The text of every finding's Example (up to its Oracle line, the next finding or heading). */
+function exampleTexts(sheet: string): string[] {
+	const end = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:oracle|problem)\b|^\s{0,3}#{1,6}\s/i;
+	const lines = sheet.split(/\r?\n/);
+	const out: string[] = [];
+	lines.forEach((l, i) => {
+		if (!/^\s*(?:[-*]\s*)?(?:\*\*)?example\b/i.test(l)) return;
+		const block = [l];
+		for (let j = i + 1; j < lines.length && !end.test(lines[j]); j++) block.push(lines[j]);
+		out.push(block.join("\n"));
+	});
+	return out;
+}
+
+/** The body of the sheet's "Not covered" section(s), blank lines dropped. */
+const notCoveredBody = (sheet: string) =>
+	[...sheet.matchAll(/^\s{0,3}#{1,6}\s*not covered[^\n]*\n([\s\S]*?)(?=^\s{0,3}#{1,6}\s|$(?![\s\S]))/gim)]
+		.map((m) => m[1])
+		.join("")
+		.trim();
 
 /**
  * Candidate citations from one ledger bash call: the whole trimmed command, each trimmed line, and
@@ -111,6 +148,8 @@ export function rstVerifier(opts: {
 			const sheetPath = join(dir, "sheet.md");
 			if (!existsSync(sheetPath))
 				return { ok: false, retryable: true, detail: `no sheet.md in ${dir}: finish with rst_end` };
+			const unpinned = sheetPinProblem(dir);
+			if (unpinned) return { ok: false, retryable: true, detail: unpinned };
 			const sheet = readFileSync(sheetPath, "utf8");
 			// Do not trust `closed` alone: re-lint the sheet ourselves.
 			const lint = lintSheet(sheet);
@@ -120,7 +159,8 @@ export function rstVerifier(opts: {
 					retryable: true,
 					detail: `sheet.md does not lint clean:\n${lint.problems.map((p) => `- ${p.rule}${p.line ? ` (line ${p.line})` : ""}: ${p.text}`).join("\n")}`,
 				};
-			if (!hasProblemWithOracle(sheet) && !noProblems.test(sheet))
+			const problems = hasProblemWithOracle(sheet);
+			if (!problems && !noProblems.test(sheet))
 				return {
 					ok: false,
 					retryable: true,
@@ -145,31 +185,64 @@ export function rstVerifier(opts: {
 						"no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them). A cite must match a command you ran: if you ran it piped (`X 2>&1 | tail`) run X once bare, then cite X",
 				};
 
+			// A finding is backed only if the command that shows it is quoted in its Example; those cites
+			// replay first, so the evidence behind the findings is what the replay slots spend on.
+			const examples = exampleTexts(sheet);
+			const inExample = (c: { command: string }) => examples.some((e) => e.includes(c.command));
+			if (problems && !cited.some(inExample))
+				return {
+					ok: false,
+					retryable: true,
+					detail:
+						"no finding's Example quotes a command you ran: put the exact command that shows the problem (run bare) in the finding's Example, then rst_end again",
+				};
+			if (!problems && !notCoveredBody(sheet))
+				return {
+					ok: false,
+					retryable: true,
+					detail: "a sheet that reports no problems must say what was not tested: fill its ## Not covered section",
+				};
+			const ordered = [...cited.filter(inExample), ...cited.filter((c) => !inExample(c))];
+			const skipped = ordered.slice(maxReplays).map((c) => c.command);
+			const disclosed = skipped.length ? `\nnot replayed (${skipped.length}): ${skipped.join("; ")}` : "";
+
 			const worktree = opts.worktreeOf(task);
 			const replays: Replay[] = [];
-			for (const c of cited.slice(0, maxReplays)) {
+			for (const c of ordered.slice(0, maxReplays)) {
 				const r = shell(worktree, c.command);
-				// Whole-command cites must reproduce the ledger's status. A cited segment only has to have
-				// run: the ledger's flag covers the whole multi-line call, not the standalone line.
-				const replayOk = c.whole ? r.ok === !c.originalError : r.ok || !notFound.test(r.out);
+				// Whole-command cites must reproduce the ledger's status. A cited segment must have run and
+				// may fail only if the whole ledger call failed (its flag covers the call, not the line).
+				const ran = r.ok || !notFound.test(r.out);
+				const replayOk = c.whole ? r.ok === !c.originalError : ran && (r.ok || c.originalError);
 				replays.push({
 					command: c.command,
 					whole: c.whole,
 					originalError: c.originalError,
 					replayOk,
+					redToGreen: !c.whole && c.originalError && r.ok,
 					replayOutTail: tail(r.out),
 				});
 			}
 			writeFileSync(join(dir, "replay.json"), JSON.stringify(replays, null, 2));
+			const why = (r: Replay) =>
+				r.whole
+					? `your run ${r.originalError ? "failed" : "exited 0"}, the replay ${r.originalError ? "exited 0" : "failed"}`
+					: notFound.test(r.replayOutTail)
+						? "cited segment did not run"
+						: "cited segment: your run exited 0, the replay failed";
 			const bad = replays.filter((r) => !r.replayOk);
 			if (bad.length)
 				return {
 					ok: false,
-					detail: `replayed command(s) did not exit the way they did when you ran them (fix the command or the cite, then report again):\n${bad.map((r) => `- ${r.command} (${r.whole ? `your run ${r.originalError ? "failed" : "exited 0"}, the replay ${r.originalError ? "exited 0" : "failed"}` : "cited segment did not run"}):\n${r.replayOutTail}`).join("\n")}`,
+					detail: `replayed command(s) did not exit the way they did when you ran them (fix the command or the cite, then report again):\n${bad.map((r) => `- ${r.command} (${why(r)}):\n${r.replayOutTail}`).join("\n")}${disclosed}`,
 				};
+			const turned = replays
+				.filter((r) => r.redToGreen)
+				.map((r) => `\n- ${r.command}: failed when you ran it, passes now`)
+				.join("");
 			return {
 				ok: true,
-				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched`,
+				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched${turned}${disclosed}`,
 			};
 		},
 	};
