@@ -4,7 +4,44 @@
  * Host lifecycle: bindSessionExtensions() after createAgentSession, closeSession() before dispose
  * (both below); without them the ledger never opens and summary.json is never written.
  */
-export { createRstTester } from "../../../vendor/rst/index.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createRstTester as vendorRstTester } from "../../../vendor/rst/index.ts";
+import { maskQuotes, RULES } from "../../../vendor/rst/sheet.ts";
+
+/** The sheet-lint rule a text's lines would trip once rendered into the sheet, if any. */
+export function sheetLineProblem(text: string): string | undefined {
+	for (const line of text.split(/\r?\n/))
+		for (const r of RULES) if (r.kind === "line" && r.re.test(maskQuotes(line))) return `${r.id} (${r.why})`;
+}
+
+// rst_issue / rst_not_covered text is append-only and rst_end lints it into the sheet, so a tripping word
+// locked the sheet for good (self-test run 11-12-16). Refuse it at record time, as rst_finding does.
+const GUARDED = new Set(["rst_issue", "rst_not_covered"]);
+type Tool = { name: string; execute: (id: string, p: { text?: unknown }, ...rest: unknown[]) => unknown };
+
+export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}): (pi: ExtensionAPI) => void {
+	const make = vendorRstTester(opts);
+	const guard = (t: Tool): Tool => ({
+		...t,
+		execute: async (id, p, ...rest) => {
+			const why = sheetLineProblem(String(p?.text ?? ""));
+			if (!why) return t.execute(id, p, ...rest);
+			const text = `rejected: text trips ${why}; rst_end would render it into the sheet and refuse to close. Reword (or quote the term in backticks) and record again`;
+			return { content: [{ type: "text", text }], details: {} };
+		},
+	});
+	return (pi) =>
+		make(
+			new Proxy(pi, {
+				get(target, key) {
+					if (key === "registerTool")
+						return (t: Tool) => target.registerTool((GUARDED.has(t.name) ? guard(t) : t) as never);
+					const v = Reflect.get(target, key);
+					return typeof v === "function" ? v.bind(target) : v;
+				},
+			}),
+		);
+}
 
 /** The eight tools the rst extension registers; a tester's allowlist needs all of them. */
 export const RST_TOOLS = [

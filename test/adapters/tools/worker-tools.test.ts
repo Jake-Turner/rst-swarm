@@ -155,3 +155,23 @@ test("lane tools: a nonzero bash exit is an error in the trace and the rst ledge
 		[true, false],
 	);
 });
+
+test("hostRst: issue and not-covered text that would trip the sheet lint is refused when recorded, not at rst_end", async () => {
+	const { root, spec } = rig();
+	const dir = join(root, "rst", "w1");
+	const rst = hostRst({ dir, toolbox: join(root, "rst", "toolbox") }, spec.sandbox);
+	const tools = traced(spec, [...laneTools(spec), ...rst.tools()], rst.hooks);
+	await byName(tools, "rst_mode").execute({ mode: "T", why: "probe" });
+	assert.match(
+		await byName(tools, "rst_issue").execute({ text: "design note P3 (board.ts)" }),
+		/^rejected: .*severity-word/,
+	);
+	assert.match(await byName(tools, "rst_not_covered").execute({ text: "line one\nStanding blocker" }), /^rejected/);
+	assert.match(await byName(tools, "rst_issue").execute({ text: "design note `P3` (board.ts)" }), /issue recorded/);
+	assert.match(await byName(tools, "rst_not_covered").execute({ text: "the pi backend" }), /recorded/);
+	await byName(tools, "rst_finding").execute({ problem: "p", example: "e", oracle: "o" });
+	await byName(tools, "rst_end").execute({ narrative: GOOD });
+	assert.ok(existsSync(join(dir, "closed")), "sheet closed: no refused text reached it");
+	assert.doesNotMatch(readFileSync(join(dir, "issues.md"), "utf8"), /design note P3/);
+	await rst.close();
+});
