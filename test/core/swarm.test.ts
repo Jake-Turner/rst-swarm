@@ -158,6 +158,26 @@ test("swarm: goes quiescent instead of nudging forever", async () => {
 	assert.ok(trace.events.filter((e) => e.kind === "wake").length <= 5);
 });
 
+test("swarm: a nudge says a claimed task is not reported yet and names the call (vibe testers took rst_end for it)", async () => {
+	const { board, mailbox, trace, agents } = rig(["idle"]);
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	board.claim("T", "idle");
+	await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+		quietMs: 30,
+		maxNudges: 1,
+	});
+	const nudge = trace.events.find((e) => e.kind === "wake" && String(e.text).includes("Your claimed tasks"));
+	assert.match(String(nudge?.text), /T \(NOT REPORTED: call report with status done or blocked\)/);
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fix was lost)", async () => {

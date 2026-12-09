@@ -67,7 +67,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 		const lines = [`[harness] Unread messages: ${unread}${unread ? " (call read_messages)" : ""}.`];
 		if (mine.length)
 			lines.push(
-				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : ""}`).join("; ")}.`,
+				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : t.reports.length ? "" : " (NOT REPORTED: call report with status done or blocked)"}`).join("; ")}.`,
 			);
 		if (claimable.length) lines.push(`Claimable tasks: ${claimable.map((t) => `${t.id} "${t.title}"`).join("; ")}.`);
 		const extra = o.describe?.(name);
