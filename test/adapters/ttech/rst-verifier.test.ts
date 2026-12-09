@@ -96,6 +96,7 @@ test("rst verifier: refuses a session without `closed` and runs nothing", async 
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /rst_end/);
+	assert.equal(v.retryable, true, "a precondition uses no attempt");
 	assert.deepEqual(commands, []);
 });
 
@@ -116,6 +117,7 @@ test("rst verifier: refuses when no ledger command is cited", async () => {
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /cite/i);
+	assert.equal(v.retryable, true);
 	assert.deepEqual(commands, []);
 });
 
@@ -126,6 +128,7 @@ test("rst verifier: refuses when a replayed command's status differs from the le
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /did not exit the way they did when you ran them/);
 	assert.match(v.detail, /your run exited 0, the replay failed/);
+	assert.equal(v.retryable, undefined, "a real replay mismatch is an attempt");
 	assert.deepEqual(commands, ["node calc.mjs avg"]);
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
 	assert.deepEqual(

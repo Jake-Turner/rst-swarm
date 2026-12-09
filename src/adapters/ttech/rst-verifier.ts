@@ -98,21 +98,25 @@ export function rstVerifier(opts: {
 			if (!existsSync(join(dir, "closed")))
 				return {
 					ok: false,
+					retryable: true,
 					detail: `no closed session in ${dir}: finish with rst_end until the sheet lint accepts it`,
 				};
 			const sheetPath = join(dir, "sheet.md");
-			if (!existsSync(sheetPath)) return { ok: false, detail: `no sheet.md in ${dir}: finish with rst_end` };
+			if (!existsSync(sheetPath))
+				return { ok: false, retryable: true, detail: `no sheet.md in ${dir}: finish with rst_end` };
 			const sheet = readFileSync(sheetPath, "utf8");
 			// Do not trust `closed` alone: re-lint the sheet ourselves.
 			const lint = lintSheet(sheet);
 			if (!lint.ok)
 				return {
 					ok: false,
+					retryable: true,
 					detail: `sheet.md does not lint clean:\n${lint.problems.map((p) => `- ${p.rule}${p.line ? ` (line ${p.line})` : ""}: ${p.text}`).join("\n")}`,
 				};
 			if (!hasProblemWithOracle(sheet) && !noProblems.test(sheet))
 				return {
 					ok: false,
+					retryable: true,
 					detail: "the sheet records no 'Problem' with an 'Oracle' and does not say that no problems were found",
 				};
 
@@ -129,6 +133,7 @@ export function rstVerifier(opts: {
 			if (!cited.length)
 				return {
 					ok: false,
+					retryable: true,
 					detail:
 						"no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them). A cite must match a command you ran: if you ran it piped (`X 2>&1 | tail`) run X once bare, then cite X",
 				};

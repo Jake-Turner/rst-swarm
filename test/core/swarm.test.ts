@@ -235,3 +235,22 @@ test("board: the owner of a verified task can report a follow-up fix; it is re-v
 		/not claimed by you/,
 	);
 });
+
+test("board: a retryable verdict (precondition) uses no attempt; a failed task's refusal says why", async () => {
+	const trace = new MemoryTrace();
+	const verdicts: Array<{ ok: boolean; detail: string; retryable?: boolean }> = [];
+	const board = new Board(trace, { explore: { verify: async () => verdicts.shift()! } }, () => 0);
+	board.create({ id: "X", kind: "explore", title: "x", spec: "s", maxAttempts: 2 });
+	board.claim("X", "w1");
+	const report = () => board.report("X", "w1", { status: "done", summary: "s", evidence: "e" });
+	verdicts.push({ ok: false, detail: "no closed session", retryable: true });
+	verdicts.push({ ok: false, detail: "no cited commands", retryable: true });
+	verdicts.push({ ok: false, detail: "replay A differed" });
+	verdicts.push({ ok: false, detail: "replay B differed" });
+	for (let i = 0; i < 3; i++) await report();
+	assert.equal(board.get("X")!.status, "claimed", "two preconditions and one real refusal: one attempt left");
+	await report();
+	assert.equal(board.get("X")!.status, "failed");
+	await assert.rejects(report(), /X failed after 2 attempts; last verdict: replay B differed/);
+	assert.throws(() => board.claim("X", "w1"), /X failed after 2 attempts; last verdict: replay B differed/);
+});

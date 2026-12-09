@@ -12,8 +12,11 @@ export interface Report {
 	summary: string;
 	evidence: string;
 	at: number;
-	verdict?: { ok: boolean; detail: string };
+	verdict?: Verdict;
 }
+
+/** retryable: refused on a precondition the worker can fix (nothing was checked yet); uses no attempt. */
+export type Verdict = { ok: boolean; detail: string; retryable?: boolean };
 
 export interface Task {
 	id: string;
@@ -32,7 +35,7 @@ export interface Task {
 }
 
 export interface Verifier {
-	verify(task: Task, report: Report): Promise<{ ok: boolean; detail: string }>;
+	verify(task: Task, report: Report): Promise<Verdict>;
 }
 
 export class Board {
@@ -86,6 +89,7 @@ export class Board {
 		if (!t) throw new Error(`no task ${id}`);
 		if (this.unreadOf(agent) > 0)
 			throw new Error(`you have ${this.unreadOf(agent)} unread messages; read them before claiming`);
+		if (t.status === "failed") throw new Error(this.failedWhy(t));
 		if (!this.claimable(agent).includes(t))
 			throw new Error(`task ${id} is not claimable by you (status ${t.status})`);
 		t.status = "claimed";
@@ -100,6 +104,7 @@ export class Board {
 		if (!t) throw new Error(`no task ${id}`);
 		// H-fix-1b: the owner of a verified task may report a follow-up fix; the verifier re-runs, the task stays verified.
 		const followUp = t.status === "verified" && t.owner === agent && r.status === "done";
+		if (t.owner === agent && t.status === "failed") throw new Error(this.failedWhy(t));
 		if (t.owner !== agent || (t.status !== "claimed" && !followUp))
 			throw new Error(`task ${id} is not claimed by you`);
 		const report: Report = { ...r, by: agent, at: Date.now() };
@@ -112,7 +117,7 @@ export class Board {
 				? await v.verify(t, report)
 				: { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };
 		}
-		const attempts = t.reports.length;
+		const attempts = this.attempts(t);
 		// A follow-up never changes status: a failed one leaves the verified commit standing.
 		if (!followUp && report.verdict.ok) t.status = "verified";
 		else if (!followUp && (r.status === "blocked" || attempts >= t.maxAttempts)) t.status = "failed";
@@ -128,6 +133,14 @@ export class Board {
 		});
 		this.changed();
 		return report;
+	}
+
+	private attempts(t: Task): number {
+		return t.reports.filter((r) => !r.verdict?.retryable).length;
+	}
+
+	private failedWhy(t: Task): string {
+		return `task ${t.id} failed after ${this.attempts(t)} attempts; last verdict: ${t.reports.at(-1)?.verdict?.detail.slice(0, 400) ?? "none"}. It is closed to further claims and reports.`;
 	}
 
 	allSettled(): boolean {
