@@ -7,6 +7,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createBashTool, ModelRuntime, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TraceSink } from "../../core/trace.ts";
+import type { WorkerFactory, WorkerTool } from "../../core/worker-port.ts";
+import { createRstTester, RST_TOOLS } from "./rst-extension.ts";
 import type { SandboxSpec } from "../sandbox/bwrap.ts";
 import { fileToolNames, laneDenial, resultText, sandboxHook, summarize } from "../tools/worker-tools.ts";
 import { createHermeticSession } from "./hermetic-session.ts";
@@ -102,3 +104,28 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 	});
 	return new PiAgent(spec.name, session);
 }
+
+const toPiTool = (t: WorkerTool): ToolDefinition =>
+	({
+		name: t.name,
+		label: t.label ?? t.name,
+		description: t.description,
+		parameters: t.parameters,
+		execute: async (_id: string, p: Record<string, unknown>, signal?: AbortSignal) => ({
+			content: [{ type: "text", text: await t.execute(p, signal) }],
+			details: {},
+		}),
+	}) as unknown as ToolDefinition;
+
+/** The pi backend of the worker port: createLiveAgent, unchanged, billed to the metered API key. */
+export const piWorkerFactory: WorkerFactory = {
+	backend: "pi",
+	billing: "metered-api",
+	create: (spec) =>
+		createLiveAgent({
+			...spec,
+			swarmTools: spec.swarmTools.map(toPiTool),
+			extensions: spec.rst ? [createRstTester(spec.rst)] : [],
+			extraTools: spec.rst ? [...RST_TOOLS] : [],
+		}),
+};

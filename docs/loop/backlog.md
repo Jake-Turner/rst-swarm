@@ -16,6 +16,7 @@ Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (
 | H3 | Repetitions runner `src/swarms/repeat.ts` + pure `src/core/metrics.ts` (success rate, cost per verified task, time, duplicates, unsupported reports) | ready | unit tests on synthetic outcomes |
 | H4 | Best-of-N condition in `build.ts` | ready | fake-model test |
 | H5 | M2 decision: 5 reps each of solo, best-of-N, swarm on one TTech task; write `docs/loop/m2-decision.md` | ready (after H1–H4) | the comparison table |
+| H7 | Worker port + `vibe-acp` backend (DeepSeek V4.1 Flash on the Vibe subscription), user-approved 2026-12-09 outside H1–H4 | built on `feat/vibe-acp-adapter`, awaiting review; `src/` 2,702 lines vs approved 2,400 (decision open, design §7a); live smoke not run (`vibe-acp` not installed) | `test/adapters/vibe/*.test.ts`, `test/adapters/tools/worker-tools.test.ts`; one live 1-charter explore with `--backend vibe` |
 | H6 | File-backed orchestrator inbox (`inbox/` → harness, `state.json` ← harness); MCP adapter dropped | frozen: only when a trace shows a run that needed mid-run steering (design §7a) | contract test vs the orchestrator port |
 
 ## TTech (isolated clone `runs/ttech/clone`, never pushed)

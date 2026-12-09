@@ -2,7 +2,7 @@
  * Exploration swarm: rst testers, one per charter, look for problems that threaten value in a target repo.
  * No builders. Testers share leads by mail, record everything as rst sessions, and report one explore
  * task each; the rst verifier accepts a report only if its sheet closed clean and its cited commands replay.
- * Usage: node src/swarms/explore.ts <charters.json> [budgetUsd] [minutes]
+ * Usage: node src/swarms/explore.ts [--backend pi|vibe] <charters.json> [budgetUsd] [minutes]
  * charters.json: [{ id, title, charter }] or { root?, about?, stakeholders?, charters } (at most 5)
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -11,12 +11,11 @@ import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
-import { createLiveAgent } from "../adapters/pi/live-agent.ts";
-import { createRstTester, RST_TOOLS } from "../adapters/pi/rst-extension.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
 export interface Charter {
 	id: string;
@@ -55,11 +54,13 @@ Your session is an accountable RST session: the harness records everything in ${
 - Only then report your explore task, citing the sheet path ${rstDir}/sheet.md.`;
 
 if (import.meta.main) {
-	const [file, budget = "1.0", minutes = "30"] = process.argv.slice(2);
-	if (!file) throw new Error("usage: explore.ts <charters.json> [budgetUsd] [minutes]");
+	const { backend, args } = parseBackend(process.argv.slice(2));
+	const [file, budget = "1.0", minutes = "30"] = args;
+	if (!file) throw new Error("usage: explore.ts [--backend pi|vibe] <charters.json> [budgetUsd] [minutes]");
 	const spec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
 	const { charters, root } = spec;
 	const dir = runDir("explore");
+	const factory = workerFactory(backend, dir);
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 	const clone = `${root}/clone`;
 	const stamp = Date.now().toString(36);
@@ -92,7 +93,7 @@ if (import.meta.main) {
 			const wt = wtOf.get(`X-${c.id}`)!;
 			const rstDir = join(dir, "rst", name);
 			const peers = names.filter((n) => n !== name);
-			return createLiveAgent({
+			return factory.create({
 				name,
 				cwd: wt,
 				profile: "build",
@@ -101,9 +102,8 @@ if (import.meta.main) {
 				readRoots: [wt],
 				writeRoots: [join(wt, "tests/probes")],
 				systemPrompt: `${EXPLORER(spec, c, rstDir)}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
-				swarmTools: [...mailTools(name, mailbox, peers), ...boardTools(name, board)],
-				extensions: [createRstTester({ dir: rstDir, toolbox: join(dir, "rst", "toolbox") })],
-				extraTools: [...RST_TOOLS],
+				swarmTools: asWorkerTools([...mailTools(name, mailbox, peers), ...boardTools(name, board)]),
+				rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
 			});
 		}),
 	);
@@ -138,7 +138,7 @@ if (import.meta.main) {
 			},
 		};
 	});
-	writeOutcome(dir, outcome, { mode: "explore", root, summary });
+	writeOutcome(dir, outcome, { mode: "explore", root, summary, backend: factory.backend, billing: factory.billing });
 	console.log(
 		JSON.stringify({
 			dir,

@@ -13,12 +13,11 @@ import { Mailbox } from "../core/mailbox.ts";
 import { pickWinner } from "../core/metrics.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
-import { createLiveAgent } from "../adapters/pi/live-agent.ts";
-import { createRstTester, RST_TOOLS } from "../adapters/pi/rst-extension.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, worktreeDrift, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
 interface Spec {
 	id: string;
@@ -34,14 +33,16 @@ interface Attempt {
 	agent: string;
 	wt: string;
 }
-const [file, mode = "swarm", budget = "0.5", nArg = "3"] = process.argv.slice(2);
+const { backend, args } = parseBackend(process.argv.slice(2));
+const [file, mode = "swarm", budget = "0.5", nArg = "3"] = args;
 if (!file || !["swarm", "solo", "bestof"].includes(mode))
-	throw new Error("usage: build.ts <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]");
+	throw new Error("usage: build.ts [--backend pi|vibe] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]");
 const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
 /** Independent workers in one run, capped so the run stays under 6 concurrent sessions. */
 const N = Math.min(5, Math.max(1, Math.floor(Number(nArg)) || 3));
 const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
+const factory = workerFactory(backend, dir);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 const clone = `${TTECH_ROOT}/clone`;
 const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";
@@ -128,7 +129,7 @@ const othersOf = (name: string) => names.filter((n) => n !== name);
 function builderAgent(a: Attempt) {
 	// bestof workers get the same prompt as solo but no teammates and no mail tools: they are independent.
 	const teammates = mode === "bestof" ? [] : othersOf(a.agent);
-	return createLiveAgent({
+	return factory.create({
 		name: a.agent,
 		cwd: a.wt,
 		profile: "build",
@@ -137,14 +138,17 @@ function builderAgent(a: Attempt) {
 		readRoots: [a.wt],
 		writeRoots: [a.wt],
 		systemPrompt: `${BUILDER(a.spec)}\nTeammates: ${teammates.join(", ") || "none"}.\n${PROTOCOL}`,
-		swarmTools: [...(teammates.length ? mailTools(a.agent, mailbox, teammates) : []), ...boardTools(a.agent, board)],
+		swarmTools: asWorkerTools([
+			...(teammates.length ? mailTools(a.agent, mailbox, teammates) : []),
+			...boardTools(a.agent, board),
+		]),
 	});
 }
 
 function testerAgent(a: Attempt, i: number) {
 	const name = testers[i]!;
 	const rstDir = join(dir, "rst", name);
-	return createLiveAgent({
+	return factory.create({
 		name,
 		cwd: a.wt,
 		profile: "build",
@@ -153,9 +157,8 @@ function testerAgent(a: Attempt, i: number) {
 		readRoots: [a.wt],
 		writeRoots: [join(a.wt, "tests/probes")],
 		systemPrompt: `${TESTER(a.spec, rstDir)}\nTeammates: ${othersOf(name).join(", ") || "none"}.\n${PROTOCOL}`,
-		swarmTools: [...mailTools(name, mailbox, othersOf(name)), ...boardTools(name, board)],
-		extensions: [createRstTester({ dir: rstDir, toolbox: join(dir, "rst", "toolbox") })],
-		extraTools: [...RST_TOOLS],
+		swarmTools: asWorkerTools([...mailTools(name, mailbox, othersOf(name)), ...boardTools(name, board)]),
+		rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
 	});
 }
 
@@ -216,7 +219,12 @@ const winner =
 				attempts.map((a) => a.taskId),
 			)
 		: undefined;
-writeOutcome(dir, outcome, winner === undefined ? { mode, summary } : { mode, summary, winner });
+const billing = { backend: factory.backend, billing: factory.billing };
+writeOutcome(
+	dir,
+	outcome,
+	winner === undefined ? { mode, summary, ...billing } : { mode, summary, winner, ...billing },
+);
 console.log(
 	JSON.stringify({
 		dir,
