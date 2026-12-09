@@ -130,7 +130,7 @@ export function rstVerifier(opts: {
 				return {
 					ok: false,
 					detail:
-						"no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them)",
+						"no cited bash commands: quote the exact commands behind your findings in the report or the sheet (the harness replays them). A cite must match a command you ran: if you ran it piped (`X 2>&1 | tail`) run X once bare, then cite X",
 				};
 
 			const worktree = opts.worktreeOf(task);

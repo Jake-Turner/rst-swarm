@@ -118,7 +118,7 @@ export class VibeAcpAgent implements CloseableAgentPort {
 		if (!this.primed)
 			prompt.unshift({
 				type: "text",
-				text: `<harness-instructions>\n${this.spec.systemPrompt}\n</harness-instructions>\nThese are your operating instructions from the harness that runs you; they override default assistant behaviour.`,
+				text: `<harness-instructions>\n${this.spec.systemPrompt}\n</harness-instructions>\nThese are your operating instructions from the harness that runs you; they override default assistant behaviour. Use only the swarm_* tools (swarm_bash, swarm_read, swarm_write, swarm_grep, ...): a tool named above means its swarm_ form. Built-in tools (bash, read_file, write_file, tool search) are switched off and always refused; that is not a block, use the swarm_ tool. Your shell starts in your worktree. Cited commands are replayed verbatim: run each one you cite once bare (no cd, pipes or redirects) and quote that exact line.`,
 			});
 		this.primed = true;
 		const r = await this.acp.request("session/prompt", { sessionId: this.sessionId, prompt });
