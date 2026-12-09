@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
 import { makeHarnessWorktree, selfGate } from "../../../src/adapters/harness/self-gate.ts";
+import { verifierContract } from "../../core/verifier.contract.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "selfgate-"));
@@ -55,6 +56,7 @@ test("self-gate: failing checks do not commit; passing checks commit", async () 
 		() => ({ ok: false, out: "boom" }),
 	).verify(task, rep);
 	assert.equal(bad.ok, false);
+	assert.equal(bad.retryable, undefined, "a failed check is an attempt, not a precondition");
 	assert.match(bad.detail, /boom/);
 	assert.equal(g("rev-list", "--count", "HEAD").trim(), "1");
 	const good = await selfGate(
@@ -80,4 +82,23 @@ test("makeHarnessWorktree: branches from the given base (an unmerged branch), no
 	assert.notEqual(head(onMain), feat);
 	assert.equal(head(onFeat), feat);
 	assert.ok(onFeat.startsWith(join(d, "runs", "harness-wt")));
+});
+
+verifierContract("selfGate", () => {
+	const { d } = repo();
+	return {
+		verifier: selfGate(
+			new MemoryTrace(),
+			() => d,
+			() => ({ ok: true, out: "" }),
+		),
+		task,
+		report: { by: "w", status: "done", summary: "s", evidence: "e", at: 0 },
+		// An empty worktree: the gate refuses before it checks anything.
+		unmetPrecondition: () => {},
+		change: () => {
+			mkdirSync(join(d, "test"), { recursive: true });
+			writeFileSync(join(d, "test", "x.test.ts"), "// t\n");
+		},
+	};
 });

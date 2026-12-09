@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Report, Task } from "../../../src/core/board.ts";
 import type { GateShell } from "../../../src/adapters/ttech/gate.ts";
 import { commandSegments, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
+import { verifierContract } from "../../core/verifier.contract.ts";
 
 const GOOD_SHEET = [
 	"## Charter",
@@ -275,4 +276,17 @@ test("rst verifier: the fingerprint changes with the report, the sheet or a new 
 	assert.notEqual(afterBash, first, "running a command is a change");
 	writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n- more`);
 	assert.notEqual(fp(), afterBash);
+});
+
+verifierContract("rstVerifier", () => {
+	const s = session();
+	return {
+		verifier: verifier(s, fakeShell().shell),
+		task: s.task,
+		report: report(),
+		// A session rst_end has not closed yet: the verifier refuses before it checks anything.
+		unmetPrecondition: () => rmSync(join(s.rstDir, "closed"), { force: true }),
+		change: () =>
+			writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n\n## Commands\n- \`node calc.mjs avg\`\n`),
+	};
 });

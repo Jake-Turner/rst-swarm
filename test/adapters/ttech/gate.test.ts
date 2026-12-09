@@ -16,6 +16,7 @@ import {
 	type GateShell,
 } from "../../../src/adapters/ttech/gate.ts";
 import { parseExploreSpec } from "../../../src/swarms/explore.ts";
+import { verifierContract } from "../../core/verifier.contract.ts";
 import { needsBwrap } from "../sandbox/capability.ts";
 
 function repo() {
@@ -86,6 +87,7 @@ test("ttech gate: a lint failure returns ok:false and does not commit", async ()
 	]);
 	const v = await gateVerifier(new MemoryTrace(), () => d, shell).verify(task, rep);
 	assert.equal(v.ok, false);
+	assert.equal(v.retryable, undefined, "a failed check is an attempt, not a precondition");
 	assert.match(v.detail, /lint FAILED/);
 	assert.match(v.detail, /no-unused-vars/);
 	assert.equal(commands.length, 2, "lint failure must stop before vitest");
@@ -242,4 +244,19 @@ test("parseExploreSpec: keeps legacy array defaults and accepts a custom target 
 	assert.equal(custom.about, "the A-LIMS repo");
 	assert.equal(custom.stakeholders, "lab staff");
 	assert.equal(custom.charters.length, 5);
+});
+
+verifierContract("gateVerifier", () => {
+	const { d } = repo();
+	return {
+		verifier: gateVerifier(new MemoryTrace(), () => d, fakeShell().shell),
+		task,
+		report: { by: "w", status: "done", summary: "s", evidence: "e", at: 0 },
+		// An empty worktree: the gate refuses before it checks anything.
+		unmetPrecondition: () => {},
+		change: () => {
+			mkdirSync(join(d, "tests"), { recursive: true });
+			writeFileSync(join(d, "tests", "x.test.ts"), "// t\n");
+		},
+	};
 });

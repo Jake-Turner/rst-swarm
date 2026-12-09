@@ -77,16 +77,26 @@ export function gateVerifier(
 	opts: { onCommit?: (taskId: string, sha: string) => void } = {},
 ): Verifier {
 	return {
+		// The verdict depends on the report and the staged patch, which verify stages with `git add -A`.
+		fingerprint(task: Task, report: Report) {
+			const wt = worktreeOf(task);
+			git(wt, "add", "-A");
+			return JSON.stringify([report.summary, report.evidence, git(wt, "diff", "--cached")]);
+		},
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
 			git(wt, "add", "-A");
 			const files = git(wt, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
 			const stat = git(wt, "diff", "--cached", "--shortstat");
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
-			if (!files.length) return { ok: false, detail: "no changes staged: nothing to verify" };
+			if (!files.length) return { ok: false, retryable: true, detail: "no changes staged: nothing to verify" };
 			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
 			if (!tests.length)
-				return { ok: false, detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}` };
+				return {
+					ok: false,
+					retryable: true,
+					detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}`,
+				};
 			const pre = shell(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
 			if (!pre.ok) return { ok: false, detail: `pre-commit gate FAILED:\n${tail(pre.out)}` };
 			const lint = shell(wt, "npm run -s lint 2>&1");
