@@ -153,7 +153,7 @@ export function rstVerifier(opts: {
 			if (bad.length)
 				return {
 					ok: false,
-					detail: `replayed command(s) did not reproduce the ledger's status:\n${bad.map((r) => `- ${r.command} (ledger ${r.originalError ? "failed" : "succeeded"}${r.whole ? "" : ", cited segment"}):\n${r.replayOutTail}`).join("\n")}`,
+					detail: `replayed command(s) did not exit the way they did when you ran them (fix the command or the cite, then report again):\n${bad.map((r) => `- ${r.command} (${r.whole ? `your run ${r.originalError ? "failed" : "exited 0"}, the replay ${r.originalError ? "exited 0" : "failed"}` : "cited segment did not run"}):\n${r.replayOutTail}`).join("\n")}`,
 				};
 			return {
 				ok: true,

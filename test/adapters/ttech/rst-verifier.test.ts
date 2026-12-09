@@ -124,7 +124,8 @@ test("rst verifier: refuses when a replayed command's status differs from the le
 	const { commands, shell } = fakeShell({ "node calc.mjs avg": { ok: false, out: "Error: boom" } });
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
-	assert.match(v.detail, /did not reproduce/);
+	assert.match(v.detail, /did not exit the way they did when you ran them/);
+	assert.match(v.detail, /your run exited 0, the replay failed/);
 	assert.deepEqual(commands, ["node calc.mjs avg"]);
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
 	assert.deepEqual(
@@ -171,7 +172,7 @@ test("rst verifier: a cited segment that did not run (command not found) is refu
 		report("avg of empty input returns NaN", "ran npx tsx tests/probes/x.ts"),
 	);
 	assert.equal(v.ok, false);
-	assert.match(v.detail, /did not reproduce/);
+	assert.match(v.detail, /did not exit the way they did when you ran them/);
 	assert.match(v.detail, /command not found/);
 	assert.deepEqual(commands, ["npx tsx tests/probes/x.ts"]);
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
@@ -185,7 +186,7 @@ test("rst verifier: a multi-line ledger command cited in full keeps the ledger s
 	const { commands, shell } = fakeShell({ [command.trim()]: { ok: true, out: "ok" } });
 	const v = await verifier(s, shell).verify(s.task, report("boom", `ran\n${command}`));
 	assert.equal(v.ok, false, "the whole command succeeded while the ledger recorded a failure");
-	assert.match(v.detail, /did not reproduce/);
+	assert.match(v.detail, /did not exit the way they did when you ran them/);
 	assert.equal(commands[0], command.trim(), "the whole command is tried first");
 	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
 	assert.equal(replay[0].whole, true);

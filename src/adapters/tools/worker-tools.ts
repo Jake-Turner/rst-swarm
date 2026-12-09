@@ -73,8 +73,13 @@ export function fromPiTool(t: PiToolLike): WorkerTool {
 		label: t.label,
 		description: t.description,
 		parameters: t.parameters as Record<string, unknown>,
-		execute: async (args, signal) =>
-			resultText(await t.execute(nextId(t.name), (t.prepareArguments?.(args) ?? args) as never, signal)),
+		// pi reports a failure (bash's nonzero exit) as a result with isError, not a throw. Throw it, so the
+		// trace and the rst ledger record the status the verifier's replay is compared against.
+		execute: async (args, signal) => {
+			const r = await t.execute(nextId(t.name), (t.prepareArguments?.(args) ?? args) as never, signal);
+			if ((r as { isError?: boolean } | undefined)?.isError) throw new Error(resultText(r));
+			return resultText(r);
+		},
 	};
 }
 

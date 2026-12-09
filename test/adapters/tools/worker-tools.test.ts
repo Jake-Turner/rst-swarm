@@ -130,3 +130,28 @@ test("hostRst: toolbox tools proposed by the tester run inside bwrap, not on the
 	assert.match(out, /home=-\/tmp\/home/);
 	await rst.close();
 });
+
+test("lane tools: a nonzero bash exit is an error in the trace and the rst ledger, so replay can match it", async () => {
+	const { root, spec, trace } = rig();
+	const dir = join(root, "rst", "w1");
+	const rst = hostRst({ dir, toolbox: join(root, "rst", "toolbox") }, spec.sandbox);
+	const tools = traced(spec, [...laneTools(spec), ...rst.tools()], rst.hooks);
+	await byName(tools, "rst_mode").execute({ mode: "T", why: "probe" });
+	await assert.rejects(async () => byName(tools, "bash").execute({ command: "echo out; exit 3" }), /out[\s\S]*code 3/);
+	await byName(tools, "bash").execute({ command: "true" });
+	const results = trace.events.filter((e) => e.kind === "tool_result" && e.tool === "bash");
+	assert.deepEqual(
+		results.map((e) => e.isError),
+		[true, false],
+	);
+	await rst.close();
+	const bash = readFileSync(join(dir, "ledger.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((l) => JSON.parse(l))
+		.filter((e) => e.name === "bash");
+	assert.deepEqual(
+		bash.map((e) => e.error),
+		[true, false],
+	);
+});
