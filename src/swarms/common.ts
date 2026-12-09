@@ -9,6 +9,8 @@ TEAM PROTOCOL (enforced by the harness):
 - 'report done' is a hypothesis: the harness runs the real checks and tells you the verdict. If NOT VERIFIED, fix and report again (limited attempts). After VERIFIED, a fix a tester asks for is reported on the same task (report done again): the harness re-runs the checks and commits it if they pass.
 - Evidence means what you actually ran and observed. Never claim a check you did not run.
 - Your shell is sandboxed: no network, no access outside the repo. Do not try to work around it.
+- Your shell starts in your worktree.
+- Cited commands are replayed verbatim: run each one you cite once bare (no cd, pipes or redirects) and quote that exact line.
 - Be terse in messages. Spend tokens on the work, not on narration.`;
 
 export const WORKER_MODEL_NOTE = "DeepSeek V4.1 Flash";

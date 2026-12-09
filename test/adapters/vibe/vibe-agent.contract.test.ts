@@ -201,7 +201,9 @@ test("vibe agent: the harness system prompt opens the session's first prompt (vi
 	assert.equal(prompts[0]!.length, 2);
 	assert.match(prompts[0]![0]!, /^<harness-instructions>\nSYSTEM PROMPT\n<\/harness-instructions>/);
 	assert.match(prompts[0]![0]!, /only the swarm_\* tools \(swarm_bash, swarm_read/);
-	assert.match(prompts[0]![0]!, /run each one you cite once bare \(no cd, pipes or redirects\)/);
+	// Backend-neutral worker rules live in the shared PROTOCOL, not this vibe-only preamble.
+	assert.doesNotMatch(prompts[0]![0]!, /run each one you cite once bare \(no cd, pipes or redirects\)/);
+	assert.doesNotMatch(prompts[0]![0]!, /Your shell starts in your worktree\./);
 	assert.equal(prompts[0]![1], "first");
 	assert.deepEqual(prompts[1], ["second"]);
 	await agent.close();
