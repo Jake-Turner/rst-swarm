@@ -26,10 +26,21 @@ export interface FauxAgent {
 	dispose(): void;
 }
 
-/** A hermetic agent backed by pi's own faux provider: no network, no spend. */
-export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxAgent> {
-	const provider = `faux-${opts.name}`;
-	const core = createFauxCore({ provider, api: `faux-api-${opts.name}` });
+export interface FauxRuntime {
+	runtime: ModelRuntime;
+	model: Model<string>;
+	/** Queue scripted model responses. */
+	script(steps: FauxResponseStep[]): void;
+	/** Replace all queued responses. */
+	resetScript(steps: FauxResponseStep[]): void;
+	pending(): number;
+	calls(): number;
+}
+
+/** A hermetic faux runtime and model, for tests that build their own agent around it. */
+export async function createFauxRuntime(name: string): Promise<FauxRuntime> {
+	const provider = `faux-${name}`;
+	const core = createFauxCore({ provider, api: `faux-api-${name}` });
 	const runtime = await ModelRuntime.create({
 		credentials: new InMemoryCredentialStore(),
 		modelsPath: null,
@@ -53,7 +64,20 @@ export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxA
 		})),
 	});
 	const model = runtime.getModel(provider, core.models[0].id);
-	if (!model) throw new Error(`faux model not registered for ${opts.name}`);
+	if (!model) throw new Error(`faux model not registered for ${name}`);
+	return {
+		runtime,
+		model,
+		script: (steps) => core.appendResponses(steps),
+		resetScript: (steps) => core.setResponses(steps),
+		pending: () => core.getPendingResponseCount(),
+		calls: () => core.state.callCount,
+	};
+}
+
+/** A hermetic agent backed by pi's own faux provider: no network, no spend. */
+export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxAgent> {
+	const { runtime, model, script, resetScript, pending, calls } = await createFauxRuntime(opts.name);
 	const session = await createHermeticSession(opts, runtime, model);
 	return {
 		name: opts.name,
@@ -61,10 +85,10 @@ export async function createFauxAgent(opts: HermeticAgentOptions): Promise<FauxA
 		port: new PiAgent(opts.name, session),
 		runtime,
 		model,
-		script: (steps) => core.appendResponses(steps),
-		resetScript: (steps) => core.setResponses(steps),
-		pending: () => core.getPendingResponseCount(),
-		calls: () => core.state.callCount,
+		script,
+		resetScript,
+		pending,
+		calls,
 		close: () => closeSession(session),
 		dispose: () => closeSessionSoon(session),
 	};

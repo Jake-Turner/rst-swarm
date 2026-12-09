@@ -6,11 +6,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createBashTool, ModelRuntime, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { Model } from "@earendil-works/pi-ai";
 import type { TraceSink } from "../../core/trace.ts";
 import type { WorkerFactory, WorkerTool } from "../../core/worker-port.ts";
 import { createRstTester, RST_TOOLS } from "./rst-extension.ts";
 import type { SandboxSpec } from "../sandbox/bwrap.ts";
-import { fileToolNames, laneDenial, resultText, sandboxHook, summarize } from "../tools/worker-tools.ts";
+import { fileToolNames, laneDenial, mailNotice, resultText, sandboxHook, summarize } from "../tools/worker-tools.ts";
 import { createHermeticSession } from "./hermetic-session.ts";
 import { PiAgent } from "./pi-agent.ts";
 import { WORKER_MODEL } from "../pricing.ts";
@@ -45,9 +46,16 @@ async function liveRuntime(): Promise<ModelRuntime> {
 	});
 }
 
-export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
-	const runtime = await liveRuntime();
-	const model = runtime.getModel(WORKER_MODEL.provider, WORKER_MODEL.id);
+export interface LiveAgentDeps {
+	/** Runtime to use instead of the user's pi install (tests inject a faux model). */
+	runtime?: ModelRuntime;
+	/** Model to bind; defaults to the worker model on the runtime. */
+	model?: Model<string>;
+}
+
+export async function createLiveAgent(spec: LiveAgentSpec, deps: LiveAgentDeps = {}): Promise<PiAgent> {
+	const runtime = deps.runtime ?? (await liveRuntime());
+	const model = deps.model ?? runtime.getModel(WORKER_MODEL.provider, WORKER_MODEL.id);
 	if (!model) throw new Error(`model ${WORKER_MODEL.provider}/${WORKER_MODEL.id} not available`);
 	const fileTools = fileToolNames(spec.profile);
 	const lane = (pi: ExtensionAPI) => {
@@ -117,14 +125,22 @@ const toPiTool = (t: WorkerTool): ToolDefinition =>
 	}) as unknown as ToolDefinition;
 
 /** The pi backend of the worker port: createLiveAgent, unchanged, billed to the metered API key. */
-export const piWorkerFactory: WorkerFactory = {
+export const createPiWorkerFactory = (deps: LiveAgentDeps = {}): WorkerFactory => ({
 	backend: "pi",
 	billing: "metered-api",
-	create: (spec) =>
-		createLiveAgent({
-			...spec,
-			swarmTools: spec.swarmTools.map(toPiTool),
-			extensions: spec.rst ? [createRstTester(spec.rst)] : [],
-			extraTools: spec.rst ? [...RST_TOOLS] : [],
-		}),
-};
+	create: (spec) => {
+		// Same mid-turn push as vibe: the unread count rides on the next tool result when it changes.
+		const tools = spec.unread ? mailNotice(() => spec.swarmTools, spec.unread)() : spec.swarmTools;
+		return createLiveAgent(
+			{
+				...spec,
+				swarmTools: tools.map(toPiTool),
+				extensions: spec.rst ? [createRstTester(spec.rst)] : [],
+				extraTools: spec.rst ? [...RST_TOOLS] : [],
+			},
+			deps,
+		);
+	},
+});
+
+export const piWorkerFactory: WorkerFactory = createPiWorkerFactory();

@@ -17,6 +17,7 @@ import {
 	type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import type { WorkerSpec, WorkerTool } from "../../core/worker-port.ts";
+import { unreadLine } from "../../core/swarm.ts";
 import { createRstTester } from "../pi/rst-extension.ts";
 import { q, sandboxCommand, type SandboxSpec } from "../sandbox/bwrap.ts";
 
@@ -125,7 +126,7 @@ export function mailNotice(tools: () => WorkerTool[], unread: () => number): () 
 				const n = unread();
 				if (n === told) return out;
 				told = n;
-				return n ? `${out}\n\n[harness] Unread messages: ${n} (call read_messages).` : out;
+				return n ? `${out}\n\n${unreadLine(n)}` : out;
 			},
 		}));
 }

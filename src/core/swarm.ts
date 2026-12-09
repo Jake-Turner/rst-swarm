@@ -50,6 +50,9 @@ const verdictLabel = (v: Verdict): string =>
 			? `REFUSED (no attempt used): ${v.detail.slice(0, 400)}`
 			: `FAILED: ${v.detail.slice(0, 400)}`;
 
+/** The one formatter for the unread-mail line, in prompts and mid-turn tool results alike. */
+export const unreadLine = (n: number): string => `[harness] Unread messages: ${n}${n ? " (call read_messages)" : ""}.`;
+
 export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 	const clock = o.clock ?? systemClock;
 	const start = clock.now();
@@ -80,7 +83,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			nudges.set(name, n);
 			if (n > maxNudges) return undefined;
 		}
-		const lines = [`[harness] Unread messages: ${unread}${unread ? " (call read_messages)" : ""}.`];
+		const lines = [unreadLine(unread)];
 		if (mine.length)
 			lines.push(
 				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${verdictLabel(t.reports.at(-1)!.verdict!)})` : t.reports.length ? "" : " (NOT REPORTED: call report with status done or blocked)"}`).join("; ")}.`,
