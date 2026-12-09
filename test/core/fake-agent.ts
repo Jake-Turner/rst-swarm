@@ -8,6 +8,7 @@ export class FakeAgent implements AgentPort {
 	private listeners = new Set<(i: { aborted: boolean }) => void>();
 	private hold?: { gate: Promise<void>; entered: () => void };
 	private abortRun?: () => void;
+	private running?: Promise<void>;
 	protected tokens = 0;
 
 	readonly name: string;
@@ -34,7 +35,8 @@ export class FakeAgent implements AgentPort {
 			this.queue.push(text);
 			return "queued";
 		}
-		await this.run([text]);
+		this.running = this.run([text]);
+		await this.running;
 		return "ran";
 	}
 
@@ -61,6 +63,8 @@ export class FakeAgent implements AgentPort {
 	async stop() {
 		const discarded = this.queue.splice(0);
 		this.abortRun?.();
+		// The contract: stop() resolves only once the run has settled (idle, listeners notified).
+		await this.running;
 		return { discarded };
 	}
 

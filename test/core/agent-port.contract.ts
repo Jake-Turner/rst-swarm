@@ -55,6 +55,39 @@ export function agentPortContract(label: string, makeRig: () => Promise<Contract
 			await waitUntil(() => !agent.isBusy() && seen().includes("second"));
 		}));
 
+	test(`${label}: a wake() during a run returns "queued", runs no second run, and its text arrives after`, () =>
+		withRig(async ({ agent, holdNextRun, seen }) => {
+			let settled = 0;
+			agent.onSettled(() => settled++);
+			const hold = holdNextRun();
+			const first = agent.wake("first");
+			await hold.started;
+			assert.equal(agent.isBusy(), true);
+			assert.equal(await agent.wake("queued-mail"), "queued");
+			// Queued means: no second concurrent run while the first is held.
+			await new Promise((r) => setTimeout(r, 25));
+			assert.ok(!seen().includes("queued-mail"), `queued text ran concurrently: ${JSON.stringify(seen())}`);
+			assert.equal(settled, 0, "settled while the held run was still in flight");
+			hold.release();
+			assert.equal(await first, "ran");
+			await waitUntil(() => seen().includes("queued-mail"));
+			await waitUntil(() => !agent.isBusy());
+		}));
+
+	test(`${label}: stop() on a busy agent returns only once the agent is idle, and settles with aborted`, () =>
+		withRig(async ({ agent, holdNextRun }) => {
+			const settled: boolean[] = [];
+			agent.onSettled((i) => settled.push(i.aborted));
+			const hold = holdNextRun();
+			const first = agent.wake("first");
+			await hold.started;
+			assert.equal(agent.isBusy(), true);
+			await agent.stop();
+			assert.equal(agent.isBusy(), false, "stop() resolved while the agent was still busy");
+			assert.deepEqual(settled, [true], "onSettled did not report the aborted run before stop() resolved");
+			await first.catch(() => {});
+		}));
+
 	test(`${label}: stop() while busy discards queued text; nothing stale reaches the next run`, () =>
 		withRig(async ({ agent, holdNextRun, seen }) => {
 			const hold = holdNextRun();
