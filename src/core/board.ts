@@ -13,6 +13,7 @@ export interface Report {
 	evidence: string;
 	at: number;
 	verdict?: Verdict;
+	fingerprint?: string;
 }
 
 /** retryable: refused on a precondition the worker can fix (nothing was checked yet); uses no attempt. */
@@ -36,6 +37,8 @@ export interface Task {
 
 export interface Verifier {
 	verify(task: Task, report: Report): Promise<Verdict>;
+	/** What the verdict depends on. A refused report re-sent with the same fingerprint is not re-verified. */
+	fingerprint?(task: Task, report: Report): string;
 }
 
 export class Board {
@@ -108,11 +111,21 @@ export class Board {
 		if (t.owner !== agent || (t.status !== "claimed" && !followUp))
 			throw new Error(`task ${id} is not claimed by you`);
 		const report: Report = { ...r, by: agent, at: Date.now() };
+		const v = this.verifiers[t.kind];
+		report.fingerprint = r.status === "done" ? v?.fingerprint?.(t, report) : undefined;
+		// A refused report re-sent with nothing changed would get the same verdict and burn an attempt
+		// (self-test run 11-47-30: three in 6s ended a task).
+		const lastRefusal = t.reports.findLast((p) => p.verdict && !p.verdict.ok && !p.verdict.retryable);
 		t.reports.push(report);
 		if (r.status === "blocked") {
 			report.verdict = { ok: false, detail: "reported blocked" };
+		} else if (report.fingerprint !== undefined && report.fingerprint === lastRefusal?.fingerprint) {
+			report.verdict = {
+				ok: false,
+				retryable: true,
+				detail: `unchanged since your last refused report (same report, nothing new run): fix the cause first. Last verdict: ${lastRefusal.verdict!.detail.slice(0, 400)}`,
+			};
 		} else {
-			const v = this.verifiers[t.kind];
 			report.verdict = v
 				? await v.verify(t, report)
 				: { ok: false, detail: `no verifier for kind ${t.kind}: UNSUPPORTED` };

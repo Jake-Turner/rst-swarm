@@ -254,3 +254,32 @@ test("board: a retryable verdict (precondition) uses no attempt; a failed task's
 	await assert.rejects(report(), /X failed after 2 attempts; last verdict: replay B differed/);
 	assert.throws(() => board.claim("X", "w1"), /X failed after 2 attempts; last verdict: replay B differed/);
 });
+
+test("board: re-sending a refused report unchanged (same fingerprint) is refused without verifying or using an attempt", async () => {
+	const trace = new MemoryTrace();
+	let state = "s0";
+	let verified = 0;
+	const board = new Board(
+		trace,
+		{
+			explore: {
+				verify: async () => (verified++, { ok: state === "fixed", detail: `replay in ${state}` }),
+				fingerprint: (_t, r) => `${state}|${r.summary}`,
+			},
+		},
+		() => 0,
+	);
+	board.create({ id: "X", kind: "explore", title: "x", spec: "s", maxAttempts: 2 });
+	board.claim("X", "w1");
+	const report = () => board.report("X", "w1", { status: "done", summary: "same", evidence: "e" });
+	await report();
+	const again = await report();
+	assert.equal(again.verdict?.retryable, true);
+	assert.match(again.verdict!.detail, /unchanged since your last refused report[\s\S]*replay in s0/);
+	await report();
+	assert.equal(verified, 1, "an unchanged report is not re-verified");
+	assert.equal(board.get("X")!.status, "claimed", "and uses no attempt");
+	state = "fixed";
+	await report();
+	assert.equal(board.get("X")!.status, "verified");
+});

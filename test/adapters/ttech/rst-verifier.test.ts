@@ -259,3 +259,20 @@ test("rst verifier: navigation-only commands yield no candidates at all", async 
 	assert.deepEqual(commandSegments(`cd ${dir}`), []);
 	assert.deepEqual(commandSegments(`pushd ${dir}`), []);
 });
+
+test("rst verifier: the fingerprint changes with the report, the sheet or a new bash/write/edit call, not with a report call", () => {
+	const s = session();
+	const v = verifier(s, fakeShell().shell);
+	const fp = () => v.fingerprint!(s.task, report());
+	const first = fp();
+	assert.equal(fp(), first);
+	assert.notEqual(v.fingerprint!(s.task, report("other summary")), first);
+	const append = (e: object) => writeFileSync(join(s.rstDir, "ledger.jsonl"), `${JSON.stringify(e)}\n`, { flag: "a" });
+	append({ kind: "tool", at: 50, id: "r1", name: "report", args: {}, mode: "T", error: false });
+	assert.equal(fp(), first, "re-sending the report is not a change");
+	append({ kind: "tool", at: 60, id: "b9", name: "bash", args: { command: "git checkout probe.ts" }, mode: "T" });
+	const afterBash = fp();
+	assert.notEqual(afterBash, first, "running a command is a change");
+	writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n- more`);
+	assert.notEqual(fp(), afterBash);
+});

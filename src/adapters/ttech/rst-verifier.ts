@@ -93,6 +93,13 @@ export function rstVerifier(opts: {
 	const shell = opts.shell ?? sandboxedShell;
 	const maxReplays = opts.maxReplays ?? 3;
 	return {
+		// The verdict depends on the report, the sheet, and the worktree, which only bash/write/edit change.
+		fingerprint(task: Task, report: Report) {
+			const dir = opts.rstDirOf(task);
+			const read = (f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "");
+			const acts = read("ledger.jsonl").match(/"name":"(?:bash|write|edit)"/g)?.length ?? 0;
+			return JSON.stringify([report.summary, report.evidence, read("sheet.md"), acts]);
+		},
 		async verify(task: Task, report: Report) {
 			const dir = opts.rstDirOf(task);
 			if (!existsSync(join(dir, "closed")))
