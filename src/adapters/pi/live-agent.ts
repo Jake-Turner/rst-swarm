@@ -4,10 +4,11 @@
  * file tools are confined by a lane policy; every tool call goes to the trace.
  */
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import { createBashTool, ModelRuntime, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TraceSink } from "../../core/trace.ts";
-import { sandboxCommand, type SandboxSpec } from "../sandbox/bwrap.ts";
+import type { SandboxSpec } from "../sandbox/bwrap.ts";
+import { fileToolNames, laneDenial, resultText, sandboxHook, summarize } from "../tools/worker-tools.ts";
 import { createHermeticSession } from "./hermetic-session.ts";
 import { PiAgent } from "./pi-agent.ts";
 
@@ -33,12 +34,6 @@ export interface LiveAgentSpec {
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
 }
 
-const inside = (p: string, roots: string[]) =>
-	roots.some((r) => {
-		const rel = relative(r, p);
-		return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-	});
-
 /** One runtime per agent (R6). */
 async function liveRuntime(): Promise<ModelRuntime> {
 	return ModelRuntime.create({
@@ -53,11 +48,10 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 	const runtime = await liveRuntime();
 	const model = runtime.getModel(WORKER_MODEL.provider, WORKER_MODEL.id);
 	if (!model) throw new Error(`model ${WORKER_MODEL.provider}/${WORKER_MODEL.id} not available`);
-	const fileTools =
-		spec.profile === "build" ? ["read", "grep", "find", "ls", "edit", "write"] : ["read", "grep", "find", "ls"];
+	const fileTools = fileToolNames(spec.profile);
 	const lane = (pi: ExtensionAPI) => {
 		const bash = createBashTool(spec.cwd, {
-			spawnHook: (ctx) => ({ ...ctx, command: sandboxCommand({ ...spec.sandbox, cwd: ctx.cwd }, ctx.command) }),
+			spawnHook: sandboxHook(spec.sandbox),
 		});
 		pi.registerTool({
 			...bash,
@@ -76,22 +70,8 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 		pi.on("tool_call", async (event) => {
 			const input = event.input as Record<string, unknown>;
 			spec.trace.write({ kind: "tool", agent: spec.name, tool: event.toolName, input: summarize(input) });
-			if (!fileTools.includes(event.toolName)) return undefined;
-			const raw =
-				typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : ".";
-			const abs = resolve(spec.cwd, raw.replace(/^~(?=\/|$)/, homedir()));
-			const writing = event.toolName === "edit" || event.toolName === "write";
-			const roots = writing ? spec.writeRoots : spec.readRoots;
-			const deny = !inside(abs, roots)
-				? `path outside your lane (${writing ? "write" : "read"} roots: ${roots.join(", ")})`
-				: /^\.env/.test(basename(abs))
-					? "secrets files are off-limits"
-					: undefined;
-			if (deny) {
-				spec.trace.write({ kind: "blocked", agent: spec.name, tool: event.toolName, path: abs, reason: deny });
-				return { block: true, reason: deny };
-			}
-			return undefined;
+			const deny = fileTools.includes(event.toolName) ? laneDenial(spec, event.toolName, input) : undefined;
+			return deny ? { block: true, reason: deny } : undefined;
 		});
 	};
 	const session = await createHermeticSession(
@@ -121,25 +101,4 @@ export async function createLiveAgent(spec: LiveAgentSpec): Promise<PiAgent> {
 		}
 	});
 	return new PiAgent(spec.name, session);
-}
-
-function resultText(result: unknown): string {
-	const content = (result as { content?: unknown } | undefined)?.content;
-	if (Array.isArray(content)) {
-		return content
-			.filter(
-				(b): b is { type: string; text?: string } =>
-					!!b && typeof b === "object" && (b as { type?: unknown }).type === "text",
-			)
-			.map((b) => b.text ?? "")
-			.join("");
-	}
-	return typeof result === "string" ? result : JSON.stringify(result ?? "");
-}
-
-function summarize(input: Record<string, unknown>): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(input))
-		out[k] = typeof v === "string" && v.length > 300 ? `${v.slice(0, 300)}…(${v.length})` : v;
-	return out;
 }

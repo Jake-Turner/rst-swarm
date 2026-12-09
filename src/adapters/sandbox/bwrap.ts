@@ -16,7 +16,8 @@ export interface SandboxSpec {
 	cwd: string;
 }
 
-const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** POSIX single-quote a shell word. */
+export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 export function nodeInstallDir(): string {
 	return dirname(dirname(realpathSync(process.execPath)));
