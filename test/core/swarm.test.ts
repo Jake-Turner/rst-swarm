@@ -212,6 +212,56 @@ test("swarm: a retryable verdict reads REFUSED (no attempt used), not FAILED", a
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
+test("swarm: outcome names a task left unattempted behind a failed dependency", async () => {
+	const { board, mailbox, trace, agents, verdicts } = rig(["w"]);
+	const [w] = agents;
+	board.create({ id: "A", kind: "build", title: "a", spec: "s", maxAttempts: 1 });
+	board.create({ id: "B", kind: "build", title: "b", spec: "s", after: ["A"] });
+	verdicts.push(false);
+	w.act = async () => {
+		if (board.get("A")!.status !== "open") return;
+		board.claim("A", "w");
+		await board.report("A", "w", { status: "done", summary: "tried", evidence: "gate" });
+	};
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+		quietMs: 30,
+		maxNudges: 1,
+	});
+	assert.equal(out.reason, "done", JSON.stringify(out));
+	assert.equal(board.get("A")!.status, "failed");
+	assert.deepEqual(out.unattempted, ["B"], "B never ran, so the outcome has to say so");
+	assert.deepEqual(out.unreported, []);
+});
+
+test("swarm: outcome names a task claimed but never reported", async () => {
+	const { board, mailbox, trace, agents } = rig(["idle"]);
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	board.claim("T", "idle");
+	const out = await runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+		quietMs: 30,
+		maxNudges: 1,
+	});
+	assert.equal(out.reason, "quiescent", JSON.stringify(out));
+	assert.deepEqual(out.unreported, ["T"], "the claim is visible in the outcome");
+	assert.deepEqual(out.unattempted, []);
+});
+
 test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fix was lost)", async () => {
 	const { board, mailbox, trace, agents } = rig(["builder", "tester"]);
 	const [builder, tester] = agents;

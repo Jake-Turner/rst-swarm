@@ -33,6 +33,10 @@ export interface SwarmOutcome {
 	durationMs: number;
 	perAgent: Record<string, AgentUsage>;
 	errors: string[];
+	/** Tasks still open at the end: not finished, and (allSettled) not runnable either. */
+	unattempted: string[];
+	/** Tasks claimed at the end with no report at all. */
+	unreported: string[];
 }
 
 /** A retryable verdict is a refusal on a precondition: nothing was checked and no attempt was used. */
@@ -115,7 +119,16 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			for (const u of unsubs) u();
 			await Promise.all(o.agents.map((a) => a.stop().catch(() => ({ discarded: [] }))));
 			const perAgent = Object.fromEntries(o.agents.map((a) => [a.name, a.usage()]));
-			const outcome: SwarmOutcome = { reason, costUsd: cost(), durationMs: Date.now() - start, perAgent, errors };
+			const tasks = o.board.list();
+			const outcome: SwarmOutcome = {
+				reason,
+				costUsd: cost(),
+				durationMs: Date.now() - start,
+				perAgent,
+				errors,
+				unattempted: tasks.filter((t) => t.status === "open").map((t) => t.id),
+				unreported: tasks.filter((t) => t.status === "claimed" && t.reports.length === 0).map((t) => t.id),
+			};
 			o.trace.write({ kind: "swarm_end", ...outcome });
 			resolve(outcome);
 		};
