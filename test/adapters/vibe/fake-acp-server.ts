@@ -89,6 +89,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		if (s) mcp = { url: s.url, headers: Object.fromEntries(s.headers.map((h) => [h.name, h.value])) };
 		return out({ id: m.id, result: { sessionId: "s1" } });
 	}
+	// Like vibe: every tool asks unless the session is in auto-approve; the harness must set it.
+	if (m.method === "session/set_mode")
+		return (m.params as { modeId: string }).modeId === "auto-approve"
+			? out({ id: m.id, result: {} })
+			: out({ id: m.id, error: { code: -32602, message: "fake only accepts auto-approve" } });
 	if (m.method === "session/prompt") return void prompt(m.id!, m.params as never);
 	if (m.method === "session/cancel") cancelled = true;
 });

@@ -91,7 +91,9 @@ test("vibe home: pins DeepSeek Flash, allows only the harness MCP tools, carries
 	const toml = readFileSync(join(home, "config.toml"), "utf8");
 	assert.match(toml, /name = "deepseek-v4-1-flash-1017"/);
 	assert.match(toml, /^active_model = "harness-worker"$/m);
-	assert.match(toml, /^enabled_tools = \["\*swarm\*"\]$/m);
+	assert.match(toml, /^enabled_tools = \["swarm_\*"\]$/m);
+	assert.match(toml, /^disabled_skills = \["\*"\]$/m);
+	assert.match(toml, /^include_project_context = false$/m);
 	assert.match(toml, /^system_prompt_id = "harness"$/m);
 	assert.equal(readFileSync(join(home, "prompts", "harness.md"), "utf8"), "BE TERSE");
 });

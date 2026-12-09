@@ -34,10 +34,11 @@ export function writeVibeHome(home: string, systemPrompt: string): void {
 	const config = [
 		'active_model = "harness-worker"',
 		'system_prompt_id = "harness"',
-		// Only the harness MCP server's tools (server name "swarm"); vibe's own host tools stay off.
-		'enabled_tools = ["*swarm*"]',
-		"",
-		"[[models]]",
+		// MCP tools are <server>_<tool>: only the harness's exist. No host tools, user skills or project context (§3.1).
+		'enabled_tools = ["swarm_*"]',
+		'disabled_skills = ["*"]',
+		"include_project_context = false",
+		"\n[[models]]",
 		`name = "${DEEPSEEK_FLASH_MODEL}"`,
 		'provider = "mistral"',
 		'alias = "harness-worker"',
@@ -77,6 +78,8 @@ export class VibeAcpAgent implements CloseableAgentPort {
 			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
 		});
 		this.sessionId = (await this.acp.request("session/new", { cwd: this.spec.cwd, mcpServers })).sessionId;
+		// Every vibe tool defaults to "ask". Safe to auto-approve: enabled_tools leaves only the harness's tools.
+		await this.acp.request("session/set_mode", { sessionId: this.sessionId, modeId: "auto-approve" });
 	}
 
 	isBusy(): boolean {
@@ -131,8 +134,7 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	}
 
 	private onUpdate(method: string, p: Params) {
-		const u = p.update ?? {};
-		if (method !== "session/update") return;
+		const u = method === "session/update" ? (p.update ?? {}) : {};
 		if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.said += u.content.text;
 		if (u.sessionUpdate === "tool_call")
 			this.spec.trace.write({ kind: "acp_tool_call", agent: this.name, title: u.title, toolKind: u.kind });
@@ -141,8 +143,7 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	private onRequest(method: string, p: Params): unknown {
 		if (method !== "session/request_permission") throw new Error(`unsupported: ${method}`);
 		// The harness tools never need vibe's permission; anything asking is a native host tool.
-		const tool = p.toolCall?.title;
-		this.spec.trace.write({ kind: "blocked", agent: this.name, tool, reason: "vibe native tools are refused" });
+		this.spec.trace.write({ kind: "blocked", agent: this.name, tool: p.toolCall?.title, reason: "native tool" });
 		const reject = (p.options ?? []).find((o: Params) => String(o.kind).startsWith("reject"));
 		return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
 	}
@@ -201,12 +202,10 @@ export function createVibeWorkerFactory(opts: { root: string; command?: string; 
 				child.kill();
 			});
 			const headers = Object.entries(bridge.headers).map(([name, value]) => ({ name, value }));
-			try {
-				await agent.open([{ type: "http", name: "swarm", url: bridge.url, headers }]);
-			} catch (e) {
+			await agent.open([{ type: "http", name: "swarm", url: bridge.url, headers }]).catch(async (e) => {
 				await agent.close();
 				throw e;
-			}
+			});
 			return agent;
 		},
 	};
