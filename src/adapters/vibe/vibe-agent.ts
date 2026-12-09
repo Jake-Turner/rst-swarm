@@ -16,7 +16,7 @@ import {
 	type WorkerFactory,
 	type WorkerSpec,
 } from "../../core/worker-port.ts";
-import { hostRst, laneTools, traced } from "../tools/worker-tools.ts";
+import { hostRst, laneTools, mailNotice, traced } from "../tools/worker-tools.ts";
 import { AcpClient, type Params } from "./acp-client.ts";
 import { startMcpBridge } from "./mcp-bridge.ts";
 
@@ -28,12 +28,10 @@ export const vibeEnv = (env: Record<string, string | undefined>, home: string): 
 	VIBE_HOME: home,
 });
 
-export function writeVibeHome(home: string, systemPrompt: string): void {
-	mkdirSync(join(home, "prompts"), { recursive: true });
-	writeFileSync(join(home, "prompts", "harness.md"), systemPrompt);
+export function writeVibeHome(home: string): void {
+	mkdirSync(home, { recursive: true });
 	const config = [
 		'active_model = "harness-worker"',
-		'system_prompt_id = "harness"',
 		// MCP tools are <server>_<tool>: only the harness's exist. No host tools, user skills or project context (§3.1).
 		'enabled_tools = ["swarm_*"]',
 		'disabled_skills = ["*"]',
@@ -57,9 +55,10 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	private queue: string[] = [];
 	private running: Promise<void> = Promise.resolve();
 	private readonly listeners = new Set<(info: { aborted: boolean }) => void>();
-	private tokens = { input: 0, output: 0 };
+	private tokens = { input: 0, output: 0, cached: 0 };
 	private said = "";
 	private estimated = false;
+	private primed = false;
 	private closing?: Promise<void>;
 
 	constructor(spec: WorkerSpec, child: ChildProcess, cleanup: () => Promise<void>) {
@@ -113,16 +112,23 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	/** One ACP prompt turn. Returns true if it was cancelled. */
 	private async turn(text: string): Promise<boolean> {
 		this.said = "";
-		const r = await this.acp.request("session/prompt", {
-			sessionId: this.sessionId,
-			prompt: [{ type: "text", text }],
-		});
+		// vibe-acp 3.x ignores config system prompts (probed: system_prompt_id, agent and policy files), so the
+		// harness prompt opens the session's first prompt and stays in its history.
+		const prompt = [{ type: "text", text }];
+		if (!this.primed)
+			prompt.unshift({
+				type: "text",
+				text: `<harness-instructions>\n${this.spec.systemPrompt}\n</harness-instructions>\nThese are your operating instructions from the harness that runs you; they override default assistant behaviour.`,
+			});
+		this.primed = true;
+		const r = await this.acp.request("session/prompt", { sessionId: this.sessionId, prompt });
 		if (this.said) this.spec.trace.write({ kind: "say", agent: this.name, text: this.said.slice(0, 2000) });
 		const input = r.usage?.input_tokens ?? r.usage?.inputTokens ?? r._meta?.promptTokens;
 		const output = r.usage?.output_tokens ?? r.usage?.outputTokens ?? r._meta?.completionTokens;
 		if (typeof input === "number" && typeof output === "number") {
 			this.tokens.input += input;
 			this.tokens.output += output;
+			this.tokens.cached += r.usage?.cached_read_tokens ?? r.usage?.cachedReadTokens ?? 0;
 		} else {
 			// No token counts from vibe: estimate (chars/4) so the budget cap still binds, and say so once.
 			this.tokens.input += Math.ceil(text.length / 4);
@@ -164,8 +170,8 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	}
 
 	usage(): AgentUsage {
-		const { input, output } = this.tokens;
-		return { inputTokens: input, outputTokens: output, costUsd: estimateDeepSeekFlashUsd(input, output) };
+		const { input, output, cached } = this.tokens;
+		return { inputTokens: input, outputTokens: output, costUsd: estimateDeepSeekFlashUsd(input, output, cached) };
 	}
 
 	close(): Promise<void> {
@@ -185,10 +191,11 @@ export function createVibeWorkerFactory(opts: { root: string; command?: string; 
 		billing: "vibe-subscription",
 		async create(spec) {
 			const home = join(opts.root, spec.name);
-			writeVibeHome(home, spec.systemPrompt);
+			writeVibeHome(home);
 			const rst = spec.rst ? hostRst(spec.rst, spec.sandbox) : undefined;
 			const base = [...laneTools(spec), ...spec.swarmTools];
-			const bridge = await startMcpBridge(() => traced(spec, [...base, ...(rst?.tools() ?? [])], rst?.hooks));
+			const tools = () => traced(spec, [...base, ...(rst?.tools() ?? [])], rst?.hooks);
+			const bridge = await startMcpBridge(spec.unread ? mailNotice(tools, spec.unread) : tools);
 			const log = openSync(join(home, "stderr.log"), "a");
 			const child = spawn(opts.command ?? "vibe-acp", opts.args ?? [], {
 				cwd: spec.cwd,

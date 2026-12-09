@@ -109,6 +109,22 @@ export interface ToolHooks {
 }
 
 /** Every call goes to the trace (P5) and, for a tester, to the RST ledger. */
+/** Appends the harness's unread-mail line to a tool result whenever the count changes (mid-turn push). */
+export function mailNotice(tools: () => WorkerTool[], unread: () => number): () => WorkerTool[] {
+	let told = 0;
+	return () =>
+		tools().map((t) => ({
+			...t,
+			execute: async (args, signal) => {
+				const out = await t.execute(args, signal);
+				const n = unread();
+				if (n === told) return out;
+				told = n;
+				return n ? `${out}\n\n[harness] Unread messages: ${n} (call read_messages).` : out;
+			},
+		}));
+}
+
 export function traced(spec: Pick<Spec, "name" | "trace">, tools: WorkerTool[], hooks?: ToolHooks): WorkerTool[] {
 	return tools.map((t) => ({
 		...t,

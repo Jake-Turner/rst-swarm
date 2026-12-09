@@ -34,8 +34,12 @@ async function mcpCall(method: string, params: object) {
 }
 
 async function prompt(id: number, params: { sessionId: string; prompt: { text: string }[] }) {
-	const text = params.prompt.map((p) => p.text).join("");
-	log("seen.jsonl", text);
+	const text = params.prompt.map((p) => p.text).join("\n");
+	log("seen.jsonl", params.prompt.at(-1)?.text);
+	log(
+		"prompts.jsonl",
+		params.prompt.map((p) => p.text),
+	);
 	cancelled = false;
 	const say = (t: string) =>
 		out({
@@ -75,7 +79,13 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 		}
 	}
 	say(`done: ${text.slice(0, 40)}`);
-	out({ id, result: { stopReason: "end_turn", usage: { input_tokens: text.length, output_tokens: 7 } } });
+	out({
+		id,
+		result: {
+			stopReason: "end_turn",
+			usage: { input_tokens: text.length, output_tokens: 7, cached_read_tokens: text.length >> 1 },
+		},
+	});
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {

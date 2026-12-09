@@ -142,6 +142,7 @@ function builderAgent(a: Attempt) {
 			...(teammates.length ? mailTools(a.agent, mailbox, teammates) : []),
 			...boardTools(a.agent, board),
 		]),
+		unread: () => mailbox.unread(a.agent),
 	});
 }
 

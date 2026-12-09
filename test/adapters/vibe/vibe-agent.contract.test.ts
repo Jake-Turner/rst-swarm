@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { WorkerSpec } from "../../../src/core/worker-port.ts";
+import { estimateDeepSeekFlashUsd, type WorkerSpec, type WorkerTool } from "../../../src/core/worker-port.ts";
 import { createVibeWorkerFactory, vibeEnv, writeVibeHome } from "../../../src/adapters/vibe/vibe-agent.ts";
 import { agentPortContract } from "../../core/agent-port.contract.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
@@ -21,7 +21,7 @@ const lines = (file: string) =>
 				.map((l) => JSON.parse(l))
 		: [];
 
-async function start(opts: { rst?: boolean } = {}) {
+async function start(opts: { rst?: boolean; swarmTools?: WorkerTool[]; unread?: () => number } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "vibe-agent-"));
 	const fake = join(root, "fake");
 	const lane = join(root, "lane");
@@ -36,7 +36,8 @@ async function start(opts: { rst?: boolean } = {}) {
 		sandbox: { rw: [lane], cwd: lane },
 		readRoots: [lane],
 		writeRoots: [lane],
-		swarmTools: [],
+		swarmTools: opts.swarmTools ?? [],
+		unread: opts.unread,
 		rst: opts.rst ? { dir: join(root, "rst", "v1"), toolbox: join(root, "rst", "toolbox") } : undefined,
 		trace,
 	};
@@ -85,17 +86,16 @@ test("vibe env: an allowlist with keyring access and no API keys", () => {
 	});
 });
 
-test("vibe home: pins DeepSeek Flash, allows only the harness MCP tools, carries the system prompt", () => {
+test("vibe home: pins DeepSeek Flash, allows only the harness MCP tools, no skills or project context", () => {
 	const home = join(mkdtempSync(join(tmpdir(), "vibe-home-")), "h");
-	writeVibeHome(home, "BE TERSE");
+	writeVibeHome(home);
 	const toml = readFileSync(join(home, "config.toml"), "utf8");
 	assert.match(toml, /name = "deepseek-v4-1-flash-1017"/);
 	assert.match(toml, /^active_model = "harness-worker"$/m);
 	assert.match(toml, /^enabled_tools = \["swarm_\*"\]$/m);
 	assert.match(toml, /^disabled_skills = \["\*"\]$/m);
 	assert.match(toml, /^include_project_context = false$/m);
-	assert.match(toml, /^system_prompt_id = "harness"$/m);
-	assert.equal(readFileSync(join(home, "prompts", "harness.md"), "utf8"), "BE TERSE");
+	assert.doesNotMatch(toml, /system_prompt_id/, "vibe-acp ignores it; the prompt goes in the first turn");
 });
 
 test("vibe agent: every permission request is refused, even one titled like a harness tool", async () => {
@@ -141,4 +141,46 @@ test("vibe agent: fake ACP -> MCP bridge -> bwrap bash, lane block and rst ledge
 	assert.ok(agent.usage().inputTokens > 0 && agent.usage().costUsd > 0);
 	await agent.close();
 	assert.ok(existsSync(join(dir, "summary.json")));
+});
+
+test("vibe agent: prices vibe's cached input tokens at the cache-hit rate", async () => {
+	const { agent, fake } = await start();
+	await agent.wake("x".repeat(1000));
+	// The fake bills the prompt's length as input, half of it as cache hits.
+	const sent = (lines(join(fake, "prompts.jsonl"))[0] as string[]).join("\n").length;
+	assert.deepEqual(agent.usage(), {
+		inputTokens: sent,
+		outputTokens: 7,
+		costUsd: estimateDeepSeekFlashUsd(sent, 7, sent >> 1),
+	});
+	await agent.close();
+});
+
+test("vibe agent: new mail is announced mid-turn in the next tool result, once per change", async () => {
+	let unread = 0;
+	const deliver: WorkerTool = { name: "deliver", description: "", parameters: {}, execute: () => `n=${++unread}` };
+	const clear: WorkerTool = { name: "clear", description: "", parameters: {}, execute: () => `n=${(unread = 0)}` };
+	const { fake, agent } = await start({ swarmTools: [deliver, clear], unread: () => unread });
+	const call = (tool: string) => `CALL ${tool} {}`;
+	await agent.wake(["ls", "deliver", "ls", "deliver", "clear", "deliver"].map(call).join("\n"));
+	const texts = lines(join(fake, "results.jsonl")).map((r) => r.content[0].text as string);
+	const notice = /\[harness\] Unread messages: (\d+) \(call read_messages\)/;
+	assert.deepEqual(
+		texts.map((t) => notice.exec(t)?.[1] ?? "-"),
+		["-", "1", "-", "2", "-", "1"],
+	);
+	await agent.close();
+});
+
+test("vibe agent: the harness system prompt opens the session's first prompt (vibe-acp ignores config prompts)", async () => {
+	const { fake, agent } = await start();
+	await agent.wake("first");
+	await agent.wake("second");
+	const prompts = lines(join(fake, "prompts.jsonl")) as string[][];
+	assert.equal(prompts.length, 2);
+	assert.equal(prompts[0]!.length, 2);
+	assert.match(prompts[0]![0]!, /^<harness-instructions>\nSYSTEM PROMPT\n<\/harness-instructions>/);
+	assert.equal(prompts[0]![1], "first");
+	assert.deepEqual(prompts[1], ["second"]);
+	await agent.close();
 });

@@ -8,9 +8,9 @@ import type { TraceSink } from "./trace.ts";
 
 export const DEEPSEEK_FLASH_MODEL = "deepseek-v4-1-flash-1017" as const;
 
-/** Shadow list price for DeepSeek V4.1 Flash ($0.30/M input, $1.20/M output), so budget caps still bind. */
-export function estimateDeepSeekFlashUsd(inputTokens: number, outputTokens: number): number {
-	return (inputTokens * 0.3 + outputTokens * 1.2) / 1_000_000;
+/** Shadow list price for DeepSeek V4.1 Flash ($0.30/M input, a tenth for cache hits, $1.20/M output). */
+export function estimateDeepSeekFlashUsd(inputTokens: number, outputTokens: number, cachedTokens = 0): number {
+	return ((inputTokens - cachedTokens) * 0.3 + cachedTokens * 0.03 + outputTokens * 1.2) / 1_000_000;
 }
 
 export interface WorkerTool {
@@ -40,6 +40,8 @@ export interface WorkerSpec {
 	writeRoots: string[];
 	/** Board and mailbox tools. */
 	swarmTools: WorkerTool[];
+	/** Unread mail count, announced in tool results when it changes (pushed mid-turn, contents pulled). */
+	unread?: () => number;
 	/** When set, the worker is an RST tester recording to this dir. */
 	rst?: { dir: string; toolbox?: string };
 	trace: TraceSink;

@@ -103,6 +103,7 @@ if (import.meta.main) {
 				writeRoots: [join(wt, "tests/probes")],
 				systemPrompt: `${EXPLORER(spec, c, rstDir)}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
 				swarmTools: asWorkerTools([...mailTools(name, mailbox, peers), ...boardTools(name, board)]),
+				unread: () => mailbox.unread(name),
 				rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
 			});
 		}),
