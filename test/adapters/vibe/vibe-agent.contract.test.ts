@@ -1,0 +1,142 @@
+/**
+ * VibeAcpAgent against a fake vibe-acp (stdio JSON-RPC) with the real MCP bridge, lane tools,
+ * bwrap and hosted rst. No model, no network beyond loopback.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { WorkerSpec } from "../../../src/core/worker-port.ts";
+import { createVibeWorkerFactory, vibeEnv, writeVibeHome } from "../../../src/adapters/vibe/vibe-agent.ts";
+import { agentPortContract } from "../../core/agent-port.contract.ts";
+import { MemoryTrace } from "../../core/memory-trace.ts";
+
+const FAKE = join(import.meta.dirname, "fake-acp-server.ts");
+const lines = (file: string) =>
+	existsSync(file)
+		? readFileSync(file, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l))
+		: [];
+
+async function start(opts: { rst?: boolean } = {}) {
+	const root = mkdtempSync(join(tmpdir(), "vibe-agent-"));
+	const fake = join(root, "fake");
+	const lane = join(root, "lane");
+	mkdirSync(fake);
+	mkdirSync(lane);
+	const trace = new MemoryTrace();
+	const spec: WorkerSpec = {
+		name: "v1",
+		cwd: lane,
+		systemPrompt: "SYSTEM PROMPT",
+		profile: "build",
+		sandbox: { rw: [lane], cwd: lane },
+		readRoots: [lane],
+		writeRoots: [lane],
+		swarmTools: [],
+		rst: opts.rst ? { dir: join(root, "rst", "v1"), toolbox: join(root, "rst", "toolbox") } : undefined,
+		trace,
+	};
+	const factory = createVibeWorkerFactory({ command: process.execPath, args: [FAKE, fake], root: join(root, "vibe") });
+	assert.equal(factory.backend, "vibe-acp");
+	assert.equal(factory.billing, "vibe-subscription");
+	const agent = await factory.create(spec);
+	return { root, fake, lane, trace, agent, spec };
+}
+
+agentPortContract("VibeAcpAgent (fake ACP)", async () => {
+	const { fake, agent } = await start();
+	const waitFile = async (f: string) => {
+		while (!existsSync(f)) await new Promise((r) => setTimeout(r, 5));
+	};
+	return {
+		agent,
+		holdNextRun() {
+			writeFileSync(join(fake, "hold"), "");
+			return { started: waitFile(join(fake, "started")), release: () => writeFileSync(join(fake, "release"), "") };
+		},
+		seen: () => lines(join(fake, "seen.jsonl")),
+		dispose: () => agent.dispose(),
+	};
+});
+
+test("vibe env: an allowlist with keyring access and no API keys", () => {
+	const env = vibeEnv(
+		{
+			PATH: "/bin",
+			HOME: "/home/x",
+			MISTRAL_API_KEY: "k",
+			OPENAI_API_KEY: "k",
+			AWS_SECRET_ACCESS_KEY: "k",
+			DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+			XDG_RUNTIME_DIR: "/run/user/1",
+		},
+		"/vh",
+	);
+	assert.deepEqual(env, {
+		PATH: "/bin",
+		HOME: "/home/x",
+		DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+		XDG_RUNTIME_DIR: "/run/user/1",
+		VIBE_HOME: "/vh",
+	});
+});
+
+test("vibe home: pins DeepSeek Flash, allows only the harness MCP tools, carries the system prompt", () => {
+	const home = join(mkdtempSync(join(tmpdir(), "vibe-home-")), "h");
+	writeVibeHome(home, "BE TERSE");
+	const toml = readFileSync(join(home, "config.toml"), "utf8");
+	assert.match(toml, /name = "deepseek-v4-1-flash-1017"/);
+	assert.match(toml, /^active_model = "harness-worker"$/m);
+	assert.match(toml, /^enabled_tools = \["\*swarm\*"\]$/m);
+	assert.match(toml, /^system_prompt_id = "harness"$/m);
+	assert.equal(readFileSync(join(home, "prompts", "harness.md"), "utf8"), "BE TERSE");
+});
+
+test("vibe agent: every permission request is refused, even one titled like a harness tool", async () => {
+	const { fake, agent, trace } = await start();
+	try {
+		await agent.wake("ASKPERM");
+		const [answer] = lines(join(fake, "results.jsonl"));
+		assert.deepEqual(answer, { outcome: { outcome: "selected", optionId: "deny" } });
+		assert.ok(trace.events.some((e) => e.kind === "blocked" && e.tool === "swarm_bash"));
+	} finally {
+		await agent.close();
+	}
+});
+
+const GOOD =
+	"## Charter\nexplore x\n## Testing story\n### How good the testing was\nshallow, one probe\n## Not covered\neverything else";
+
+test("vibe agent: fake ACP -> MCP bridge -> bwrap bash, lane block and rst ledger; close() writes summary.json", async () => {
+	const { root, fake, agent, trace, spec } = await start({ rst: true });
+	const call = (tool: string, args: object) => `CALL ${tool} ${JSON.stringify(args)}`;
+	assert.equal(
+		await agent.wake(
+			[
+				call("rst_mode", { mode: "T", why: "probe" }),
+				call("bash", { command: 'echo "home=$HOME key=${MISTRAL_API_KEY:-none}"' }),
+				call("write", { path: join(root, "escape.txt"), content: "x" }),
+				call("rst_finding", { problem: "p", example: "e", oracle: "o" }),
+				call("rst_end", { narrative: GOOD }),
+			].join("\n"),
+		),
+		"ran",
+	);
+	const results = lines(join(fake, "results.jsonl"));
+	assert.match(results[1].content[0].text, /home=\/tmp\/home key=none/);
+	assert.equal(results[2].isError, true);
+	assert.equal(existsSync(join(root, "escape.txt")), false);
+	assert.ok(trace.events.some((e) => e.kind === "blocked" && e.tool === "write"));
+	assert.ok(trace.events.some((e) => e.kind === "tool_result" && e.tool === "bash" && e.isError === false));
+	assert.ok(trace.events.some((e) => e.kind === "say" && e.agent === "v1"));
+	const dir = spec.rst!.dir;
+	assert.match(readFileSync(join(dir, "ledger.jsonl"), "utf8"), /"name":"bash"/);
+	assert.ok(existsSync(join(dir, "closed")), "rst_end accepted the sheet");
+	assert.ok(agent.usage().inputTokens > 0 && agent.usage().costUsd > 0);
+	await agent.close();
+	assert.ok(existsSync(join(dir, "summary.json")));
+});
