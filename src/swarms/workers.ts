@@ -2,9 +2,7 @@
 import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { WorkerFactory, WorkerTool } from "../core/worker-port.ts";
-import { piWorkerFactory } from "../adapters/pi/live-agent.ts";
 import { fromPiTool } from "../adapters/tools/worker-tools.ts";
-import { createVibeWorkerFactory } from "../adapters/vibe/vibe-agent.ts";
 
 export type Backend = "pi" | "vibe";
 
@@ -21,8 +19,15 @@ export function parseBackend(argv: string[], env: Record<string, string | undefi
 	return { backend: backend as Backend, args };
 }
 
-export const workerFactory = (backend: Backend, runDir: string): WorkerFactory =>
-	backend === "vibe" ? createVibeWorkerFactory({ root: join(runDir, "vibe") }) : piWorkerFactory;
+/** Loads only the chosen backend adapter, so importing this module never pulls in both. */
+export async function workerFactory(backend: Backend, runDir: string): Promise<WorkerFactory> {
+	if (backend === "vibe") {
+		const { createVibeWorkerFactory } = await import("../adapters/vibe/vibe-agent.ts");
+		return createVibeWorkerFactory({ root: join(runDir, "vibe") });
+	}
+	const { piWorkerFactory } = await import("../adapters/pi/live-agent.ts");
+	return piWorkerFactory;
+}
 
 /** The swarm's board and mail tools as WorkerTools. */
 export const asWorkerTools = (tools: ToolDefinition[]): WorkerTool[] => tools.map((t) => fromPiTool(t as never));

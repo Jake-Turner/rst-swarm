@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseBackend, workerFactory } from "../../src/swarms/workers.ts";
 
@@ -22,13 +23,22 @@ test("parseBackend: an unknown backend or a missing value is refused", () => {
 	assert.throws(() => parseBackend(["a.json", "--backend"], {}), /backend/);
 });
 
-test("workerFactory: names its backend and billing so outcomes never mix metered and subscription spend", () => {
+test("workerFactory: names its backend and billing so outcomes never mix metered and subscription spend", async () => {
 	assert.deepEqual(
-		[workerFactory("pi", "/tmp/run")].map((f) => [f.backend, f.billing]),
+		[await workerFactory("pi", "/tmp/run")].map((f) => [f.backend, f.billing]),
 		[["pi", "metered-api"]],
 	);
 	assert.deepEqual(
-		[workerFactory("vibe", "/tmp/run")].map((f) => [f.backend, f.billing]),
+		[await workerFactory("vibe", "/tmp/run")].map((f) => [f.backend, f.billing]),
 		[["vibe-acp", "vibe-subscription"]],
 	);
+});
+
+test("workers.ts imports the worker backends dynamically, so no swarm root loads both", () => {
+	const source = readFileSync(new URL("../../src/swarms/workers.ts", import.meta.url), "utf8");
+	const staticImports = [...source.matchAll(/^\s*import\s+(?!\()([\s\S]*?)from\s+"([^"]+)"/gm)].map((m) => m[2]!);
+	for (const backend of ["../adapters/pi/live-agent.ts", "../adapters/vibe/vibe-agent.ts"])
+		assert.ok(!staticImports.includes(backend), `static import of ${backend} in workers.ts`);
+	assert.match(source, /await import\(\s*"\.\.\/adapters\/pi\/live-agent\.ts"\s*\)/);
+	assert.match(source, /await import\(\s*"\.\.\/adapters\/vibe\/vibe-agent\.ts"\s*\)/);
 });

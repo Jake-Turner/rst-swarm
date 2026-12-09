@@ -42,7 +42,7 @@ const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
 const N = Math.min(5, Math.max(1, Math.floor(Number(nArg)) || 3));
 const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
-const factory = workerFactory(backend, dir);
+const factory = await workerFactory(backend, dir);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 const clone = `${TTECH_ROOT}/clone`;
 const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";

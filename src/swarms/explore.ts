@@ -60,7 +60,7 @@ if (import.meta.main) {
 	const spec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
 	const { charters, root } = spec;
 	const dir = runDir("explore");
-	const factory = workerFactory(backend, dir);
+	const factory = await workerFactory(backend, dir);
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 	const clone = `${root}/clone`;
 	const stamp = Date.now().toString(36);
