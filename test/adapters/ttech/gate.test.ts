@@ -16,6 +16,7 @@ import {
 	type GateShell,
 } from "../../../src/adapters/ttech/gate.ts";
 import { parseExploreSpec } from "../../../src/swarms/explore.ts";
+import { needsBwrap } from "../sandbox/capability.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "ttechgate-"));
@@ -156,19 +157,23 @@ test("gate sandbox: Playwright browsers are visible and AI_AGENT is cleared, so 
 	assert.match(r.out, /chromium/);
 });
 
-test("sandbox: starts from an empty environment, so no host token or agent marker leaks to workers (H-fix-4)", () => {
-	const r = sandboxedShell(TTECH_ROOT, "env");
-	assert.ok(r.ok, r.out);
-	const names = r.out
-		.split("\n")
-		.map((l) => l.split("=")[0])
-		.filter(Boolean);
-	assert.deepEqual(
-		names.filter((n) => /CLAUDE|TOKEN|SECRET|KEY|AGENT|SOCK/i.test(n)),
-		[],
-	);
-	assert.ok(names.includes("HOME") && names.includes("PATH"));
-});
+test(
+	"sandbox: starts from an empty environment, so no host token or agent marker leaks to workers (H-fix-4)",
+	{ skip: needsBwrap },
+	() => {
+		const r = sandboxedShell(TTECH_ROOT, "env");
+		assert.ok(r.ok, r.out);
+		const names = r.out
+			.split("\n")
+			.map((l) => l.split("=")[0])
+			.filter(Boolean);
+		assert.deepEqual(
+			names.filter((n) => /CLAUDE|TOKEN|SECRET|KEY|AGENT|SOCK/i.test(n)),
+			[],
+		);
+		assert.ok(names.includes("HOME") && names.includes("PATH"));
+	},
+);
 
 test("worktreeDrift: a modified tracked file listed first keeps its full path (H-fix-5)", () => {
 	const { d, g } = repo();
@@ -193,29 +198,33 @@ test("ttech gate: a component test runs under the component project, not unit (H
 	assert.doesNotMatch(run, /vitest run -p unit 'tests\/component/);
 });
 
-test("makeWorktree & sandboxedShellFor: support a non-TTech repo root without astro-check", () => {
-	const root = mkdtempSync(join(tmpdir(), "otherrepo-"));
-	const clone = join(root, "clone");
-	mkdirSync(join(clone, "node_modules", "pkg"), { recursive: true });
-	mkdirSync(join(root, "wt"), { recursive: true });
-	const g = (...a: string[]) => execFileSync("git", a, { cwd: clone, encoding: "utf8" });
-	g("init", "-q");
-	g("config", "user.email", "t@example.invalid");
-	g("config", "user.name", "t");
-	writeFileSync(join(clone, "index.ts"), "export const ok = true;\n");
-	g("add", "index.ts");
-	g("commit", "-q", "-m", "init");
+test(
+	"makeWorktree & sandboxedShellFor: support a non-TTech repo root without astro-check",
+	{ skip: needsBwrap },
+	() => {
+		const root = mkdtempSync(join(tmpdir(), "otherrepo-"));
+		const clone = join(root, "clone");
+		mkdirSync(join(clone, "node_modules", "pkg"), { recursive: true });
+		mkdirSync(join(root, "wt"), { recursive: true });
+		const g = (...a: string[]) => execFileSync("git", a, { cwd: clone, encoding: "utf8" });
+		g("init", "-q");
+		g("config", "user.email", "t@example.invalid");
+		g("config", "user.name", "t");
+		writeFileSync(join(clone, "index.ts"), "export const ok = true;\n");
+		g("add", "index.ts");
+		g("commit", "-q", "-m", "init");
 
-	const wt = makeWorktree("explore/a-1", root);
-	assert.equal(wt, join(root, "wt", "explore/a-1"));
-	assert.ok(existsSync(join(wt, "index.ts")));
-	assert.ok(existsSync(join(wt, "node_modules", "pkg")));
+		const wt = makeWorktree("explore/a-1", root);
+		assert.equal(wt, join(root, "wt", "explore/a-1"));
+		assert.ok(existsSync(join(wt, "index.ts")));
+		assert.ok(existsSync(join(wt, "node_modules", "pkg")));
 
-	const shell = sandboxedShellFor(root);
-	const r = shell(wt, "mkdir -p tests/probes && echo ok > tests/probes/p.txt && cat tests/probes/p.txt");
-	assert.ok(r.ok, r.out);
-	assert.equal(r.out.trim(), "ok");
-});
+		const shell = sandboxedShellFor(root);
+		const r = shell(wt, "mkdir -p tests/probes && echo ok > tests/probes/p.txt && cat tests/probes/p.txt");
+		assert.ok(r.ok, r.out);
+		assert.equal(r.out.trim(), "ok");
+	},
+);
 
 test("parseExploreSpec: keeps legacy array defaults and accepts a custom target repo object", () => {
 	const legacy = parseExploreSpec([{ id: "c1", title: "T", charter: "C" }]);

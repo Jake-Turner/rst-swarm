@@ -6,13 +6,19 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { estimateDeepSeekFlashUsd, type WorkerSpec, type WorkerTool } from "../../../src/core/worker-port.ts";
 import { createVibeWorkerFactory, vibeEnv, writeVibeHome } from "../../../src/adapters/vibe/vibe-agent.ts";
 import { agentPortContract } from "../../core/agent-port.contract.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
+import { needsBwrap } from "../sandbox/capability.ts";
 
 const FAKE = join(import.meta.dirname, "fake-acp-server.ts");
+// A failed assertion skips a test's dispose(); the fake child would then keep node --test waiting forever.
+const started: Array<{ dispose(): void }> = [];
+after(() => {
+	for (const a of started) a.dispose();
+});
 const lines = (file: string) =>
 	existsSync(file)
 		? readFileSync(file, "utf8")
@@ -53,6 +59,7 @@ async function start(
 	assert.equal(factory.backend, "vibe-acp");
 	assert.equal(factory.billing, "vibe-subscription");
 	const agent = await factory.create(spec);
+	started.push(agent);
 	return { root, fake, lane, trace, agent, spec };
 }
 
@@ -121,35 +128,39 @@ test("vibe agent: every permission request is refused, even one titled like a ha
 const GOOD =
 	"## Charter\nexplore x\n## Testing story\n### How good the testing was\nshallow, one probe\n## Not covered\neverything else";
 
-test("vibe agent: fake ACP -> MCP bridge -> bwrap bash, lane block and rst ledger; close() writes summary.json", async () => {
-	const { root, fake, agent, trace, spec } = await start({ rst: true });
-	const call = (tool: string, args: object) => `CALL ${tool} ${JSON.stringify(args)}`;
-	assert.equal(
-		await agent.wake(
-			[
-				call("rst_mode", { mode: "T", why: "probe" }),
-				call("bash", { command: 'echo "home=$HOME key=${MISTRAL_API_KEY:-none}"' }),
-				call("write", { path: join(root, "escape.txt"), content: "x" }),
-				call("rst_finding", { problem: "p", example: "e", oracle: "o" }),
-				call("rst_end", { narrative: GOOD }),
-			].join("\n"),
-		),
-		"ran",
-	);
-	const results = lines(join(fake, "results.jsonl"));
-	assert.match(results[1].content[0].text, /home=\/tmp\/home key=none/);
-	assert.equal(results[2].isError, true);
-	assert.equal(existsSync(join(root, "escape.txt")), false);
-	assert.ok(trace.events.some((e) => e.kind === "blocked" && e.tool === "write"));
-	assert.ok(trace.events.some((e) => e.kind === "tool_result" && e.tool === "bash" && e.isError === false));
-	assert.ok(trace.events.some((e) => e.kind === "say" && e.agent === "v1"));
-	const dir = spec.rst!.dir;
-	assert.match(readFileSync(join(dir, "ledger.jsonl"), "utf8"), /"name":"bash"/);
-	assert.ok(existsSync(join(dir, "closed")), "rst_end accepted the sheet");
-	assert.ok(agent.usage().inputTokens > 0 && agent.usage().costUsd > 0);
-	await agent.close();
-	assert.ok(existsSync(join(dir, "summary.json")));
-});
+test(
+	"vibe agent: fake ACP -> MCP bridge -> bwrap bash, lane block and rst ledger; close() writes summary.json",
+	{ skip: needsBwrap },
+	async () => {
+		const { root, fake, agent, trace, spec } = await start({ rst: true });
+		const call = (tool: string, args: object) => `CALL ${tool} ${JSON.stringify(args)}`;
+		assert.equal(
+			await agent.wake(
+				[
+					call("rst_mode", { mode: "T", why: "probe" }),
+					call("bash", { command: 'echo "home=$HOME key=${MISTRAL_API_KEY:-none}"' }),
+					call("write", { path: join(root, "escape.txt"), content: "x" }),
+					call("rst_finding", { problem: "p", example: "e", oracle: "o" }),
+					call("rst_end", { narrative: GOOD }),
+				].join("\n"),
+			),
+			"ran",
+		);
+		const results = lines(join(fake, "results.jsonl"));
+		assert.match(results[1].content[0].text, /home=\/tmp\/home key=none/);
+		assert.equal(results[2].isError, true);
+		assert.equal(existsSync(join(root, "escape.txt")), false);
+		assert.ok(trace.events.some((e) => e.kind === "blocked" && e.tool === "write"));
+		assert.ok(trace.events.some((e) => e.kind === "tool_result" && e.tool === "bash" && e.isError === false));
+		assert.ok(trace.events.some((e) => e.kind === "say" && e.agent === "v1"));
+		const dir = spec.rst!.dir;
+		assert.match(readFileSync(join(dir, "ledger.jsonl"), "utf8"), /"name":"bash"/);
+		assert.ok(existsSync(join(dir, "closed")), "rst_end accepted the sheet");
+		assert.ok(agent.usage().inputTokens > 0 && agent.usage().costUsd > 0);
+		await agent.close();
+		assert.ok(existsSync(join(dir, "summary.json")));
+	},
+);
 
 test("vibe agent: prices vibe's cached input tokens at the cache-hit rate", async () => {
 	const { agent, fake } = await start();
