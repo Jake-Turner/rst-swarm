@@ -65,10 +65,12 @@ export function selfGate(
 }
 
 /** A worktree of the harness repo on a new branch, sharing node_modules (which link into vendor/). */
-export function makeHarnessWorktree(branch: string): string {
-	const wt = `${HARNESS_ROOT}/runs/harness-wt/${branch.replace(/\//g, "-")}`;
-	git(HARNESS_ROOT, "worktree", "add", "-q", "-b", branch, wt, "main");
-	execFileSync("ln", ["-s", `${HARNESS_ROOT}/node_modules`, `${wt}/node_modules`]);
-	execFileSync("ln", ["-s", `${HARNESS_ROOT}/vendor`, `${wt}/vendor`]);
+/** base: the ref the task branch starts from, e.g. an unmerged branch that later tasks build on. */
+export function makeHarnessWorktree(branch: string, opts: { root?: string; base?: string } = {}): string {
+	const root = opts.root ?? HARNESS_ROOT;
+	const wt = `${root}/runs/harness-wt/${branch.replace(/\//g, "-")}`;
+	git(root, "worktree", "add", "-q", "-b", branch, wt, opts.base ?? "main");
+	execFileSync("ln", ["-s", `${root}/node_modules`, `${wt}/node_modules`]);
+	execFileSync("ln", ["-s", `${root}/vendor`, `${wt}/vendor`]);
 	return wt;
 }

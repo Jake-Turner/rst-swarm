@@ -1,6 +1,6 @@
 /**
  * Pi headless route for changes to the harness itself.
- * Usage: node src/swarms/harness-task.ts <task.json> [budgetUsd]
+ * Usage: node src/swarms/harness-task.ts [--base <ref>] <task.json> [budgetUsd]   (base defaults to main)
  * task.json: { id, title, spec, acceptance }
  * One pi/DeepSeek worker edits a harness worktree on branch loop/<id>-<stamp>; the self-gate
  * (typecheck + full test suite, sandboxed) is the only thing that can close the task.
@@ -23,12 +23,15 @@ interface Spec {
 	spec: string;
 	acceptance: string;
 }
-const [file, budget = "0.5"] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const at = args.indexOf("--base");
+const base = at >= 0 ? args.splice(at, 2)[1] : undefined;
+const [file, budget = "0.5"] = args;
 const s: Spec = JSON.parse(readFileSync(file, "utf8"));
 const dir = runDir(`harness-${s.id}`);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 const branch = `loop/${s.id}-${Date.now().toString(36)}`;
-const wt = makeHarnessWorktree(branch);
+const wt = makeHarnessWorktree(branch, { base });
 const mailbox = new Mailbox(["dev"], trace);
 const board = new Board(trace, { build: selfGate(trace, () => wt) }, (n) => mailbox.unread(n));
 board.create({

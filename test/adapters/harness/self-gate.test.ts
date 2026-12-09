@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
-import { selfGate } from "../../../src/adapters/harness/self-gate.ts";
+import { makeHarnessWorktree, selfGate } from "../../../src/adapters/harness/self-gate.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "selfgate-"));
@@ -64,4 +64,20 @@ test("self-gate: failing checks do not commit; passing checks commit", async () 
 	).verify(task, rep);
 	assert.equal(good.ok, true);
 	assert.equal(g("rev-list", "--count", "HEAD").trim(), "2");
+});
+
+test("makeHarnessWorktree: branches from the given base (an unmerged branch), not only main", () => {
+	const { d, g } = repo();
+	g("branch", "-M", "main");
+	g("checkout", "-q", "-b", "feat/x");
+	writeFileSync(join(d, "b.ts"), "export {}\n");
+	g("add", "-A");
+	g("commit", "-q", "-m", "feat");
+	const feat = g("rev-parse", "HEAD").trim();
+	const onMain = makeHarnessWorktree("loop/a", { root: d });
+	const onFeat = makeHarnessWorktree("loop/b", { root: d, base: "feat/x" });
+	const head = (wt: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).trim();
+	assert.notEqual(head(onMain), feat);
+	assert.equal(head(onFeat), feat);
+	assert.ok(onFeat.startsWith(join(d, "runs", "harness-wt")));
 });
