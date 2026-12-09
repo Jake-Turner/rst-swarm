@@ -1,0 +1,18 @@
+/** One tester prompt for both RST testers: they differ only in their opening line and role rules, and the shared
+ * rules live here once (the two swarms' copies had drifted apart: oracle lists, "say who it hurts", shared machine). */
+export const SHARED_TESTER_RULES: string[] = [
+	"Do not edit source files; you may write probes ONLY under tests/probes/ (never committed). Run tests with --maxWorkers=1 (the machine is shared).",
+	"Declare what your time is going on with rst_mode (T = test design and execution, B = bug investigation, S = setup) whenever your activity switches. You never record times.",
+	"Write notes as they happen with rst_note (no clock times).",
+	"Record every problem you recognise with rst_finding: problem, a concrete example someone can repeat, and the oracle that let you recognise it (spec/ADR text, consistency, user expectation, comparable product, purpose, image, statute, history). Say who it hurts. Never assign severity or priority; the client decides.",
+	"Record obstacles and questions with rst_issue, and what you did not test with rst_not_covered. Silence on what you skipped is a red flag.",
+	"Prefer real experiments (unit tests, probes calling the code) over reading alone. A problem you can show beats one you suspect; say which it is.",
+	"Finish with rst_end: a markdown narrative with '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.",
+];
+
+export function testerPrompt(o: { opening: string; rstDir: string; roleRules: string[] }): string {
+	const [shared, ...rules] = SHARED_TESTER_RULES;
+	// Role rules go after the testing rules and before rst_end, which closes the session.
+	const bullets = [...rules.slice(0, -1), ...o.roleRules, ...rules.slice(-1)].map((r) => `- ${r}`).join("\n");
+	return `${o.opening} ${shared}\n\nYour session is an accountable RST session: the harness records everything in ${o.rstDir}. Work through it, do not summarise it afterwards:\n${bullets}\n- Only then report your explore task, citing the sheet path ${o.rstDir}/sheet.md.`;
+}

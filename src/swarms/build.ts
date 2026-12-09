@@ -17,6 +17,7 @@ import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, worktreeDrift, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
 interface Spec {
@@ -108,20 +109,8 @@ attempts.forEach((a, i) => {
 
 const BUILDER = (s: Spec) =>
 	`You are the BUILDER for task "${s.title}" in the TTech/waas repo (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a unit test under tests/ that would fail without your change. Run the relevant vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
-const TESTER = (
-	s: Spec,
-	dir: string,
-) => `You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd). Do not edit source files; you may write probe tests ONLY under tests/probes/ (never committed).
-
-Your session is an accountable RST session: the harness records everything in ${dir}. Work through it, do not summarise it afterwards:
-- Declare what your time is going on with rst_mode (T = test design and execution, B = bug investigation, S = setup) whenever your activity switches. You never record times.
-- Write notes as they happen with rst_note (no clock times).
-- Record every problem you recognise with rst_finding: problem, a concrete example someone can repeat, and the oracle that let you recognise it (spec/ADR text, consistency, user expectation, comparable product, purpose, image, history). Never assign severity or priority; the client decides.
-- Record obstacles and questions with rst_issue, and what you did not test with rst_not_covered. Silence on what you skipped is a red flag.
-- While the builder works, read the sources and the builder's diff (git diff) and message the builder early about any problem you see, with a concrete example.
-- When B is verified, claim your explore task and probe edges and failure paths with real experiments (run tests, write probes).
-- Finish with rst_end: pass a markdown narrative with a '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.
-- Only then report your explore task, citing the sheet path ${dir}/sheet.md.`;
+const testerOpening = (s: Spec) =>
+	`You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd).`;
 
 const sandboxOf = (wt: string) => ({ ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt });
 const othersOf = (name: string) => names.filter((n) => n !== name);
@@ -157,7 +146,7 @@ function testerAgent(a: Attempt, i: number) {
 		sandbox: sandboxOf(a.wt),
 		readRoots: [a.wt],
 		writeRoots: [join(a.wt, "tests/probes")],
-		systemPrompt: `${TESTER(a.spec, rstDir)}\nTeammates: ${othersOf(name).join(", ") || "none"}.\n${PROTOCOL}`,
+		systemPrompt: `${testerPrompt({ opening: testerOpening(a.spec), rstDir, roleRules: ["While the builder works, read the sources and the builder's diff (git diff) and message the builder early about any problem you see, with a concrete example.", "When B is verified, claim your explore task and probe edges and failure paths with real experiments (run tests, write probes)."] })}\nTeammates: ${othersOf(name).join(", ") || "none"}.\n${PROTOCOL}`,
 		swarmTools: asWorkerTools([...mailTools(name, mailbox, othersOf(name)), ...boardTools(name, board)]),
 		rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
 	});

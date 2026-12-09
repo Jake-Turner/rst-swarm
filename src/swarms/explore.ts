@@ -15,6 +15,7 @@ import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
 export interface Charter {
@@ -40,18 +41,8 @@ export function parseExploreSpec(raw: unknown): ExploreSpec {
 	};
 }
 
-const EXPLORER = (spec: ExploreSpec, c: Charter, rstDir: string) =>
-	`You are an exploratory TESTER (Rapid Software Testing) on ${spec.about}. cwd is your own git worktree of the repo. Your mission: find important problems that threaten value for ${spec.stakeholders} in this area: ${c.title}. Do not edit source files; you may write probes ONLY under tests/probes/ (never committed). Run tests with --maxWorkers=1 (the machine is shared).
-
-Your session is an accountable RST session: the harness records everything in ${rstDir}. Work through it, do not summarise it afterwards:
-- Declare what your time is going on with rst_mode (T = test design and execution, B = bug investigation, S = setup) whenever your activity switches. You never record times.
-- Write notes as they happen with rst_note (no clock times).
-- Record every problem you recognise with rst_finding: problem, a concrete example someone can repeat, and the oracle that let you recognise it (ADR/spec text, consistency, user expectation, comparable product, purpose, statute, history). Say who it hurts. Never assign severity or priority; the client decides.
-- Record obstacles and questions with rst_issue, and what you did not test with rst_not_covered. Silence on what you skipped is a red flag.
-- Prefer real experiments (unit tests, probes calling the code) over reading alone. A problem you can show beats one you suspect; say which it is.
-- Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings.
-- Finish with rst_end: a markdown narrative with '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.
-- Only then report your explore task, citing the sheet path ${rstDir}/sheet.md.`;
+const explorerOpening = (spec: ExploreSpec, c: Charter) =>
+	`You are an exploratory TESTER (Rapid Software Testing) on ${spec.about}. cwd is your own git worktree of the repo. Your mission: find important problems that threaten value for ${spec.stakeholders} in this area: ${c.title}.`;
 
 if (import.meta.main) {
 	const { backend, args } = parseBackend(process.argv.slice(2));
@@ -101,7 +92,7 @@ if (import.meta.main) {
 				sandbox: { ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt },
 				readRoots: [wt],
 				writeRoots: [join(wt, "tests/probes")],
-				systemPrompt: `${EXPLORER(spec, c, rstDir)}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
+				systemPrompt: `${testerPrompt({ opening: explorerOpening(spec, c), rstDir, roleRules: ["Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings."] })}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
 				swarmTools: asWorkerTools([...mailTools(name, mailbox, peers), ...boardTools(name, board)]),
 				unread: () => mailbox.unread(name),
 				rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
