@@ -18,25 +18,29 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 
 export type GateShell = (cwd: string, command: string) => { ok: boolean; out: string };
 
-/** The default shell runner: every command runs inside the bwrap sandbox, no network. */
-export const sandboxedShell: GateShell = (cwd, command) => {
-	try {
-		// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
-		// `astro preview` backgrounds itself under agent env markers (cleared by the sandbox, H-fix-4).
-		const browsers = join(homedir(), ".cache/ms-playwright");
-		const ro = existsSync(browsers) ? [browsers] : [];
-		const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
-		const out = execSync(sandboxCommand({ ro, rw: [TTECH_ROOT], cwd }, env + command), {
-			encoding: "utf8",
-			timeout: 20 * 60_000,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		return { ok: true, out };
-	} catch (e) {
-		const err = e as { stdout?: string; stderr?: string; message: string };
-		return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
-	}
-};
+/** A shell runner scoped to `root`: every command runs inside the bwrap sandbox, no network. */
+export const sandboxedShellFor =
+	(root = TTECH_ROOT): GateShell =>
+	(cwd, command) => {
+		try {
+			// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
+			// `astro preview` backgrounds itself under agent env markers (cleared by the sandbox, H-fix-4).
+			const browsers = join(homedir(), ".cache/ms-playwright");
+			const ro = existsSync(browsers) ? [browsers] : [];
+			const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
+			const out = execSync(sandboxCommand({ ro, rw: [root], cwd }, env + command), {
+				encoding: "utf8",
+				timeout: 20 * 60_000,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			return { ok: true, out };
+		} catch (e) {
+			const err = e as { stdout?: string; stderr?: string; message: string };
+			return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
+		}
+	};
+
+export const sandboxedShell: GateShell = sandboxedShellFor();
 
 const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
 
@@ -109,15 +113,17 @@ export function gateVerifier(
 	};
 }
 
-export function makeWorktree(name: string): string {
-	const wt = `${TTECH_ROOT}/wt/${name}`;
-	git(`${TTECH_ROOT}/clone`, "worktree", "add", "-q", "-b", name, wt, "main");
-	execFileSync("ln", ["-s", `${TTECH_ROOT}/clone/node_modules`, `${wt}/node_modules`]);
-	// The repo's astro-check installs a pinned checker at gate time; the sandbox has no network.
-	execFileSync("ln", [
-		"-s",
-		`${TTECH_ROOT}/clone/tools/astro-check/node_modules`,
-		`${wt}/tools/astro-check/node_modules`,
-	]);
+export function makeWorktree(name: string, root = TTECH_ROOT): string {
+	const wt = `${root}/wt/${name}`;
+	git(`${root}/clone`, "worktree", "add", "-q", "-b", name, wt, "HEAD");
+	if (existsSync(`${root}/clone/node_modules`))
+		execFileSync("ln", ["-s", `${root}/clone/node_modules`, `${wt}/node_modules`]);
+	// TTech's astro-check installs a pinned checker at gate time; the sandbox has no network.
+	if (existsSync(`${root}/clone/tools/astro-check/node_modules`))
+		execFileSync("ln", [
+			"-s",
+			`${root}/clone/tools/astro-check/node_modules`,
+			`${wt}/tools/astro-check/node_modules`,
+		]);
 	return wt;
 }

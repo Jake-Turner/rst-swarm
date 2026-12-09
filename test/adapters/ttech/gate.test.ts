@@ -8,11 +8,14 @@ import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
 import {
 	gateVerifier,
+	makeWorktree,
 	sandboxedShell,
+	sandboxedShellFor,
 	TTECH_ROOT,
 	worktreeDrift,
 	type GateShell,
 } from "../../../src/adapters/ttech/gate.ts";
+import { parseExploreSpec } from "../../../src/swarms/explore.ts";
 
 function repo() {
 	const d = mkdtempSync(join(tmpdir(), "ttechgate-"));
@@ -188,4 +191,46 @@ test("ttech gate: a component test runs under the component project, not unit (H
 	const run = commands.find((c) => c.includes("vitest run"))!;
 	assert.match(run, /-p component/);
 	assert.doesNotMatch(run, /vitest run -p unit 'tests\/component/);
+});
+
+test("makeWorktree & sandboxedShellFor: support a non-TTech repo root without astro-check", () => {
+	const root = mkdtempSync(join(tmpdir(), "otherrepo-"));
+	const clone = join(root, "clone");
+	mkdirSync(join(clone, "node_modules", "pkg"), { recursive: true });
+	mkdirSync(join(root, "wt"), { recursive: true });
+	const g = (...a: string[]) => execFileSync("git", a, { cwd: clone, encoding: "utf8" });
+	g("init", "-q");
+	g("config", "user.email", "t@example.invalid");
+	g("config", "user.name", "t");
+	writeFileSync(join(clone, "index.ts"), "export const ok = true;\n");
+	g("add", "index.ts");
+	g("commit", "-q", "-m", "init");
+
+	const wt = makeWorktree("explore/a-1", root);
+	assert.equal(wt, join(root, "wt", "explore/a-1"));
+	assert.ok(existsSync(join(wt, "index.ts")));
+	assert.ok(existsSync(join(wt, "node_modules", "pkg")));
+
+	const shell = sandboxedShellFor(root);
+	const r = shell(wt, "mkdir -p tests/probes && echo ok > tests/probes/p.txt && cat tests/probes/p.txt");
+	assert.ok(r.ok, r.out);
+	assert.equal(r.out.trim(), "ok");
+});
+
+test("parseExploreSpec: keeps legacy array defaults and accepts a custom target repo object", () => {
+	const legacy = parseExploreSpec([{ id: "c1", title: "T", charter: "C" }]);
+	assert.equal(legacy.root, TTECH_ROOT);
+	assert.match(legacy.about, /TTech\/waas/);
+	assert.equal(legacy.charters.length, 1);
+
+	const custom = parseExploreSpec({
+		root: "/tmp/a-lims",
+		about: "the A-LIMS repo",
+		stakeholders: "lab staff",
+		charters: Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, title: "T", charter: "C" })),
+	});
+	assert.equal(custom.root, "/tmp/a-lims");
+	assert.equal(custom.about, "the A-LIMS repo");
+	assert.equal(custom.stakeholders, "lab staff");
+	assert.equal(custom.charters.length, 5);
 });
