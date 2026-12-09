@@ -2,7 +2,8 @@
  * A deterministic stand-in for vibe-acp: newline-delimited JSON-RPC 2.0 over stdio.
  * Usage: node fake-acp-server.ts <dir>. Prompts are logged to <dir>/seen.jsonl.
  * Control files in <dir>: `hold` makes the next prompt wait (writing `started`) until `release`
- * exists or session/cancel arrives. Prompt lines:
+ * exists or session/cancel arrives. `hang` makes every prompt go silent forever, ignoring cancel
+ * (vibe-acp stalling after session/new, seen live). Prompt lines:
  *   CALL <tool> <json-args>  call a tool on the session's MCP server (results -> <dir>/results.jsonl)
  *   ASKPERM                  ask the client for permission to run a native tool (outcome -> results)
  */
@@ -49,6 +50,7 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 				update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } },
 			},
 		});
+	if (existsSync(join(dir, "hang"))) return appendFileSync(join(dir, "started"), "1");
 	if (existsSync(join(dir, "hold"))) {
 		rmSync(join(dir, "hold"));
 		appendFileSync(join(dir, "started"), "1");

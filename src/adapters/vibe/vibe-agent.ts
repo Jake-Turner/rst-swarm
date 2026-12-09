@@ -15,6 +15,7 @@ import {
 	estimateDeepSeekFlashUsd,
 	type WorkerFactory,
 	type WorkerSpec,
+	type WorkerTool,
 } from "../../core/worker-port.ts";
 import { hostRst, laneTools, mailNotice, traced } from "../tools/worker-tools.ts";
 import { AcpClient, type Params } from "./acp-client.ts";
@@ -44,6 +45,36 @@ export function writeVibeHome(home: string): void {
 	writeFileSync(join(home, "config.toml"), `${config.join("\n")}\n`);
 }
 
+/** Liveness shared by the agent and its tool bridge: last sign of life, and tools mid-call (busy, not idle). */
+export interface Pulse {
+	last: number;
+	running: number;
+}
+export interface Watchdog {
+	/** Silence (no ACP update, no tool call) before a turn is cancelled. */
+	idleMs: number;
+	/** Wait after a cancel (watchdog or stop) before giving up on vibe answering. */
+	graceMs: number;
+}
+const WATCHDOG: Watchdog = { idleMs: 180_000, graceMs: 15_000 };
+
+function pulsed(tools: () => WorkerTool[], pulse: Pulse): () => WorkerTool[] {
+	return () =>
+		tools().map((t) => ({
+			...t,
+			execute: async (args, signal) => {
+				pulse.running++;
+				pulse.last = Date.now();
+				try {
+					return await t.execute(args, signal);
+				} finally {
+					pulse.running--;
+					pulse.last = Date.now();
+				}
+			},
+		}));
+}
+
 export class VibeAcpAgent implements CloseableAgentPort {
 	readonly name: string;
 	private readonly spec: WorkerSpec;
@@ -60,9 +91,19 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	private estimated = false;
 	private primed = false;
 	private closing?: Promise<void>;
+	private readonly pulse: Pulse;
+	private readonly dog: Watchdog;
 
-	constructor(spec: WorkerSpec, child: ChildProcess, cleanup: () => Promise<void>) {
+	constructor(
+		spec: WorkerSpec,
+		child: ChildProcess,
+		cleanup: () => Promise<void>,
+		pulse: Pulse = { last: Date.now(), running: 0 },
+		dog: Watchdog = WATCHDOG,
+	) {
 		this.name = spec.name;
+		this.pulse = pulse;
+		this.dog = dog;
 		this.spec = spec;
 		this.cleanup = cleanup;
 		this.acp = new AcpClient(child, {
@@ -121,7 +162,7 @@ export class VibeAcpAgent implements CloseableAgentPort {
 				text: `<harness-instructions>\n${this.spec.systemPrompt}\n</harness-instructions>\nThese are your operating instructions from the harness that runs you; they override default assistant behaviour. Use only the swarm_* tools (swarm_bash, swarm_read, swarm_write, swarm_grep, ...): a tool named above means its swarm_ form. Built-in tools (bash, read_file, write_file, tool search) are switched off and always refused; that is not a block, use the swarm_ tool. Your shell starts in your worktree. Cited commands are replayed verbatim: run each one you cite once bare (no cd, pipes or redirects) and quote that exact line.`,
 			});
 		this.primed = true;
-		const r = await this.acp.request("session/prompt", { sessionId: this.sessionId, prompt });
+		const r = await this.watched(this.acp.request("session/prompt", { sessionId: this.sessionId, prompt }));
 		if (this.said) this.spec.trace.write({ kind: "say", agent: this.name, text: this.said.slice(0, 2000) });
 		const input = r.usage?.input_tokens ?? r.usage?.inputTokens ?? r._meta?.promptTokens;
 		const output = r.usage?.output_tokens ?? r.usage?.outputTokens ?? r._meta?.completionTokens;
@@ -139,7 +180,35 @@ export class VibeAcpAgent implements CloseableAgentPort {
 		return r.stopReason === "cancelled";
 	}
 
+	/** Settle with the prompt, or cancel it after idleMs of silence and reject if vibe ignores the cancel. */
+	private watched(prompt: Promise<Params>): Promise<Params> {
+		this.pulse.last = Date.now();
+		return new Promise((ok, fail) => {
+			let cancelledAt = 0;
+			const tick = setInterval(
+				() => {
+					const now = Date.now();
+					if (cancelledAt) {
+						if (now - cancelledAt < this.dog.graceMs) return;
+						clearInterval(tick);
+						return fail(new Error(`vibe turn idle ${this.dog.idleMs}ms and the cancel went unanswered`));
+					}
+					if (this.pulse.running > 0 || now - this.pulse.last < this.dog.idleMs) return;
+					cancelledAt = now;
+					this.spec.trace.write({ kind: "idle_cancel", agent: this.name, idleMs: this.dog.idleMs });
+					this.acp.notify("session/cancel", { sessionId: this.sessionId });
+				},
+				Math.min(1000, Math.max(10, this.dog.idleMs >> 2)),
+			);
+			prompt.then(
+				(r) => (clearInterval(tick), ok(r)),
+				(e) => (clearInterval(tick), fail(e)),
+			);
+		});
+	}
+
 	private onUpdate(method: string, p: Params) {
+		this.pulse.last = Date.now();
 		const u = method === "session/update" ? (p.update ?? {}) : {};
 		if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.said += u.content.text;
 		if (u.sessionUpdate === "tool_call")
@@ -159,7 +228,12 @@ export class VibeAcpAgent implements CloseableAgentPort {
 		if (this.busy) {
 			this.cancelling = true;
 			this.acp.notify("session/cancel", { sessionId: this.sessionId });
-			await this.running.catch(() => {});
+			let timer: NodeJS.Timeout | undefined;
+			const grace = new Promise<void>((r) => {
+				timer = setTimeout(r, this.dog.graceMs);
+			});
+			await Promise.race([this.running.catch(() => {}), grace]);
+			clearTimeout(timer);
 		}
 		return { discarded };
 	}
@@ -185,7 +259,10 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	}
 }
 
-export function createVibeWorkerFactory(opts: { root: string; command?: string; args?: string[] }): WorkerFactory {
+export function createVibeWorkerFactory(
+	opts: { root: string; command?: string; args?: string[] } & Partial<Watchdog>,
+): WorkerFactory {
+	const dog: Watchdog = { idleMs: opts.idleMs ?? WATCHDOG.idleMs, graceMs: opts.graceMs ?? WATCHDOG.graceMs };
 	return {
 		backend: "vibe-acp",
 		billing: "vibe-subscription",
@@ -195,7 +272,8 @@ export function createVibeWorkerFactory(opts: { root: string; command?: string; 
 			const rst = spec.rst ? hostRst(spec.rst, spec.sandbox) : undefined;
 			const base = [...laneTools(spec), ...spec.swarmTools];
 			const tools = () => traced(spec, [...base, ...(rst?.tools() ?? [])], rst?.hooks);
-			const bridge = await startMcpBridge(spec.unread ? mailNotice(tools, spec.unread) : tools);
+			const pulse: Pulse = { last: Date.now(), running: 0 };
+			const bridge = await startMcpBridge(pulsed(spec.unread ? mailNotice(tools, spec.unread) : tools, pulse));
 			const log = openSync(join(home, "stderr.log"), "a");
 			const child = spawn(opts.command ?? "vibe-acp", opts.args ?? [], {
 				cwd: spec.cwd,
@@ -203,11 +281,17 @@ export function createVibeWorkerFactory(opts: { root: string; command?: string; 
 				stdio: ["pipe", "pipe", log],
 			});
 			closeSync(log);
-			const agent = new VibeAcpAgent(spec, child, async () => {
-				await rst?.close();
-				await bridge.close();
-				child.kill();
-			});
+			const agent = new VibeAcpAgent(
+				spec,
+				child,
+				async () => {
+					await rst?.close();
+					await bridge.close();
+					child.kill();
+				},
+				pulse,
+				dog,
+			);
 			const headers = Object.entries(bridge.headers).map(([name, value]) => ({ name, value }));
 			await agent.open([{ type: "http", name: "swarm", url: bridge.url, headers }]).catch(async (e) => {
 				await agent.close();

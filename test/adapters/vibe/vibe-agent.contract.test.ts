@@ -21,7 +21,9 @@ const lines = (file: string) =>
 				.map((l) => JSON.parse(l))
 		: [];
 
-async function start(opts: { rst?: boolean; swarmTools?: WorkerTool[]; unread?: () => number } = {}) {
+async function start(
+	opts: { rst?: boolean; swarmTools?: WorkerTool[]; unread?: () => number; idleMs?: number; graceMs?: number } = {},
+) {
 	const root = mkdtempSync(join(tmpdir(), "vibe-agent-"));
 	const fake = join(root, "fake");
 	const lane = join(root, "lane");
@@ -41,7 +43,13 @@ async function start(opts: { rst?: boolean; swarmTools?: WorkerTool[]; unread?: 
 		rst: opts.rst ? { dir: join(root, "rst", "v1"), toolbox: join(root, "rst", "toolbox") } : undefined,
 		trace,
 	};
-	const factory = createVibeWorkerFactory({ command: process.execPath, args: [FAKE, fake], root: join(root, "vibe") });
+	const factory = createVibeWorkerFactory({
+		command: process.execPath,
+		args: [FAKE, fake],
+		root: join(root, "vibe"),
+		idleMs: opts.idleMs,
+		graceMs: opts.graceMs,
+	});
 	assert.equal(factory.backend, "vibe-acp");
 	assert.equal(factory.billing, "vibe-subscription");
 	const agent = await factory.create(spec);
@@ -185,4 +193,43 @@ test("vibe agent: the harness system prompt opens the session's first prompt (vi
 	assert.equal(prompts[0]![1], "first");
 	assert.deepEqual(prompts[1], ["second"]);
 	await agent.close();
+});
+
+test("vibe agent: a turn that goes silent is cancelled, then rejected, and the agent is free again", async () => {
+	const { fake, agent, trace } = await start({ idleMs: 150, graceMs: 100 });
+	writeFileSync(join(fake, "hang"), "");
+	const t0 = Date.now();
+	await assert.rejects(agent.wake("anything"), /idle/);
+	assert.ok(Date.now() - t0 < 2000, "watchdog fired");
+	assert.equal(agent.isBusy(), false);
+	assert.ok(trace.events.some((e) => e.kind === "idle_cancel" && e.agent === "v1"));
+	agent.dispose();
+});
+
+test("vibe agent: a tool still running is activity, not idleness", async () => {
+	const slow: WorkerTool = {
+		name: "slow",
+		description: "sleeps",
+		parameters: { type: "object", properties: {} },
+		execute: async () => {
+			await new Promise((r) => setTimeout(r, 400));
+			return "slept";
+		},
+	};
+	const { agent, trace } = await start({ idleMs: 150, graceMs: 100, swarmTools: [slow] });
+	assert.equal(await agent.wake("CALL slow {}"), "ran");
+	assert.ok(!trace.events.some((e) => e.kind === "idle_cancel"));
+	agent.dispose();
+});
+
+test("vibe agent: stop() returns within the grace period even if vibe never answers the cancel", async () => {
+	const { fake, agent } = await start({ idleMs: 60_000, graceMs: 100 });
+	writeFileSync(join(fake, "hang"), "");
+	const woke = agent.wake("anything").catch(() => {});
+	while (!existsSync(join(fake, "started"))) await new Promise((r) => setTimeout(r, 5));
+	const t0 = Date.now();
+	await agent.stop();
+	assert.ok(Date.now() - t0 < 1000, `stop took ${Date.now() - t0}ms`);
+	agent.dispose();
+	await woke;
 });
