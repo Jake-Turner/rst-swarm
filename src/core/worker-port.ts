@@ -41,8 +41,11 @@ export interface WorkerSpec {
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
 }
 
+/** The backend a worker runs on, named as the CLI flag `--backend pi|vibe` names it. */
+export type Backend = "pi" | "vibe";
+
 export interface WorkerFactory {
-	readonly backend: "pi" | "vibe-acp";
+	readonly backend: Backend;
 	readonly billing: "metered-api" | "vibe-subscription";
 	create(spec: WorkerSpec): Promise<CloseableAgentPort>;
 }

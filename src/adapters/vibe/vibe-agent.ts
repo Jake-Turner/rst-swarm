@@ -259,7 +259,7 @@ export function createVibeWorkerFactory(
 ): WorkerFactory {
 	const dog: Watchdog = { idleMs: opts.idleMs ?? WATCHDOG.idleMs, graceMs: opts.graceMs ?? WATCHDOG.graceMs };
 	return {
-		backend: "vibe-acp",
+		backend: "vibe",
 		billing: "vibe-subscription",
 		async create(spec) {
 			const home = join(opts.root, spec.name);

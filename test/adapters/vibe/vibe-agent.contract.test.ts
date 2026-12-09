@@ -57,7 +57,7 @@ async function start(
 		idleMs: opts.idleMs,
 		graceMs: opts.graceMs,
 	});
-	assert.equal(factory.backend, "vibe-acp");
+	assert.equal(factory.backend, "vibe");
 	assert.equal(factory.billing, "vibe-subscription");
 	const agent = await factory.create(spec);
 	started.push(agent);

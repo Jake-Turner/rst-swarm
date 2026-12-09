@@ -23,15 +23,21 @@ test("parseBackend: an unknown backend or a missing value is refused", () => {
 	assert.throws(() => parseBackend(["a.json", "--backend"], {}), /backend/);
 });
 
-test("workerFactory: names its backend and billing so outcomes never mix metered and subscription spend", async () => {
+test("workerFactory: names its backend with the CLI's vocabulary and its billing", async () => {
 	assert.deepEqual(
 		[await workerFactory("pi", "/tmp/run")].map((f) => [f.backend, f.billing]),
 		[["pi", "metered-api"]],
 	);
 	assert.deepEqual(
 		[await workerFactory("vibe", "/tmp/run")].map((f) => [f.backend, f.billing]),
-		[["vibe-acp", "vibe-subscription"]],
+		[["vibe", "vibe-subscription"]],
 	);
+});
+
+test("workers.ts takes the Backend union from the core port, so the flag and factory.backend agree", () => {
+	const source = readFileSync(new URL("../../src/swarms/workers.ts", import.meta.url), "utf8");
+	assert.doesNotMatch(source, /export type Backend\b/, "workers.ts must not declare its own Backend union");
+	assert.match(source, /import type \{[^}]*\bBackend\b[^}]*\} from "\.\.\/core\/worker-port\.ts"/);
 });
 
 test("workers.ts imports the worker backends dynamically, so no swarm root loads both", () => {

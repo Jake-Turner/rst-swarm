@@ -1,3 +1,5 @@
+import type { Backend } from "./worker-port.ts";
+
 /**
  * Per-condition comparison (design §5). Pure: takes the facts of finished runs and produces
  * one row per condition plus a markdown table. Nothing here reads files or spawns runs.
@@ -6,6 +8,8 @@
 export interface RunFacts {
 	condition: string;
 	runDir: string;
+	/** The worker backend that produced the run ("pi" or "vibe"). */
+	backend: Backend;
 	costUsd: number;
 	durationMs: number;
 	reason: string;

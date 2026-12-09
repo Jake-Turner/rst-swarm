@@ -9,6 +9,7 @@ function facts(condition: string, tasks: RunFacts["tasks"], over: Partial<RunFac
 	return {
 		condition,
 		runDir: `/runs/${seq}`,
+		backend: "pi",
 		costUsd: 0,
 		durationMs: 0,
 		reason: "done",

@@ -4,6 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Backend } from "../../core/worker-port.ts";
 import type { RunFacts } from "../../core/metrics.ts";
 
 interface Outcome {
@@ -11,6 +12,8 @@ interface Outcome {
 	durationMs?: number;
 	reason?: string;
 	mode?: string;
+	/** The worker backend, recorded since the CLI names it; older runs wrote "vibe-acp". */
+	backend?: string;
 	/** bestof only: the task id whose gate passed first, or null. */
 	winner?: string | null;
 	summary?: {
@@ -18,6 +21,11 @@ interface Outcome {
 		build?: { status?: string; attempts?: number };
 		explore?: { status?: string; findings?: unknown[] };
 	}[];
+}
+
+/** Old outcome.json files name the vibe adapter "vibe-acp"; map it to the CLI's "vibe". */
+export function outcomeBackend(raw: string | undefined): Backend {
+	return raw === "vibe" || raw === "vibe-acp" ? "vibe" : "pi";
 }
 
 function traceEvents(path: string): Record<string, unknown>[] {
@@ -79,6 +87,7 @@ export function readRunFacts(runDir: string, condition: string): RunFacts {
 	return {
 		condition,
 		runDir,
+		backend: outcomeBackend(outcome.backend),
 		costUsd: outcome.costUsd ?? 0,
 		durationMs: outcome.durationMs ?? 0,
 		reason: outcome.reason ?? "unknown",

@@ -1,10 +1,8 @@
 /** Picks the worker backend for a swarm run: `--backend pi|vibe` (anywhere in argv) or HARNESS_BACKEND. */
 import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { WorkerFactory, WorkerTool } from "../core/worker-port.ts";
+import type { Backend, WorkerFactory, WorkerTool } from "../core/worker-port.ts";
 import { fromPiTool } from "../adapters/tools/worker-tools.ts";
-
-export type Backend = "pi" | "vibe";
 
 export function parseBackend(argv: string[], env: Record<string, string | undefined> = process.env) {
 	const args: string[] = [];

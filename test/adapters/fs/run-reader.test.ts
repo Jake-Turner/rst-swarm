@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readRunFacts } from "../../../src/adapters/fs/run-reader.ts";
+import { outcomeBackend, readRunFacts } from "../../../src/adapters/fs/run-reader.ts";
 
 function runDir(outcome: unknown, events: unknown[]): string {
 	const dir = mkdtempSync(join(tmpdir(), "runfacts-"));
@@ -29,6 +29,13 @@ const outcome = {
 		{ spec: "B2spec", build: { status: "failed", attempts: 3 } },
 	],
 };
+
+test("run-reader: backend is the CLI name, and old outcome files that say vibe-acp map to vibe", () => {
+	assert.equal(readRunFacts(runDir({ ...outcome, backend: "vibe" }, []), "swarm").backend, "vibe");
+	assert.equal(readRunFacts(runDir({ ...outcome, backend: "vibe-acp" }, []), "swarm").backend, "vibe");
+	assert.equal(readRunFacts(runDir({ ...outcome, backend: "pi" }, []), "swarm").backend, "pi");
+	assert.equal(outcomeBackend(undefined), "pi", "outcomes written before backend was recorded ran pi");
+});
 
 test("run-reader: tasks come from outcome.summary, explore attempts are findings", () => {
 	const facts = readRunFacts(runDir(outcome, []), "swarm");
