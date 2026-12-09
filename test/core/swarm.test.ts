@@ -178,6 +178,38 @@ test("swarm: a nudge says a claimed task is not reported yet and names the call 
 	assert.match(String(nudge?.text), /T \(NOT REPORTED: call report with status done or blocked\)/);
 });
 
+test("swarm: a retryable verdict reads REFUSED (no attempt used), not FAILED", async () => {
+	const trace = new MemoryTrace();
+	const mailbox = new Mailbox(["w"], trace);
+	const board = new Board(
+		trace,
+		{ build: { verify: async () => ({ ok: false, retryable: true, detail: "no closed session" }) } },
+		(n) => mailbox.unread(n),
+	);
+	const agent = new ScriptedAgent("w");
+	agent.act = async () => {
+		if (board.get("T")!.status !== "open") return;
+		board.claim("T", "w");
+		await board.report("T", "w", { status: "done", summary: "ok", evidence: "gate" });
+	};
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	await runSwarm({
+		agents: [agent],
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 5000,
+		tickMs: 10,
+		quietMs: 30,
+		maxNudges: 1,
+	});
+	const notice = trace.events.find((e) => e.kind === "wake" && String(e.text).includes("Your claimed tasks"));
+	assert.match(String(notice?.text), /\(last verdict: REFUSED \(no attempt used\): no closed session\)/);
+	assert.doesNotMatch(String(notice?.text), /FAILED/);
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fix was lost)", async () => {

@@ -4,7 +4,7 @@
  * when the board settles, the swarm goes quiet, or a limit is hit (P4).
  */
 import type { AgentPort, AgentUsage } from "./agent-port.ts";
-import type { Board } from "./board.ts";
+import type { Board, Verdict } from "./board.ts";
 import type { Mailbox } from "./mailbox.ts";
 import type { TraceSink } from "./trace.ts";
 
@@ -34,6 +34,14 @@ export interface SwarmOutcome {
 	perAgent: Record<string, AgentUsage>;
 	errors: string[];
 }
+
+/** A retryable verdict is a refusal on a precondition: nothing was checked and no attempt was used. */
+const verdictLabel = (v: Verdict): string =>
+	v.ok
+		? "ok"
+		: v.retryable
+			? `REFUSED (no attempt used): ${v.detail.slice(0, 400)}`
+			: `FAILED: ${v.detail.slice(0, 400)}`;
 
 export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 	const start = Date.now();
@@ -67,7 +75,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 		const lines = [`[harness] Unread messages: ${unread}${unread ? " (call read_messages)" : ""}.`];
 		if (mine.length)
 			lines.push(
-				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${t.reports.at(-1)!.verdict!.ok ? "ok" : `FAILED: ${t.reports.at(-1)!.verdict!.detail.slice(0, 400)}`})` : t.reports.length ? "" : " (NOT REPORTED: call report with status done or blocked)"}`).join("; ")}.`,
+				`Your claimed tasks: ${mine.map((t) => `${t.id}${t.reports.at(-1)?.verdict ? ` (last verdict: ${verdictLabel(t.reports.at(-1)!.verdict!)})` : t.reports.length ? "" : " (NOT REPORTED: call report with status done or blocked)"}`).join("; ")}.`,
 			);
 		if (claimable.length) lines.push(`Claimable tasks: ${claimable.map((t) => `${t.id} "${t.title}"`).join("; ")}.`);
 		const extra = o.describe?.(name);
