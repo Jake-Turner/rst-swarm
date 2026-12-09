@@ -5,6 +5,7 @@
  */
 import type { AgentPort, AgentUsage } from "./agent-port.ts";
 import type { Board, Verdict } from "./board.ts";
+import { type Clock, systemClock } from "./clock.ts";
 import type { Mailbox } from "./mailbox.ts";
 import type { TraceSink } from "./trace.ts";
 
@@ -20,6 +21,8 @@ export interface SwarmOptions {
 	maxNudges?: number;
 	tickMs?: number;
 	quietMs?: number;
+	/** Time source for the deadline, the quiescence window and durationMs. */
+	clock?: Clock;
 	done?: () => boolean;
 	/** Extra status appended to every notice (e.g. the board view). */
 	describe?: (agent: string) => string;
@@ -48,7 +51,8 @@ const verdictLabel = (v: Verdict): string =>
 			: `FAILED: ${v.detail.slice(0, 400)}`;
 
 export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
-	const start = Date.now();
+	const clock = o.clock ?? systemClock;
+	const start = clock.now();
 	const maxNudges = o.maxNudges ?? 6;
 	const nudges = new Map(o.agents.map((a) => [a.name, 0]));
 	const byName = new Map(o.agents.map((a) => [a.name, a]));
@@ -117,10 +121,11 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 
 	return await new Promise<SwarmOutcome>((resolve) => {
 		const unsubs: Array<() => void> = [];
+		let cancelTick: (() => void) | undefined;
 		const finish = async (reason: StopReason) => {
 			if (stopping) return;
 			stopping = true;
-			clearInterval(timer);
+			cancelTick?.();
 			for (const u of unsubs) u();
 			await Promise.all(o.agents.map((a) => a.stop().catch(() => ({ discarded: [] }))));
 			const perAgent = Object.fromEntries(o.agents.map((a) => [a.name, a.usage()]));
@@ -128,7 +133,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			const outcome: SwarmOutcome = {
 				reason,
 				costUsd: cost(),
-				durationMs: Date.now() - start,
+				durationMs: clock.now() - start,
 				perAgent,
 				errors,
 				unattempted: tasks.filter((t) => t.status === "open").map((t) => t.id),
@@ -139,7 +144,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 		};
 		const limits = (): StopReason | undefined => {
 			if (cost() >= o.budgetUsd) return "budget";
-			if (Date.now() - start >= o.deadlineMs) return "deadline";
+			if (clock.now() - start >= o.deadlineMs) return "deadline";
 			if (done()) return "done";
 			return undefined;
 		};
@@ -163,18 +168,18 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			}),
 		);
 		unsubs.push(o.board.onChange(() => setTimeout(() => o.agents.forEach((a) => schedule(a.name)), 0)));
-		const timer = setInterval(() => {
+		cancelTick = clock.every(o.tickMs ?? 1000, () => {
 			if (stopping || limited()) return;
 			const quiet = inFlight.size === 0 && o.agents.every((a) => !a.isBusy()) && o.mailbox.totalUnread() === 0;
 			if (!quiet) quietSince = undefined;
 			else {
-				quietSince ??= Date.now();
-				if (Date.now() - quietSince >= (o.quietMs ?? 3000)) {
+				quietSince ??= clock.now();
+				if (clock.now() - quietSince >= (o.quietMs ?? 3000)) {
 					o.agents.forEach((a) => schedule(a.name));
 					if (inFlight.size === 0) return void finish("quiescent");
 				}
 			}
-		}, o.tickMs ?? 1000);
+		});
 		o.trace.write({
 			kind: "swarm_start",
 			agents: o.agents.map((a) => a.name),

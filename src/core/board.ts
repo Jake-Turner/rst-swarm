@@ -47,11 +47,19 @@ export class Board {
 	private readonly trace: TraceSink;
 	private readonly verifiers: Record<string, Verifier>;
 	private readonly unreadOf: (agent: string) => number;
+	/** Clock for report timestamps; a test passes a fake so a report's `at` is not real time. */
+	private readonly now: () => number;
 
-	constructor(trace: TraceSink, verifiers: Record<string, Verifier>, unreadOf: (agent: string) => number) {
+	constructor(
+		trace: TraceSink,
+		verifiers: Record<string, Verifier>,
+		unreadOf: (agent: string) => number,
+		now: () => number = () => Date.now(),
+	) {
 		this.trace = trace;
 		this.verifiers = verifiers;
 		this.unreadOf = unreadOf;
+		this.now = now;
 	}
 
 	onChange(listener: () => void) {
@@ -110,7 +118,7 @@ export class Board {
 		if (t.owner === agent && t.status === "failed") throw new Error(this.failedWhy(t));
 		if (t.owner !== agent || (t.status !== "claimed" && !followUp))
 			throw new Error(`task ${id} is not claimed by you`);
-		const report: Report = { ...r, by: agent, at: Date.now() };
+		const report: Report = { ...r, by: agent, at: this.now() };
 		const v = this.verifiers[t.kind];
 		report.fingerprint = r.status === "done" ? v?.fingerprint?.(t, report) : undefined;
 		// A refused report re-sent with nothing changed would get the same verdict and burn an attempt

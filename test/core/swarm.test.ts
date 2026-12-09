@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "../../src/core/board.ts";
 import { Board } from "../../src/core/board.ts";
+import type { Clock } from "../../src/core/clock.ts";
 import { Mailbox } from "../../src/core/mailbox.ts";
 import { runSwarm } from "../../src/core/swarm.ts";
 import { MemoryTrace } from "./memory-trace.ts";
@@ -33,6 +34,81 @@ function rig(names: string[]) {
 	const agents = names.map((n) => new ScriptedAgent(n));
 	return { trace, mailbox, board, agents, verdicts };
 }
+
+/** A clock driven by hand: advance(ms) fires every due tick, in time order, and moves now() with it. */
+class FakeClock implements Clock {
+	t = 0;
+	ticks = new Set<{ at: number; every: number; fn: () => void }>();
+	now() {
+		return this.t;
+	}
+	every(ms: number, fn: () => void) {
+		const tick = { at: this.t + ms, every: ms, fn };
+		this.ticks.add(tick);
+		return () => void this.ticks.delete(tick);
+	}
+	advance(ms: number) {
+		const end = this.t + ms;
+		for (;;) {
+			const due = [...this.ticks].filter((k) => k.at <= end).sort((a, b) => a.at - b.at)[0];
+			if (!due) break;
+			this.t = due.at;
+			due.at += due.every;
+			due.fn();
+		}
+		this.t = end;
+	}
+}
+
+test("swarm: the deadline comes from the injected clock, so 15 minutes pass in no real time", async () => {
+	const clock = new FakeClock();
+	const { board, mailbox, trace, agents } = rig(["slow"]);
+	const [slow] = agents;
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	slow.act = () => {
+		board.claim("T", "slow");
+		// claims it and never reports: the run can only end on the deadline
+	};
+	const hold = slow.holdNextRun();
+	const realStart = performance.now();
+	const run = runSwarm({
+		agents,
+		mailbox,
+		board,
+		trace,
+		briefs: {},
+		budgetUsd: 1,
+		deadlineMs: 15 * 60_000,
+		tickMs: 1000,
+		quietMs: 60_000,
+		clock,
+	});
+	await hold.started;
+	clock.advance(15 * 60_000);
+	const out = await run;
+	assert.equal(out.reason, "deadline", JSON.stringify(out));
+	assert.equal(out.durationMs, 15 * 60_000, "durationMs is the fake elapsed time, not real time");
+	assert.ok(performance.now() - realStart < 100, `run took ${performance.now() - realStart}ms of real time`);
+	assert.equal(clock.now(), 15 * 60_000);
+});
+
+test("board and mailbox stamp reports and messages with the injected clock", async () => {
+	const clock = new FakeClock();
+	const trace = new MemoryTrace();
+	const mailbox = new Mailbox(["w"], trace, () => clock.now());
+	const board = new Board(
+		trace,
+		{ build: { verify: async () => ({ ok: true, detail: "gate" }) } },
+		(n) => mailbox.unread(n),
+		() => clock.now(),
+	);
+	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
+	board.claim("T", "w");
+	clock.advance(42);
+	assert.equal(mailbox.send("w", "w", "x")[0].at, 42);
+	const report = await board.report("T", "w", { status: "done", summary: "s", evidence: "e" });
+	assert.equal(report.at, 42);
+});
 
 test("mailbox: unread counts are pushed, contents pulled, at most 16 per read", () => {
 	const t = new MemoryTrace();

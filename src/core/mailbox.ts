@@ -16,10 +16,13 @@ export class Mailbox {
 	private readonly listeners = new Set<(to: string) => void>();
 	private readonly names: string[];
 	private readonly trace: TraceSink;
+	/** Clock for message timestamps; a test passes a fake so a message's `at` is not real time. */
+	private readonly now: () => number;
 
-	constructor(names: string[], trace: TraceSink) {
+	constructor(names: string[], trace: TraceSink, now: () => number = () => Date.now()) {
 		this.names = names;
 		this.trace = trace;
+		this.now = now;
 		for (const n of names) this.inbox.set(n, []);
 	}
 
@@ -34,7 +37,7 @@ export class Mailbox {
 		for (const t of targets)
 			if (!this.inbox.has(t)) throw new Error(`unknown recipient "${t}". Known: ${this.names.join(", ")}, all`);
 		const sent = targets.map((t) => {
-			const m: Message = { id: this.nextId++, from, to: t, text, re, at: Date.now() };
+			const m: Message = { id: this.nextId++, from, to: t, text, re, at: this.now() };
 			this.inbox.get(t)!.push(m);
 			this.trace.write({ kind: "message", id: m.id, from, to: t, re, text });
 			return m;
