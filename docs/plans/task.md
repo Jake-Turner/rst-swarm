@@ -5,7 +5,7 @@
 | 3 | Loopback MCP bridge (Streamable HTTP, bearer token, live tool list) | done | 2a89185 | `test/adapters/vibe/mcp-bridge.test.ts` 2/2 against pi's `McpClient` |
 | 4 | `AcpClient` + `VibeAcpAgent` passing `agentPortContract` | done | 27d9629 | `test/adapters/vibe/vibe-agent.contract.test.ts` 8/8 (4 contract + env, home, permission refusal, e2e fake ACP → MCP → bwrap + rst) |
 | 5 | `piWorkerFactory`, `--backend pi\|vibe` in explore/build, design §3.0a/§7a, backlog H7 | done | a03d0d3 | `npm run check` 95/95, typecheck clean |
-| 6 | Live `vibe-acp` smoke check | blocked: `vibe-acp` not installed | — | needs `uv tool install mistral-vibe`, then `vibe` sign-in once |
+| 6 | Live `vibe-acp` smoke check | done, with one defect (budget) | f07cbcd (config fix found by the run's handshake) | `runs/2026-12-09T09-46-10-explore`: 65 harness tool calls via `mcp_swarm.*` (bash in bwrap, 1 out-of-lane write blocked); one hallucinated native `bash` denied by vibe (`tool_denied`, enabled_tools allowlist); rst sheet closed + summary.json; outcome `vibe-acp`/`vibe-subscription`. **Defect:** ended on budget at $0.394 shadow vs $0.05 cap: one ACP turn ran ~65 tool calls and usage only updates at turn end, so the cap cannot bind mid-turn. Fix candidate: count `usage_update` notifications as they arrive. |
 
 Deviations from the plan:
 - Swarm tools stay pi `ToolDefinition`s and are wrapped (`asWorkerTools`) rather than rewritten, to save lines.
