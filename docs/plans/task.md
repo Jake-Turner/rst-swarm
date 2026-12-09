@@ -13,4 +13,4 @@ Deviations from the plan:
 - vibe-acp's env is an allowlist (PATH, HOME, USER, LANG, D-Bus, XDG_RUNTIME_DIR, VIBE_HOME), not the host env minus `MISTRAL_API_KEY`.
 - The system prompt goes in `VIBE_HOME/prompts/harness.md` (`system_prompt_id`): `session/new` has no system-prompt field.
 - The e2e test checks `closed` + `summary.json` like `rst-extension.test.ts`, not `rstVerifier` (that replays commands in a TTech worktree).
-- `src/` is 2,702 formatted lines vs the approved 2,400: open for the user (design §7a).
+- `src/` is 2,702 formatted lines vs the approved 2,400; the user accepted 2,702 as the new cap on 2026-12-09 (design §7a).
