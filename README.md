@@ -1,6 +1,6 @@
 # rst-swarm
 
-An experimental multi-agent harness on the [pi](https://github.com/earendil-works/pi) SDK. A small team of LLM agents works through a pull-only mailbox and a shared task board: an orchestrator on an expensive model, and two to four workers, either pi workers on DeepSeek V4.1 Flash (metered API) or Mistral `vibe-acp` workers (Vibe subscription). The spike asks one question: **does a prompted swarm beat cheaper, simpler alternatives (one worker alone, or best-of-N) on the same budget?**
+An experimental **Rapid Software Testing (RST)** multi-agent harness on the [pi](https://github.com/earendil-works/pi) SDK. A small team of LLM testers works through charter-driven exploration, a pull-only mailbox, and a shared task board: an orchestrator on an expensive model, and two to four workers—either pi workers on DeepSeek V4.1 Flash (metered API) or Mistral `vibe-acp` workers (Vibe subscription). The spike asks one question: **does a prompted RST swarm find higher-value defects and beat cheaper, simpler alternatives (one worker alone, or best-of-N) on the same budget?**
 
 - Design: [`docs/design.md`](docs/design.md) (principles P1–P8, the experiment, the build limits in §7a)
 - Research behind it: [`research/`](research/) (`01`–`08`, cited in the design as [01]…)
@@ -22,23 +22,23 @@ Live pi runs use DeepSeek through your own pi credentials (`~/.pi/agent/auth.jso
 
 ## Running a swarm
 
-Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Build and explore take `--backend pi|vibe` (or `HARNESS_BACKEND`; default pi), and `outcome.json` records the backend and how it was billed.
+Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Explore and build take `--backend pi|vibe` (or `HARNESS_BACKEND`; default pi), and `outcome.json` records the backend and how it was billed.
 
 | Command | What it does |
 |---|---|
-| `node src/swarms/build.ts [--backend pi\|vibe] <tasks.json> <swarm\|solo\|bestof> [budgetUsd] [N]` | Build & test: per task a builder plus an rst tester in its own worktree (`swarm`), one worker alone (`solo`), or N isolated attempts (`bestof`) |
-| `node src/swarms/explore.ts [--backend pi\|vibe] <charters.json> [budgetUsd] [minutes]` | Exploration: up to five rst testers, one per charter. `charters.json` is a list, or `{ root, about?, stakeholders?, charters }` pointing at any target repository |
+| `node src/swarms/explore.ts [--backend pi\|vibe] <charters.json> [budgetUsd] [minutes]` | **RST exploration:** up to five `rst` testers, one per charter, probing a codebase in parallel and sharing leads over mail. `charters.json` is a list, or `{ root, about?, stakeholders?, charters }` pointing at any target repository |
+| `node src/swarms/build.ts [--backend pi\|vibe] <tasks.json> <swarm\|solo\|bestof> [budgetUsd] [N]` | **Build & RST test:** per task a builder plus an `rst` tester in its own worktree (`swarm`), one worker alone (`solo`), or N isolated attempts (`bestof`) |
 | `node src/swarms/harness-task.ts [--base <ref>] <task.json> [budgetUsd]` | One pi worker changes this harness on `loop/<id>-<stamp>` (from `main`, or `--base` to stack on an unmerged branch); only the sandboxed self-gate (typecheck + full tests) can close it |
 | `node src/swarms/repeat.ts <tasks.json> <swarm\|solo> <N> <budgetPerRun> <label>` | Repetitions, one at a time; `--report` writes `runs/comparisons/<label>/` |
 
 Live runs spend real money. Every run takes a budget cap; keep it.
 
-## How a swarm behaves
+## How an RST swarm behaves
 
-1. **Board and claims.** Tasks sit on a shared board. A worker must claim a task before working on it; the claim is atomic, and the harness refuses a claim while the worker has unread mail.
-2. **Pull-only mail.** Agents see only an unread count in their turn and fetch message bodies with `read_messages`, so nobody is interrupted or steered by pushed text.
-3. **Builders and testers.** In a build swarm each task gets a builder, working in its own worktree and branch, and an rst tester that explores the change and mails findings back. Exploration swarms have testers only, one per charter, sharing leads by mail.
-4. **Claims are hypotheses.** "Done" closes nothing. A verifier does: the target repository's own gate (pre-commit, lint and tests, sandboxed) for builds, the rst verifier for exploration (the session sheet must close clean and the cited commands must replay), or the self-gate for harness changes. A run ends when every task is verified *and* no agent is mid-turn, or when the budget or deadline runs out.
+1. **Charters, board, and claims.** Exploration charters and tasks sit on a shared board. A tester must claim a charter before investigating; the claim is atomic, and the harness refuses a claim while the worker has unread mail.
+2. **Pull-only mail for sharing leads.** Testers see only an unread count in their turn and fetch message bodies with `read_messages`, so nobody is interrupted or steered mid-investigation by pushed text.
+3. **RST testers at the centre.** Exploration swarms run `rst` testers only—one per charter—investigating risks, writing structured session sheets, and mailing leads to peers. When pairing with builders (`build.ts`), each builder works in its own worktree and branch while an `rst` tester explores the change to catch defects the automated gate misses.
+4. **Claims are hypotheses.** "Done" closes nothing. A deterministic verifier does: the `rst` verifier for exploration (the session sheet must close clean and every cited command must replay), the target repository's own gate (pre-commit, lint and tests, sandboxed) for builds, or the self-gate for harness changes. A run ends when every item is verified *and* no agent is mid-turn, or when the budget or deadline runs out.
 5. **Isolation and cost.** Worker shells run in `bwrap` with no network and an empty environment; a vibe worker gets only the harness's own tools, over a loopback MCP bridge, and every permission request is refused. Every event (mail, claims, tool calls, cost) goes to one append-only trace, and spend is capped per run.
 
 ## Evidence it works, and its limits
@@ -47,9 +47,9 @@ The design's question is still only partly answered; read these before relying o
 
 | Claim | Evidence | Caveat |
 |---|---|---|
-| The harness runs end to end and the repo's own gate verifies swarm builds | [`docs/overnight-report.md`](docs/overnight-report.md): scout swarm found ADR-backed gaps for $0.35; build swarm round 2 verified B1, B2, X1, X2 on the first gate attempt | Round 1 failed on a harness bug, since fixed |
-| Swarm vs solo vs best-of-3 (M2, 5 runs each, pre-registered rule) | [`docs/loop/m2-decision.md`](docs/loop/m2-decision.md): all three verified 5/5; the swarm became default because its testers found a real defect the gate missed in 4 of 5 runs, at 1.75× best-of's cost per verified build | The builders' fixes for those findings were lost when runs ended (fixed later as H-fix-1/1b). Defects were latent edge cases. n = 5. The value was information, not better code |
 | Testers are where the value is | [`docs/loop/day-2026-12-07.md`](docs/loop/day-2026-12-07.md): exploration found 13 defects in a target codebase for $1.77, about $0.13 each, each reproduced by Claude | About 1 in 3 tester claims had a wrong detail, so human reproduction stays mandatory. The cheaper "solo build plus one tester review" is untested |
+| Swarm vs solo vs best-of-3 (M2, 5 runs each, pre-registered rule) | [`docs/loop/m2-decision.md`](docs/loop/m2-decision.md): all three verified 5/5; the swarm became default because its `rst` testers found a real defect the gate missed in 4 of 5 runs, at 1.75× best-of's cost per verified build | The builders' fixes for those findings were lost when runs ended (fixed later as H-fix-1/1b). Defects were latent edge cases. n = 5. The value was information, not better code |
+| The harness runs end to end and the repo's own gate verifies swarm builds | [`docs/overnight-report.md`](docs/overnight-report.md): scout swarm found ADR-backed gaps for $0.35; build swarm round 2 verified B1, B2, X1, X2 on the first gate attempt | Round 1 failed on a harness bug, since fixed |
 | Who can orchestrate the loop (M3) | [`docs/loop/m3-orchestrator.md`](docs/loop/m3-orchestrator.md), audits in [`docs/loop/m3/`](docs/loop/m3/) | Sonnet arm failed on one rule break in 3 cycles; other arms not run |
 
 Raw traces and comparisons (`runs/comparisons/h5/comparison.md` and each run's `trace.jsonl` and `outcome.json`) are local only, since `runs/` is gitignored.
