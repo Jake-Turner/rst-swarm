@@ -1,5 +1,21 @@
 # rst-swarm
 
+## Why did I build this?
+
+I've praticed context-driven testing for over 10 years, and I've always based my tooling in the fact that testing can't be automated, but checks can, and there are many ways to use checks as tools.
+AI has developers rocketting through production, and testing needs to somehow keep pace by embrasing large scale delivery of cheap exploration through checks.
+The question I care about: what is the risk I'm exposed to if I ship this right now?
+rst-swarm is a one-day experiment to see whether a small swarm of cheap agents primed with context-driven accountability behaviours like test chartering, sessions, tracking time, naming oracles, and telling the testing story, can find valuable problems that automated checks miss.
+
+I act as the orchestrator with help from a smart frontier model, and the agents communicate as a swarm to try and find valueable problems.
+
+**What I found**
+
+Chartered testers found defects that the quality gate missed. The system is capable of exploring and communicating about that exploration, and finding problems cheaply when steered towards risks.
+When asked to find risks associated with my approach to utilizing MSW to explore the api to component state boundary, it took 9 minutes and $0.80 for 5 tester agents to report 46 finding entries, with 23 messages between testers. It found issues like unmocked API routes, mock drift, broken UI on bad state from stormy conditions, error handling mistakes, and security-shaped gaps in test coverage of user sessions.
+
+---
+
 An experimental **Rapid Software Testing (RST)** multi-agent harness on the [pi](https://github.com/earendil-works/pi) SDK. A small team of LLM testers works through charter-driven exploration, a pull-only mailbox, and a shared task board: an orchestrator on an expensive model, and two to four workers—either pi workers on DeepSeek V4.1 Flash (metered API) or Mistral `vibe-acp` workers (Vibe subscription). The spike asks one question: **does a prompted RST swarm find higher-value defects and beat cheaper, simpler alternatives (one worker alone, or best-of-N) on the same budget?**
 
 - Design: [`docs/design.md`](docs/design.md) (principles P1–P8, the experiment, the build limits in §7a)
