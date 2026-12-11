@@ -8,7 +8,7 @@ AI has developers rocketing through production, and testing needs to somehow kee
 
 The question I care about: *what is the risk I'm exposed to if I ship this right now?*
 
- is a one-day experiment to see whether a small swarm of cheap agents primed with context-driven accountability behaviours—test chartering, sessions, tracking time, naming oracles, and telling the testing story—can find valuable problems that automated checks miss. I act as the orchestrator with help from a smart frontier model, and the agents communicate as a swarm to try and find valuable problems.
+`rst-swarm` is a one-day experiment to see whether a small swarm of cheap agents primed with context-driven accountability behaviours—test chartering, sessions, tracking time, naming oracles, and telling the testing story—can find valuable problems that automated checks miss. I act as the orchestrator with help from a smart frontier model, and the agents communicate as a swarm to try and find valuable problems.
 
 ### What I found
 
