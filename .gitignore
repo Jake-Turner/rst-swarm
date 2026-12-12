@@ -3,3 +3,12 @@ vendor
 runs/
 *.log
 .env*
+
+# docs/evidence: raw finding text and message bodies quote private target repos; keep local
+docs/evidence/findings.csv
+docs/evidence/messages.csv
+docs/evidence/scripts/finalize_findings.py
+runs/loop/evidence-backup-*
+.claude/
+.agents/
+docs/evidence/scripts/_findings_raw.json

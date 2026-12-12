@@ -70,7 +70,26 @@ The design's question is still only partly answered; read these before relying o
 | The harness runs end to end and the repo's own gate verifies swarm builds | [`docs/overnight-report.md`](docs/overnight-report.md): scout swarm found ADR-backed gaps for $0.35; build swarm round 2 verified B1, B2, X1, X2 on the first gate attempt | Round 1 failed on a harness bug, since fixed |
 | Who can orchestrate the loop (M3) | [`docs/loop/m3-orchestrator.md`](docs/loop/m3-orchestrator.md), audits in [`docs/loop/m3/`](docs/loop/m3/) | Sonnet arm failed on one rule break in 3 cycles; other arms not run |
 
-Raw traces and comparisons (`runs/comparisons/h5/comparison.md` and each run's `trace.jsonl` and `outcome.json`) are local only, since `runs/` is gitignored.
+### The evidence package
+
+[`docs/evidence/`](docs/evidence/) compiles every invocation on disk (83 runs: explore, build swarm, solo, best-of, scout and harness changes) with scripts that recompute each figure from the traces. Start at [`EVIDENCE.md`](docs/evidence/EVIDENCE.md). Each claim there is tagged **COMPUTED** (derived from `trace.jsonl` and `outcome.json`), **DOCUMENTED** (a person or Claude wrote it down) or **AGENT-REPORTED** (an agent claimed it and nobody replayed it).
+
+| What the traces show (COMPUTED) | Figure |
+|---|---|
+| Runs with traces | 83, and 338 tester and builder messages across them |
+| Exploration runs | 19; 18 had two or more testers, and 14 of those had tester-to-tester mail (median 6.5 messages) |
+| Exploration tasks closed by the verifier | 53 tasks: 17 verified, 17 failed, 19 left claimed. Several failures are documented verifier bugs, not wrong findings |
+| Metered API spend (pi) | 9 runs labelled pi cost $3.25, and 64 early runs with no recorded backend cost $9.60 (pi inferred). Vibe runs ($16.59) are priced as a shadow cost, not spent |
+| Recent MSW exploration | 5 testers, 46 finding entries, 23 messages, $0.80, 9 minutes; 3 of 5 tasks verified |
+
+What the package cannot show yet:
+- **Swarm against one tester at equal budget.** No such run exists.
+- **Mail against no mail.** Nothing on disk turns mail off, so the effect of communication on findings is unmeasured, though the traces show testers handing over leads and avoiding duplicate reports.
+- **Reproduction rate.** Of the 559 finding entries parsed from tester sheets, 37 are documented as reproduced, 81 partly, 1 not, and 440 have no document either way. "Finding entries" are not distinct defects.
+- **Independent replication.** Reproduction was done by Claude or by the author, never by an unrelated party.
+- **Clock gaps.** Three runs were aborted by a laptop suspend (wall-clock deadline), and five runs have no `outcome.json`.
+
+Raw traces and comparisons (`runs/comparisons/h5/comparison.md` and each run's `trace.jsonl` and `outcome.json`) are local only, since `runs/` is gitignored. The raw finding text and message bodies quote private target repositories, so `findings.csv` and `messages.csv` stay local too.
 
 ## Layout
 

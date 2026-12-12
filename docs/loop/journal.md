@@ -184,3 +184,57 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
   - Cycle 3 rightly dropped two follow-ups that only exist on their fix branches. That is a harness gap: follow-ups need a base-branch option.
 - **Lesson:** a follow-up to an unmerged fix can't be built from main. Either give follow-ups a base branch, or merge first.
 - **Stop:** the DeepSeek arm needs an orchestrator runner, which is a feature under the freeze, so it is deferred to tomorrow pending the user's call. Worker spend is about $7.4 of $10.
+
+## 2026-12-09 evening: ADR 0088 slices 3 and 4 (goal set, not started)
+- **Goal:** Ark's owner can pick a section's look, change the page arrangement and publish (slice 3), then edit every section field and publish (slice 4). Per slice: full TTech gate, a Playwright select→change→publish→check test, a design-system test on every variant's output, and a live check with before/after screenshots.
+- **Decisions (ADR 0088 log, TTech branch `docs/adr-0088-design-factory-sections` 637b6f61, not merged):** choices come from curated, tested options in the design registry; no move up/down or drag; design choice stored once per page, words and alt text per locale; translators change words only.
+- **Exploration run 3** (`runs/2026-12-09T22-35-31-explore`, $0.67, 5 charters, 4 verified, 1 report-gate failure from a multi-line cited command): sections cannot yet live in the design registry (three variant tables; structures only choose hero variants; arrangements have no render consumer); a published Chinese page body removes all English sections and the enquiry form with no way back short of a rebuild; no section field is editable by an owner today; six variant-quality defects. **None reproduced yet** (about 1 in 3 tester claims have had a wrong detail).
+- **Harness bug seen:** the replay splits a multi-line `npx tsx -e` citation, so a report with real evidence cannot go green. Fix needs a reproducing test (§7a exemption).
+- **In flight:** H8, a read-only swarm CLI (`tools/swarm/`, outside the `src/` cap), run `runs/*harness-H8`, branch `loop/H8-mxgqtgxp`, cap $0.80.
+- **Next, in order:** review H8 and merge by hand; reproduce the top findings in the clone; write the variant-quality and Chinese-bug tasks (cap $1); decide slice 3 storage dependent pieces after the first results; cost slice 4 separately.
+- **Waiting on the human:** shared message board (read-only view inside H8, or full H9); approval of the slice 3 plan; SHA approval before any ship.
+
+## 2026-12-10 morning: H8 review and first reproductions
+- **H8** (`loop/H8-mxgqtgxp`): the run hit its deadline at $0.096 with nothing committed and no verdict. The uncommitted work was only unformatted. Formatted and committed as fa65118 by hand: `npm run check` 190/190, `npm run typecheck` clean. `tools/swarm/` makes no write, spawn or network calls. Not merged; awaiting review. Gap: `npm run format` and `check` cover `src` and `test` only, so `tools/` is never format-checked.
+- **Lesson:** a worker that runs out of deadline leaves its work uncommitted and the run reports `unreported`. Probe the worktree, not just outcome.json.
+- **Reproduced at TTech a5511909 (static greps, no spend):** h3 inside dt (`src/rendering/page-body/sections.ts:37`); CTA `hover:opacity-90` (`sections.ts:16`); three variant tables (`core/layouts/presets.ts`, `core/schemas/sections/content-section.schema.ts`, `rendering/hero/templates/types.ts`); no `content/sections` route in `src`.
+- **Not reproduced (need a runtime probe):** text clipping on unbroken strings, Chinese page body removing sections and the enquiry form, srcset on section images.
+- **Discrepancy:** ADR 0088 log commit `637b6f61` (branch `docs/adr-0088-design-factory-sections`) does not exist in `runs/ttech/clone`. The decision record cannot be verified from this clone.
+
+## Slice 3 wave 1 (TTech, 2026-12-10)
+
+- **Run:** `runs/2026-12-10T20-06-59-build-swarm`, S3-1..S3-4, base a5511909, cap $3, spend $0.531, 28.3 min. All four verified; builder attempts 4/2/2/3.
+- **Branches:** `swarm/S3-1-mxhzn5mz` 9ad59f41, `S3-2-mxhzn5t2` 2f9c0341, `S3-3-mxhzn5zb` bbbb9da6, `S3-4-mxhzn65k` bcee22ca.
+- **Tester findings that led to fixes (replayed by the testers, builders fixed):** `variantsFor` resolved `Object.prototype` keys (fixed with `Object.hasOwn`); unprefixed section id and an order-sensitive test (S3-2); truthy non-string label/summary accepted by the certifier (S3-3); CTA `brightness-110` would breach contrast on cotswold-craft, so `brightness-105`.
+- **Open from testers:** 14 other CTAs still use `brightness-110` (4.28:1 on cotswold-craft); ADR 0088 log lacks the registry decision; S3-2 page-chrome id collisions deferred; S3-3 uncertified row can be applied without a gate.
+- **Integration (Claude):** the four branches merge textually clean but fail `tsc`: S3-3 and S3-4 still imported the old `SECTION_VARIANTS` after S3-1's rename. Fixed on `integ/slice3-wave1-mxh` (b7901ce0). There: `tsc` clean, `npm run lint` clean, 2951 unit tests pass (design-space, core, rendering, tenants). Full pre-commit gate and e2e not run on the integrated branch.
+- **Reflect:** same-file tasks passed their own gates but not together; next wave should serialise or have the swarm gate against an integrated base.
+
+### Slice 3 wave 2 (2026-12-10): solo builds, tests by swarm
+- **Change of method (user):** one DeepSeek worker builds each task (`build.ts ... solo`), the swarm is used to test. Clone HEAD set to the integration branch `integ/slice3-wave1-mxh` so workers start from the integrated work (an aborted first attempt on the old base spent nothing and was removed).
+- **Builds (all verified first attempt):** S3-5 `baseline/S3-5-mxi2ir74` c865bff2 $0.070 5.1 min; S3-6 `baseline/S3-6-mxi2ppzg` $0.046 3.4 min; S3-7 `baseline/S3-7-mxi2u2ii` $0.013 3.8 min. Total $0.129.
+- **Integration (Claude):** fast-forward / clean merges into `integ/slice3-wave1-mxh` (now 308d8d2b). `tsc` clean, `npm run lint` clean, 4229 unit tests pass (design-space, core, adapters, rendering, tenants, architecture). Full pre-commit gate and e2e not run on the integrated branch.
+- **Open design point:** S3-5 made `page-design` skip the publish-region splice (no text region to re-render). ADR 0088 slice 3 says choices are published via region splice. Decide in the wave 3 plan.
+- **Next:** exploration swarm on 308d8d2b with `runs/loop/slice3-wave2-charters.json`; cap and go pending.
+
+## 2026-12-10/11: MSW utilisation & hardening exploration
+- **Run:** `runs/2026-12-10T21-02-21-explore` (`explore.ts`, base `a5511909`, `$0.798 / $1.30`, `9.1m`).
+- **Board:** `X-msw-coverage-map:verified/2`, `X-msw-stormy-transport:failed/3`, `X-msw-naughty-data:failed/3`, `X-msw-state-variations:verified/2`, `X-msw-e2e-devtools:verified/3`.
+- **Reproduced by replay (all 5 worktrees checked):**
+  - `msw-coverage-map` (4/4 probe files, 5/5 tests pass): 34/83 BFF routes unmocked (`onUnhandledRequest:'bypass'` lets them hit real network); 1/8 island endpoints unmocked (`POST /api/giving/donate`); 10 role-parity gaps; `PUT /live-facts` mock 200 vs real 422; 6 `/operator/lab*` routes return 403 `INSUFFICIENT_SCOPE` on real BFF.
+  - `msw-stormy-transport` (5/6 probe files, 23/24 tests pass; `booking.probe.tsx:62` selector mismatch on submit label): `sdk-dropped` unimplemented, `infinite-hang` unlogged, rule status overrides handler 401/404/422/204 to 200, `"Simulated 504 Error"` reaches `role=alert`, `storage-chaos.ts` targets unused keys, `LabTestSitesPanel` renders 500/502/no-handler as empty lab, `BookingIsland` renders 4 fabricated slots on 502/network drop, `loadConfig` mutates `CANONICAL_CHARTERS` by reference.
+  - `msw-naughty-data` (1/1 probe file, 6/6 tests pass): `BillingCard` renders `£0.00 / mo`, `£NaN / mo`, `Invalid Date`; `BookingIsland` renders `Invalid Date` / epoch `01:00` slots; `LiveFactsNoticeBanner` ignores past `until` and `bannerEnabled:false`, drops unparseable `expiresAt`; `booking.handler.ts` mints colliding/lone-surrogate refs; `fuzz-nulls` nulls all primitives and `fuzz-empty` returns `{}` without emptying nested arrays.
+  - `msw-state-variations` (6/6 probe files, 29/29 tests pass): portal mock stores are unscoped across tenants; `closure_only` scope only enforced on `PUT /live-facts`; `PUT /schedule` `{}` wipes draft items; `live-facts`/`closure` ignore `expectedVersion`; `resetMockPortalState` leaks step-up, passkeys, and rate-limit windows; `GET /booking/slots` ignores `?date`/`?providerId`; `DELETE /team/invites/:id` deletes active owners; schedule publish has no daily 30-cap; content batch 409 omits `published`/`failed`; sessions never expire.
+  - `msw-e2e-devtools` (replayed `msw-unhandled.ts`, `mockServiceWorker.js`, `BaseLayout.astro`): `MswFlightSimulator` removed from `BaseLayout.astro` in `5cfbc28b`; `public/mockServiceWorker.js` is `2.15.0` vs `msw ^3.0.2`; `/demos/church/_live/facts.json` unmocked; `WS wss://*/api/booking/live` pattern unreachable; Playwright runs preview without MSW.
+
+### Slice 3 wave 2 test swarm (2026-12-10/11, base 308d8d2b)
+- **Run 1** `runs/2026-12-10T23-20-58-explore`: ended on deadline after 13 h of wall clock (machine suspended); $0.231; one finding (BFF route).
+- **Run 2** `runs/2026-12-11T12-38-24-explore`: 3 testers, $0.401, 7.2 min. design-model and parity verified; variants failed the rst verifier though it recorded 8 findings. Two-run spend $0.632 of the $1.50 proposed.
+- **Reproduced by Claude (probes re-run in the explore worktrees):**
+  1. **BFF drops the slug for `page-design`** (`content.routes.ts` `target()` line 40): PUT/GET/publish all 400 INVALID_TARGET. Cause: my S3-6 spec left out the route layer. Wave 3 task.
+  2. **Published zh-Hant body strips all sections** (Ark /about/cn: 6 sections on fallback, 0 after publishing the seeded zh body, which is then marked complete and indexable). This is the "Chinese page drops sections" report. It follows the ADR 0088 slice 1 decision "a page with a published translation shows none", so it is a product decision, not a coding slip: Ark's copy that moved into sections is lost from the Chinese page once a translation is published.
+  3. **Portal edit preview draws no sections** for /about and /resources (build draws 6 and 3).
+  4. **Section CTA has no focus-visible style**; sibling renderers (watch, visit, timely-feed) set `focus-visible:outline-*`. External CTA links open in the same tab without rel (design choice, low).
+- **Not replayed (tester claims only):** zh-Hant undo/reference oddities, locale-coverage day unit spent on a design publish, translator scope over the English page's design, unescaped `type`/`variant`/image dimensions (latent), unknown variant falls through to a sibling layout, gallery feature notch at 2 images, 1.18:1 divider contrast on list/inline variants. No text contrast breach found by variants tester.
+- **Parity:** all 85 pages equal to a5511909 except the intended CTA hover and dt/h3 fixes (mirrored on /cn twins).
+- **Expected, not defects:** nothing calls `applyPageDesign` yet; the publisher refuses `page-design` as a region kind (S3-5's choice). Both are wave 3.
