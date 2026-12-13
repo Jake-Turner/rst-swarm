@@ -48,6 +48,7 @@ Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Explore
 | `node src/swarms/build.ts [--backend pi\|vibe] <tasks.json> <swarm\|solo\|bestof> [budgetUsd] [N]` | **Build & RST test:** per task a builder plus an `rst` tester in its own worktree (`swarm`), one worker alone (`solo`), or N isolated attempts (`bestof`) |
 | `node src/swarms/harness-task.ts [--base <ref>] <task.json> [budgetUsd]` | One pi worker changes this harness on `loop/<id>-<stamp>` (from `main`, or `--base` to stack on an unmerged branch); only the sandboxed self-gate (typecheck + full tests) can close it |
 | `node src/swarms/repeat.ts <tasks.json> <swarm\|solo> <N> <budgetPerRun> <label>` | Repetitions, one at a time; `--report` writes `runs/comparisons/<label>/` |
+| `npm run ui [port]` | **Command Center:** a zero-scroll review queue (default port 4710) over `runs/`: screenshots from `runs/<runId>/evidence/<agent>/`, a `Visual`/`All`/`Backend` filter, per-image feedback and accept/reject decisions appended to `runs/image-feedback.jsonl` and `runs/decisions.jsonl`, plus a Mission Control tab with recent runs and the live trace. `RUNS_DIR` points it at another `runs/` directory |
 
 Live runs spend real money. Every run takes a budget cap; keep it.
 
@@ -96,7 +97,7 @@ Raw traces and comparisons (`runs/comparisons/h5/comparison.md` and each run's `
 Hexagonal: a pure core behind ports, adapters at the edge, each port with a contract test.
 
 ```
-src/core/       pure: agent and worker ports, board, mailbox, swarm loop, clock, trace, metrics
+src/core/       pure: agent and worker ports, board, mailbox, swarm loop, clock, trace, metrics, review queue
 src/adapters/   pi (live, hermetic and faux agents, swarm tools, rst extension), vibe (vibe-acp over ACP, MCP bridge),
                 tools (backend-neutral worker tools), fs (JSONL trace, run reader), sandbox (bwrap),
                 target-repo gate and rst verifier, harness (self-gate), pricing.ts (model ids and shadow prices)

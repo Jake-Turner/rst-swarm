@@ -9,6 +9,7 @@
     "build:pi": "scripts/build-pi.sh",
     "check": "vendor/pi/node_modules/.bin/biome format src test && node --test --test-timeout=15000 \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
+    "ui": "node src/swarms/ui.ts",
     "format": "vendor/pi/node_modules/.bin/biome format --write src test"
   },
   "dependencies": {
