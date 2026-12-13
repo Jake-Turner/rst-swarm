@@ -13,7 +13,7 @@ import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
-import { makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
+import { gitDirFor, makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 import { testerPrompt } from "./prompts.ts";
@@ -54,7 +54,9 @@ if (import.meta.main) {
 	const dir = runDir("explore");
 	const factory = await workerFactory(backend, dir);
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
-	const clone = `${root}/clone`;
+	const gitDir = gitDirFor(root);
+	const repoDir = gitDir === `${root}/clone/.git` ? `${root}/clone` : root;
+	const nodeModulesDir = `${repoDir}/node_modules`;
 	const stamp = Date.now().toString(36);
 	const names = charters.map((c) => `tester-${c.id}`);
 	const mailbox = new Mailbox(names, trace);
@@ -94,7 +96,7 @@ if (import.meta.main) {
 				trace,
 				sandbox: {
 					ro: [root],
-					rw: [wt, `${clone}/.git`, `${clone}/node_modules`],
+					rw: [wt, gitDir, ...(existsSync(nodeModulesDir) ? [nodeModulesDir] : [])],
 					cwd: wt,
 					evidenceDir,
 				},
