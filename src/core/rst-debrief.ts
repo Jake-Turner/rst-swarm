@@ -179,7 +179,7 @@ export function buildDebriefPrompt(input: DebriefPromptInput): string {
 		"SESSION SHEET (sheet.md):",
 		sheetExcerpt,
 		"",
-		"Return ONLY a single JSON object (no prose outside JSON) with this exact shape:",
+		"Return ONLY a single JSON object immediately (no prose, no preamble, no tool calls — you have NO tools available; everything you need is in this prompt) with this exact shape:",
 		"{",
 		'  "past": "1-2 sentences on what actually happened vs the charter",',
 		'  "challengedFindings": [',

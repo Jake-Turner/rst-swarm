@@ -58,7 +58,7 @@ function writeDebriefVibeHome(home: string): void {
 
 async function callVibeDebrief(prompt: string, vibeHome: string): Promise<string> {
 	writeDebriefVibeHome(vibeHome);
-	const { stdout } = await execFileAsync("vibe", ["-p", prompt, "--output", "text", "--max-turns", "1"], {
+	const { stdout } = await execFileAsync("vibe", ["-p", prompt, "--output", "text", "--max-turns", "2"], {
 		env: vibeEnv(process.env, vibeHome),
 		timeout: 120_000,
 		maxBuffer: 4 * 1024 * 1024,
