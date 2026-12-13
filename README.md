@@ -44,11 +44,13 @@ Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Explore
 
 | Command | What it does |
 |---|---|
-| `node src/swarms/explore.ts [--backend pi\|vibe] <charters.json> [budgetUsd] [minutes]` | **RST exploration:** up to five `rst` testers, one per charter, probing a codebase in parallel and sharing leads over mail. `charters.json` is a list, or `{ root, about?, stakeholders?, charters }` pointing at any target repository |
-| `node src/swarms/build.ts [--backend pi\|vibe] <tasks.json> <swarm\|solo\|bestof> [budgetUsd] [N]` | **Build & RST test:** per task a builder plus an `rst` tester in its own worktree (`swarm`), one worker alone (`solo`), or N isolated attempts (`bestof`) |
-| `node src/swarms/harness-task.ts [--base <ref>] <task.json> [budgetUsd]` | One pi worker changes this harness on `loop/<id>-<stamp>` (from `main`, or `--base` to stack on an unmerged branch); only the sandboxed self-gate (typecheck + full tests) can close it |
+| `node src/swarms/explore.ts [--backend pi\|vibe] <charters.json> [budgetUsd] [minutes]` | **RST exploration + PROOF debrief:** up to five `rst` testers probing any target repository in parallel, recording FEW HICCUPS oracles, visual evidence (`$EVIDENCE_DIR/manifest.json`), and an automatic post-session **PROOF Debrief & Coaching** pass (`debrief.md`, `debrief.json`, `runs/coaching-log.jsonl`; skip with `--no-debrief`) |
+| `node src/swarms/debrief.ts <runDir>` | **Standalone RST PROOF Debrief & Coaching:** computes SBTM T/B/S telemetry, skeptically challenges findings (`proven` / `code-read-only` / `weak-oracle` / `duplicate`), surfaces *"What did you learn?"*, records testability obstacles & concrete tool requests, and proposes `[SFDPOT · HICCUPS]` next charters |
+| `node src/swarms/build.ts [--backend pi\|vibe] [--root <path>] [--gate <cmd>] <tasks.json> <swarm\|solo\|bestof> [budgetUsd] [N]` | **Multi-repo Build & RST test:** targets any git repo and custom gate command; per task a builder plus an `rst` tester in its own worktree (`swarm`), one worker alone (`solo`), or N isolated attempts (`bestof`) |
+| `node src/swarms/harness-task.ts [--backend pi\|vibe] [--base <ref>] <task.json> [budgetUsd]` | Self-hosts changes to this harness on `loop/<id>-<stamp>` (from `main`, or `--base` to stack on an unmerged branch); only the sandboxed self-gate (typecheck + full `node:test` suite) can close it |
+| `npm run pace -- [--spent <eur>] [--min-explore <0..1>]` | **Hexagonal Budget & RST Pace Planner:** turns monthly subscription/API budgets (`harness.config.json`) into a daily wave tilted toward RST discipline (Bolton's Four Frames + Bach's Round-Earth spheres) across multiple projects |
 | `node src/swarms/repeat.ts <tasks.json> <swarm\|solo> <N> <budgetPerRun> <label>` | Repetitions, one at a time; `--report` writes `runs/comparisons/<label>/` |
-| `npm run ui [port]` | **Command Center:** a zero-scroll review queue (default port 4710) over `runs/`: screenshots from `runs/<runId>/evidence/<agent>/`, a `Visual`/`All`/`Backend` filter, per-image feedback and accept/reject decisions appended to `runs/image-feedback.jsonl` and `runs/decisions.jsonl`, plus a Mission Control tab with recent runs and the live trace. `RUNS_DIR` points it at another `runs/` directory |
+| `npm run ui [port]` | **Command Center:** a zero-scroll review queue (default port 4710) over `runs/`: purposeful screenshots from `runs/<runId>/evidence/<agent>/`, a `Visual`/`All`/`Backend` filter, per-image feedback and accept/reject decisions appended to `runs/image-feedback.jsonl` and `runs/decisions.jsonl`, plus a Mission Control tab with live trace and FEW HICCUPS coverage |
 
 Live runs spend real money. Every run takes a budget cap; keep it.
 
@@ -57,8 +59,9 @@ Live runs spend real money. Every run takes a budget cap; keep it.
 1. **Charters, board, and claims.** Exploration charters and tasks sit on a shared board. A tester must claim a charter before investigating; the claim is atomic, and the harness refuses a claim while the worker has unread mail.
 2. **Pull-only mail for sharing leads.** Testers see only an unread count in their turn and fetch message bodies with `read_messages`, so nobody is interrupted or steered mid-investigation by pushed text.
 3. **RST testers at the centre.** Exploration swarms run `rst` testers only—one per charter—investigating risks, writing structured session sheets, and mailing leads to peers. When pairing with builders (`build.ts`), each builder works in its own worktree and branch while an `rst` tester explores the change to catch defects the automated gate misses.
-4. **Claims are hypotheses.** "Done" closes nothing. A deterministic verifier does: the `rst` verifier for exploration (the session sheet must close clean and every cited command must replay), the target repository's own gate (pre-commit, lint and tests, sandboxed) for builds, or the self-gate for harness changes. A run ends when every item is verified *and* no agent is mid-turn, or when the budget or deadline runs out.
-5. **Isolation and cost.** Worker shells run in `bwrap` with no network and an empty environment; a vibe worker gets only the harness's own tools, over a loopback MCP bridge, and every permission request is refused. Every event (mail, claims, tool calls, cost) goes to one append-only trace, and spend is capped per run.
+4. **Claims are hypotheses.** "Done" closes nothing. A deterministic verifier does: the `rst` verifier for exploration (the session sheet must close clean, pin its SHA, and every cited command must replay), the target repository's own gate (pre-commit, lint and tests, sandboxed) for builds, or the self-gate for harness changes. A run ends when every item is verified *and* no agent is mid-turn, or when the budget or suspend-safe active-time deadline runs out.
+5. **PROOF Debrief, FEW HICCUPS & Coaching.** Every explore run classifies its findings across the 11 **FEW HICCUPS** oracle lenses (`outcome.json`) and runs a fast 1-turn **PROOF Debrief & Coaching** pass that computes SBTM T/B/S telemetry, challenges weak or code-read-only findings, captures *"What did you learn?"* and concrete testability tool requests into `runs/coaching-log.jsonl`, and proposes next charters for blind spots.
+6. **Isolation, resources, and cost.** Worker shells run in `bwrap` with no network and an empty environment; a vibe worker gets only the harness's own tools over a loopback MCP bridge, with OIDC subscription auth preserved and zero API keys in the child env. Pure-core resource classification, TTL lease brokering, and SHA-keyed result caching (`src/core/resource-classifier.ts`, `lease-broker.ts`, `result-cache.ts`, `runtime-pool.ts`) coordinate shared builds and runtimes cleanly. Every event goes to one append-only trace, and spend is capped per run.
 
 ## Evidence it works, and its limits
 
@@ -97,10 +100,12 @@ Raw traces and comparisons (`runs/comparisons/h5/comparison.md` and each run's `
 Hexagonal: a pure core behind ports, adapters at the edge, each port with a contract test.
 
 ```
-src/core/       pure: agent and worker ports, board, mailbox, swarm loop, clock, trace, metrics, review queue
+src/core/       pure: agent and worker ports, board, mailbox, swarm loop, suspend-safe clock, trace, metrics,
+                FEW HICCUPS oracle classifier, RST PROOF debrief & SBTM telemetry, budget/pace planner,
+                resource classifier, lease broker, SHA result cache, runtime pool, review queue
 src/adapters/   pi (live, hermetic and faux agents, swarm tools, rst extension), vibe (vibe-acp over ACP, MCP bridge),
-                tools (backend-neutral worker tools), fs (JSONL trace, run reader), sandbox (bwrap),
-                target-repo gate and rst verifier, harness (self-gate), pricing.ts (model ids and shadow prices)
-src/swarms/     entry points (above)
-test/           node:test suites; *.contract.ts are shared port contracts run against fakes and real adapters
+                tools (backend-neutral worker tools), fs (JSONL trace, run reader, billing config, SHA result cache),
+                sandbox (bwrap), target-repo gate and rst verifier, harness (self-gate), pricing.ts
+src/swarms/     entry points (explore, debrief, build, harness-task, pace, repeat, ui, land)
+test/           node:test suites (255+ tests); *.contract.ts are shared port contracts run against fakes and real adapters
 ```
