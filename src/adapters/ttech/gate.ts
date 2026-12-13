@@ -28,7 +28,8 @@ export const sandboxedShellFor =
 			const browsers = join(homedir(), ".cache/ms-playwright");
 			const ro = existsSync(browsers) ? [browsers] : [];
 			const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
-			const out = execSync(sandboxCommand({ ro, rw: [root], cwd }, env + command), {
+			const rw = cwd === root || cwd.startsWith(`${root}/`) ? [root] : [root, cwd];
+			const out = execSync(sandboxCommand({ ro, rw, cwd }, env + command), {
 				encoding: "utf8",
 				timeout: 20 * 60_000,
 				stdio: ["ignore", "pipe", "pipe"],
