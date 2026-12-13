@@ -70,12 +70,34 @@ const projects = (tests: string[]) =>
 		.map((p) => `-p ${p}`)
 		.join(" ");
 
+/**
+ * The build gate. With `opts.gate` it runs that one shell command in the worktree instead of TTech's
+ * pre-commit + lint + vitest chain, so the swarm can build any repo (a Python repo runs pytest, say);
+ * the diff must still be non-empty and no test-file path convention is required.
+ */
 export function gateVerifier(
 	trace: TraceSink,
 	worktreeOf: (task: Task) => string,
 	shell: GateShell = sandboxedShell,
-	opts: { onCommit?: (taskId: string, sha: string) => void } = {},
+	opts: { onCommit?: (taskId: string, sha: string) => void; gate?: string } = {},
 ): Verifier {
+	const commit = (wt: string, task: Task, report: Report) => {
+		git(
+			wt,
+			"-c",
+			"commit.gpgsign=false",
+			"commit",
+			"-q",
+			"--no-verify",
+			"--no-gpg-sign",
+			"-m",
+			`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
+		);
+		const sha = git(wt, "rev-parse", "--short", "HEAD");
+		trace.write({ kind: "gate_pass", id: task.id, sha, stat: git(wt, "diff", "--cached", "--shortstat") });
+		opts.onCommit?.(task.id, sha);
+		return sha;
+	};
 	return {
 		// The verdict depends on the report and the staged patch, which verify stages with `git add -A`.
 		fingerprint(task: Task, report: Report) {
@@ -90,6 +112,12 @@ export function gateVerifier(
 			const stat = git(wt, "diff", "--cached", "--shortstat");
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
 			if (!files.length) return { ok: false, retryable: true, detail: "no changes staged: nothing to verify" };
+			if (opts.gate !== undefined) {
+				const run = shell(wt, `${opts.gate} 2>&1`);
+				if (!run.ok) return { ok: false, detail: `gate FAILED (${opts.gate}):\n${tail(run.out)}` };
+				const sha = commit(wt, task, report);
+				return { ok: true, detail: `gate passed (${opts.gate}); committed ${sha} (${stat})\n${tail(run.out, 8)}` };
+			}
 			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
 			if (!tests.length)
 				return {
@@ -107,20 +135,7 @@ export function gateVerifier(
 				`npx vitest run ${projects(tests)} ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit -p component ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`,
 			);
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
-			git(
-				wt,
-				"-c",
-				"commit.gpgsign=false",
-				"commit",
-				"-q",
-				"--no-verify",
-				"--no-gpg-sign",
-				"-m",
-				`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
-			);
-			const sha = git(wt, "rev-parse", "--short", "HEAD");
-			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
-			opts.onCommit?.(task.id, sha);
+			const sha = commit(wt, task, report);
 			return { ok: true, detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}` };
 		},
 	};

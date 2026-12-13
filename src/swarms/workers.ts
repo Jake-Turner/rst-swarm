@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Backend, WorkerFactory, WorkerTool } from "../core/worker-port.ts";
 import { fromPiTool } from "../adapters/tools/worker-tools.ts";
+import { TTECH_ROOT } from "../adapters/ttech/gate.ts";
 
 export function parseBackend(argv: string[], env: Record<string, string | undefined> = process.env) {
 	const args: string[] = [];
@@ -15,6 +16,27 @@ export function parseBackend(argv: string[], env: Record<string, string | undefi
 	}
 	if (backend !== "pi" && backend !== "vibe") throw new Error(`unknown backend "${backend}" (use pi or vibe)`);
 	return { backend: backend as Backend, args };
+}
+
+/**
+ * The build swarm's flags: `--backend pi|vibe`, `--root <path>` (the target repo, default TTech) and
+ * `--gate <cmd>` (run that command in the worktree instead of TTech's gate). Everything else stays positional.
+ */
+export function parseSwarmArgs(argv: string[], env: Record<string, string | undefined> = process.env) {
+	const rest: string[] = [];
+	let root = TTECH_ROOT;
+	let gate: string | undefined;
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i]!;
+		if (a === "--root") root = argv[++i] ?? "";
+		else if (a.startsWith("--root=")) root = a.slice("--root=".length);
+		else if (a === "--gate") gate = argv[++i] ?? "";
+		else if (a.startsWith("--gate=")) gate = a.slice("--gate=".length);
+		else rest.push(a);
+	}
+	if (!root) throw new Error("--root needs a path");
+	if (gate !== undefined && !gate.trim()) throw new Error("--gate needs a command");
+	return { ...parseBackend(rest, env), root, gate };
 }
 
 /** Loads only the chosen backend adapter, so importing this module never pulls in both. */
