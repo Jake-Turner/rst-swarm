@@ -8,7 +8,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { WorkerTool } from "../../core/worker-port.ts";
 
-type Msg = { id?: number | string; method?: string; params?: Record<string, unknown> };
+type Msg = {
+	id?: number | string;
+	method?: string;
+	params?: Record<string, unknown>;
+};
 
 export async function startMcpBridge(tools: () => WorkerTool[]) {
 	const token = randomBytes(24).toString("hex");
@@ -22,7 +26,11 @@ export async function startMcpBridge(tools: () => WorkerTool[]) {
 		if (m.method === "ping") return {};
 		if (m.method === "tools/list")
 			return {
-				tools: tools().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })),
+				tools: tools().map((t) => ({
+					name: t.name,
+					description: t.description,
+					inputSchema: t.parameters,
+				})),
 			};
 		if (m.method === "tools/call") {
 			const tool = tools().find((t) => t.name === m.params?.name);
@@ -31,7 +39,10 @@ export async function startMcpBridge(tools: () => WorkerTool[]) {
 				const text = await tool.execute((m.params?.arguments ?? {}) as Record<string, unknown>);
 				return { content: [{ type: "text", text }], isError: false };
 			} catch (e) {
-				return { content: [{ type: "text", text: `ERROR: ${(e as Error).message}` }], isError: true };
+				return {
+					content: [{ type: "text", text: `ERROR: ${(e as Error).message}` }],
+					isError: true,
+				};
 			}
 		}
 		throw new Error(`method not found: ${m.method}`);

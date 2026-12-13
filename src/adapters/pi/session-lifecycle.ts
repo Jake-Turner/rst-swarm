@@ -13,7 +13,10 @@ export async function bindSessionExtensions(session: AgentSession): Promise<void
 /** Emit `session_shutdown` (extensions flush summaries here), then dispose. */
 export async function closeSession(session: AgentSession): Promise<void> {
 	try {
-		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		await session.extensionRunner.emit({
+			type: "session_shutdown",
+			reason: "quit",
+		});
 	} finally {
 		session.dispose();
 	}

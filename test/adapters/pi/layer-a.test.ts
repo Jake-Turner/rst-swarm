@@ -130,7 +130,10 @@ test("single copy: harness and pi-coding-agent resolve the same pi-ai and pi-age
 });
 
 test("R4: prompt() during a manual compaction throws, and the adapter's wake() retries until it lands", async () => {
-	const a = await createFauxAgent({ name: "r4", settings: { compaction: { keepRecentTokens: 1 } } });
+	const a = await createFauxAgent({
+		name: "r4",
+		settings: { compaction: { keepRecentTokens: 1 } },
+	});
 	try {
 		const seen: string[][] = [];
 		a.script([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
@@ -144,7 +147,9 @@ test("R4: prompt() during a manual compaction throws, and the adapter's wake() r
 		assert.ok(a.session.isCompacting, "should be compacting");
 		await assert.rejects(a.session.prompt("too early"), /compaction/i);
 		const retries: number[] = [];
-		const delivered = new PiAgent("r4", a.session, { onRetry: (n) => retries.push(n) }).wake("wake");
+		const delivered = new PiAgent("r4", a.session, {
+			onRetry: (n) => retries.push(n),
+		}).wake("wake");
 		await tick(80);
 		summary.release();
 		const result = await compaction;

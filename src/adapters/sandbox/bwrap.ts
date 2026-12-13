@@ -36,7 +36,10 @@ function findAgentBrowser(): { root: string; bin: string } | null {
 	return null;
 }
 
-function findPlaywrightChrome(): { cacheDir: string; chromeBin: string } | null {
+function findPlaywrightChrome(): {
+	cacheDir: string;
+	chromeBin: string;
+} | null {
 	const cacheDir = join(homedir(), ".cache", "ms-playwright");
 	if (!existsSync(cacheDir)) return null;
 	const chromes = readdirSync(cacheDir)

@@ -108,7 +108,7 @@ attempts.forEach((a, i) => {
 		eligible: [a.agent],
 		maxAttempts: 4,
 		meta: { spec: a.spec.id },
-		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance}\nSOURCES: ${a.spec.sources.join(", ")}\n\n${gateNote(gate)}`,
+		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance ?? ""}\nSOURCES: ${(a.spec.sources ?? []).join(", ")}\n\n${gateNote(gate)}`,
 	});
 	if (!testers[i]) return;
 	const x = `X${i + 1}`;
@@ -124,7 +124,7 @@ attempts.forEach((a, i) => {
 });
 
 const BUILDER = (s: Spec) =>
-	`You are the BUILDER for task "${s.title}" in ${gate === undefined ? "the TTech/waas repo" : `the repo rooted at ${root}`} (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a test that would fail without your change. Run the relevant ${gate === undefined ? "vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files" : `checks yourself (the harness runs \`${gate}\`)`} before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
+	`You are the BUILDER for task "${s.title}" in ${gate === undefined ? "the TTech/waas repo" : `the repo rooted at ${root}`} (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a test that would fail without your change. Run the relevant ${gate === undefined ? "vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files" : `checks yourself (the harness runs \`${gate}\`)`} before reporting. If your change alters visible UI/HTML, capture desktop (1280x900) and mobile (390x844) screenshots into $EVIDENCE_DIR using \`agent-browser\` so Mission Control can display visual proof. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
 const testerOpening = (s: Spec) =>
 	`You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd).`;
 
@@ -210,11 +210,18 @@ const summary = attempts.map((a, i) => {
 		title: a.spec.title,
 		worktree: a.wt,
 		drift: worktreeDrift(a.wt, verifiedShas.get(a.taskId)),
-		build: { status: b.status, attempts: b.reports.length, verdicts: b.reports.map((r) => r.verdict) },
+		build: {
+			status: b.status,
+			attempts: b.reports.length,
+			verdicts: b.reports.map((r) => r.verdict),
+		},
 		explore: x
 			? {
 					status: x.status,
-					findings: x.reports.map((r) => ({ summary: r.summary, evidence: r.evidence })),
+					findings: x.reports.map((r) => ({
+						summary: r.summary,
+						evidence: r.evidence,
+					})),
 					rst: readRstSummary(testers[i]!),
 				}
 			: undefined,

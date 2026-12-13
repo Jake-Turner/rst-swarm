@@ -37,7 +37,10 @@ export const sandboxedShellFor =
 			return { ok: true, out };
 		} catch (e) {
 			const err = e as { stdout?: string; stderr?: string; message: string };
-			return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
+			return {
+				ok: false,
+				out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message,
+			};
 		}
 	};
 
@@ -45,7 +48,12 @@ export const sandboxedShell: GateShell = sandboxedShellFor();
 
 const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
 
-export type WorktreeDrift = { verifiedSha: string | null; headSha: string; extraCommits: number; dirtyFiles: string[] };
+export type WorktreeDrift = {
+	verifiedSha: string | null;
+	headSha: string;
+	extraCommits: number;
+	dirtyFiles: string[];
+};
 
 /**
  * What changed in a worktree after the gate verified it: commits made later and uncommitted files
@@ -62,7 +70,12 @@ export function worktreeDrift(wt: string, verifiedSha: string | null | undefined
 		.map((l) => l.slice(3).trim())
 		.filter((f) => f.length > 0 && !f.startsWith("tests/probes/"));
 	const extraCommits = verifiedSha ? Number(git(wt, "rev-list", "--count", `${verifiedSha}..HEAD`)) : 0;
-	return { verifiedSha: verifiedSha ?? null, headSha, extraCommits, dirtyFiles };
+	return {
+		verifiedSha: verifiedSha ?? null,
+		headSha,
+		extraCommits,
+		dirtyFiles,
+	};
 }
 
 /** Vitest projects for the changed tests: tests/component/** is the `component` project, everything else `unit` (H-fix-6). */
@@ -80,7 +93,10 @@ export function gateVerifier(
 	trace: TraceSink,
 	worktreeOf: (task: Task) => string,
 	shell: GateShell = sandboxedShell,
-	opts: { onCommit?: (taskId: string, sha: string) => void; gate?: string } = {},
+	opts: {
+		onCommit?: (taskId: string, sha: string) => void;
+		gate?: string;
+	} = {},
 ): Verifier {
 	const commit = (wt: string, task: Task, report: Report) => {
 		git(
@@ -95,7 +111,12 @@ export function gateVerifier(
 			`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
 		);
 		const sha = git(wt, "rev-parse", "--short", "HEAD");
-		trace.write({ kind: "gate_pass", id: task.id, sha, stat: git(wt, "diff", "--cached", "--shortstat") });
+		trace.write({
+			kind: "gate_pass",
+			id: task.id,
+			sha,
+			stat: git(wt, "diff", "--cached", "--shortstat"),
+		});
 		opts.onCommit?.(task.id, sha);
 		return sha;
 	};
@@ -112,12 +133,24 @@ export function gateVerifier(
 			const files = git(wt, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
 			const stat = git(wt, "diff", "--cached", "--shortstat");
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
-			if (!files.length) return { ok: false, retryable: true, detail: "no changes staged: nothing to verify" };
+			if (!files.length)
+				return {
+					ok: false,
+					retryable: true,
+					detail: "no changes staged: nothing to verify",
+				};
 			if (opts.gate !== undefined) {
 				const run = shell(wt, `${opts.gate} 2>&1`);
-				if (!run.ok) return { ok: false, detail: `gate FAILED (${opts.gate}):\n${tail(run.out)}` };
+				if (!run.ok)
+					return {
+						ok: false,
+						detail: `gate FAILED (${opts.gate}):\n${tail(run.out)}`,
+					};
 				const sha = commit(wt, task, report);
-				return { ok: true, detail: `gate passed (${opts.gate}); committed ${sha} (${stat})\n${tail(run.out, 8)}` };
+				return {
+					ok: true,
+					detail: `gate passed (${opts.gate}); committed ${sha} (${stat})\n${tail(run.out, 8)}`,
+				};
 			}
 			const tests = files.filter((f) => /^tests\/.*\.test\.tsx?$/.test(f) && !f.startsWith("tests/probes/"));
 			if (!tests.length)
@@ -127,7 +160,11 @@ export function gateVerifier(
 					detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}`,
 				};
 			const pre = shell(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
-			if (!pre.ok) return { ok: false, detail: `pre-commit gate FAILED:\n${tail(pre.out)}` };
+			if (!pre.ok)
+				return {
+					ok: false,
+					detail: `pre-commit gate FAILED:\n${tail(pre.out)}`,
+				};
 			const lint = shell(wt, "npm run -s lint 2>&1");
 			if (!lint.ok) return { ok: false, detail: `lint FAILED:\n${tail(lint.out)}` };
 			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
@@ -137,7 +174,10 @@ export function gateVerifier(
 			);
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
 			const sha = commit(wt, task, report);
-			return { ok: true, detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}` };
+			return {
+				ok: true,
+				detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}`,
+			};
 		},
 	};
 }
@@ -145,19 +185,13 @@ export function gateVerifier(
 export function makeWorktree(name: string, root = TTECH_ROOT): string {
 	const hasCloneDir = existsSync(`${root}/clone/.git`);
 	const repoDir = hasCloneDir ? `${root}/clone` : root;
-	const wt = hasCloneDir
-		? `${root}/wt/${name}`
-		: `${dirname(TTECH_ROOT)}/wt/${basename(root)}/${name}`;
+	const wt = hasCloneDir ? `${root}/wt/${name}` : `${dirname(TTECH_ROOT)}/wt/${basename(root)}/${name}`;
 	mkdirSync(dirname(wt), { recursive: true });
 	git(repoDir, "worktree", "add", "-q", "-b", name, wt, "HEAD");
 	if (existsSync(`${repoDir}/node_modules`))
 		execFileSync("ln", ["-s", `${repoDir}/node_modules`, `${wt}/node_modules`]);
 	// TTech's astro-check installs a pinned checker at gate time; the sandbox has no network.
 	if (existsSync(`${repoDir}/tools/astro-check/node_modules`))
-		execFileSync("ln", [
-			"-s",
-			`${repoDir}/tools/astro-check/node_modules`,
-			`${wt}/tools/astro-check/node_modules`,
-		]);
+		execFileSync("ln", ["-s", `${repoDir}/tools/astro-check/node_modules`, `${wt}/tools/astro-check/node_modules`]);
 	return wt;
 }

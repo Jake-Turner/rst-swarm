@@ -78,7 +78,12 @@ export async function createLiveAgent(spec: LiveAgentSpec, deps: LiveAgentDeps =
 		});
 		pi.on("tool_call", async (event) => {
 			const input = event.input as Record<string, unknown>;
-			spec.trace.write({ kind: "tool", agent: spec.name, tool: event.toolName, input: summarize(input) });
+			spec.trace.write({
+				kind: "tool",
+				agent: spec.name,
+				tool: event.toolName,
+				input: summarize(input),
+			});
 			const deny = fileTools.includes(event.toolName) ? laneDenial(spec, event.toolName, input) : undefined;
 			return deny ? { block: true, reason: deny } : undefined;
 		});
@@ -106,7 +111,11 @@ export async function createLiveAgent(spec: LiveAgentSpec, deps: LiveAgentDeps =
 				.slice(0, 2000);
 			if (text) spec.trace.write({ kind: "say", agent: spec.name, text });
 			if (e.message.stopReason === "error")
-				spec.trace.write({ kind: "model_error", agent: spec.name, error: e.message.errorMessage });
+				spec.trace.write({
+					kind: "model_error",
+					agent: spec.name,
+					error: e.message.errorMessage,
+				});
 		}
 	});
 	return new PiAgent(spec.name, session);

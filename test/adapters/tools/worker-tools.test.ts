@@ -61,7 +61,11 @@ test("lane tools: writes inside the lane, blocks writes outside and .env reads, 
 	await byName(tools, "write").execute({ path: "a.txt", content: "hi\n" });
 	assert.equal(readFileSync(join(lane, "a.txt"), "utf8"), "hi\n");
 	await assert.rejects(
-		async () => byName(tools, "write").execute({ path: join(root, "escape.txt"), content: "x" }),
+		async () =>
+			byName(tools, "write").execute({
+				path: join(root, "escape.txt"),
+				content: "x",
+			}),
 		/outside your lane/,
 	);
 	assert.equal(existsSync(join(root, "escape.txt")), false);
@@ -108,7 +112,11 @@ test(
 		const tools = traced(spec, [...laneTools(spec), ...rst.tools()], rst.hooks);
 		await byName(tools, "rst_mode").execute({ mode: "T", why: "probe" });
 		await byName(tools, "bash").execute({ command: "echo hello" });
-		await byName(tools, "rst_finding").execute({ problem: "p", example: "e", oracle: "o" });
+		await byName(tools, "rst_finding").execute({
+			problem: "p",
+			example: "e",
+			oracle: "o",
+		});
 		await byName(tools, "rst_end").execute({ narrative: GOOD });
 		const ledger = readFileSync(join(dir, "ledger.jsonl"), "utf8");
 		assert.match(ledger, /"kind":"mode","at":\d+,"mode":"T"/);
@@ -179,13 +187,29 @@ test("hostRst: issue and not-covered text that would trip the sheet lint is refu
 	const tools = traced(spec, [...laneTools(spec), ...rst.tools()], rst.hooks);
 	await byName(tools, "rst_mode").execute({ mode: "T", why: "probe" });
 	assert.match(
-		await byName(tools, "rst_issue").execute({ text: "design note P3 (board.ts)" }),
+		await byName(tools, "rst_issue").execute({
+			text: "design note P3 (board.ts)",
+		}),
 		/^rejected: .*severity-word/,
 	);
-	assert.match(await byName(tools, "rst_not_covered").execute({ text: "line one\nStanding blocker" }), /^rejected/);
-	assert.match(await byName(tools, "rst_issue").execute({ text: "design note `P3` (board.ts)" }), /issue recorded/);
+	assert.match(
+		await byName(tools, "rst_not_covered").execute({
+			text: "line one\nStanding blocker",
+		}),
+		/^rejected/,
+	);
+	assert.match(
+		await byName(tools, "rst_issue").execute({
+			text: "design note `P3` (board.ts)",
+		}),
+		/issue recorded/,
+	);
 	assert.match(await byName(tools, "rst_not_covered").execute({ text: "the pi backend" }), /recorded/);
-	await byName(tools, "rst_finding").execute({ problem: "p", example: "e", oracle: "o" });
+	await byName(tools, "rst_finding").execute({
+		problem: "p",
+		example: "e",
+		oracle: "o",
+	});
 	await byName(tools, "rst_end").execute({ narrative: GOOD });
 	assert.ok(existsSync(join(dir, "closed")), "sheet closed: no refused text reached it");
 	assert.doesNotMatch(readFileSync(join(dir, "issues.md"), "utf8"), /design note P3/);

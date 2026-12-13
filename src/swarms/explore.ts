@@ -91,7 +91,12 @@ if (import.meta.main) {
 				cwd: wt,
 				profile: "build",
 				trace,
-				sandbox: { ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt, evidenceDir },
+				sandbox: {
+					ro: [root],
+					rw: [wt, `${clone}/.git`, `${clone}/node_modules`],
+					cwd: wt,
+					evidenceDir,
+				},
 				readRoots: [wt],
 				writeRoots: [join(wt, "tests/probes")],
 				systemPrompt: `${testerPrompt({ opening: explorerOpening(spec, c), rstDir, roleRules: ["Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings."] })}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
@@ -127,12 +132,21 @@ if (import.meta.main) {
 			worktree: wtOf.get(x.id),
 			explore: {
 				status: x.status,
-				findings: x.reports.map((r) => ({ summary: r.summary, evidence: r.evidence })),
+				findings: x.reports.map((r) => ({
+					summary: r.summary,
+					evidence: r.evidence,
+				})),
 				rst: rstSummary(`tester-${c.id}`),
 			},
 		};
 	});
-	writeOutcome(dir, outcome, { mode: "explore", root, summary, backend: factory.backend, billing: factory.billing });
+	writeOutcome(dir, outcome, {
+		mode: "explore",
+		root,
+		summary,
+		backend: factory.backend,
+		billing: factory.billing,
+	});
 	console.log(
 		JSON.stringify({
 			dir,

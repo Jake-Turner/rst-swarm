@@ -78,7 +78,11 @@ test("makeHarnessWorktree: branches from the given base (an unmerged branch), no
 	const feat = g("rev-parse", "HEAD").trim();
 	const onMain = makeHarnessWorktree("loop/a", { root: d });
 	const onFeat = makeHarnessWorktree("loop/b", { root: d, base: "feat/x" });
-	const head = (wt: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).trim();
+	const head = (wt: string) =>
+		execFileSync("git", ["rev-parse", "HEAD"], {
+			cwd: wt,
+			encoding: "utf8",
+		}).trim();
 	assert.notEqual(head(onMain), feat);
 	assert.equal(head(onFeat), feat);
 	assert.ok(onFeat.startsWith(join(d, "runs", "harness-wt")));

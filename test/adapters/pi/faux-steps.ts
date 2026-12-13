@@ -42,7 +42,11 @@ export function gated(text: string, seen?: string[][]) {
 			opened.then(resolve);
 			signal?.addEventListener("abort", () => resolve(), { once: true });
 		});
-		if (signal?.aborted) return fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "aborted" });
+		if (signal?.aborted)
+			return fauxAssistantMessage("", {
+				stopReason: "aborted",
+				errorMessage: "aborted",
+			});
 		return fauxAssistantMessage(text);
 	};
 	return { step, release, started };

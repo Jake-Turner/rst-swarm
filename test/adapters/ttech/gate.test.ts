@@ -119,7 +119,9 @@ test("ttech gate: a failing gate never calls onCommit", async () => {
 		{ ok: true, out: "" },
 		{ ok: false, out: "boom" },
 	]);
-	await gateVerifier(new MemoryTrace(), () => d, shell, { onCommit: () => called++ }).verify(task, rep);
+	await gateVerifier(new MemoryTrace(), () => d, shell, {
+		onCommit: () => called++,
+	}).verify(task, rep);
 	assert.equal(called, 0);
 });
 
@@ -239,7 +241,11 @@ test("parseExploreSpec: keeps legacy array defaults and accepts a custom target 
 		root: "/tmp/a-lims",
 		about: "the A-LIMS repo",
 		stakeholders: "lab staff",
-		charters: Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, title: "T", charter: "C" })),
+		charters: Array.from({ length: 7 }, (_, i) => ({
+			id: `c${i}`,
+			title: "T",
+			charter: "C",
+		})),
 	});
 	assert.equal(custom.root, "/tmp/a-lims");
 	assert.equal(custom.about, "the A-LIMS repo");

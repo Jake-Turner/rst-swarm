@@ -5,7 +5,12 @@ import { FakeAgent } from "./fake-agent.ts";
 
 agentPortContract("FakeAgent", async () => {
 	const agent = new FakeAgent("fake");
-	return { agent, holdNextRun: () => agent.holdNextRun(), seen: () => agent.seen, dispose: () => agent.dispose() };
+	return {
+		agent,
+		holdNextRun: () => agent.holdNextRun(),
+		seen: () => agent.seen,
+		dispose: () => agent.dispose(),
+	};
 });
 
 // The contract states this for every adapter; this pins FakeAgent's own header, whose stop() once

@@ -40,7 +40,10 @@ export async function createHermeticSession(
 ): Promise<AgentSession> {
 	const cwd = opts.cwd ?? mkdtempSync(join(tmpdir(), `swarm-${opts.name}-`));
 	const agentDir = mkdtempSync(join(tmpdir(), `swarm-agentdir-${opts.name}-`));
-	const settingsManager = SettingsManager.inMemory({ cacheWarming: "off", ...opts.settings } as never);
+	const settingsManager = SettingsManager.inMemory({
+		cacheWarming: "off",
+		...opts.settings,
+	} as never);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
 		agentDir,
@@ -64,7 +67,9 @@ export async function createHermeticSession(
 		settingsManager,
 		resourceLoader,
 		...(opts.tools
-			? { tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)] }
+			? {
+					tools: [...opts.tools, ...(opts.customTools ?? []).map((t) => t.name)],
+				}
 			: { noTools: "builtin" as const }),
 		customTools: opts.customTools ?? [],
 	});

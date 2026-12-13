@@ -145,8 +145,32 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			o.trace.write({ kind: "swarm_end", ...outcome });
 			resolve(outcome);
 		};
+		let wrapUpSent = false;
 		const limits = (): StopReason | undefined => {
-			if (cost() >= o.budgetUsd) return "budget";
+			const spent = cost();
+			if (spent >= o.budgetUsd) return "budget";
+			if (!wrapUpSent && o.budgetUsd > 0 && spent >= o.budgetUsd * 0.75) {
+				wrapUpSent = true;
+				o.trace.write({
+					kind: "budget_warning",
+					pct: 75,
+					costUsd: spent,
+					budgetUsd: o.budgetUsd,
+				});
+				const activeOwners = new Set(
+					o.board
+						.list()
+						.filter((t) => t.status === "claimed" && t.owner)
+						.map((t) => t.owner as string),
+				);
+				for (const name of activeOwners) {
+					o.mailbox.send(
+						"harness",
+						name,
+						"BUDGET WARNING: 75% of session budget is spent. Stop opening new files, save any final $EVIDENCE_DIR screenshot, and call rst_end / report on your next turn.",
+					);
+				}
+			}
 			if (clock.now() - start >= o.deadlineMs) return "deadline";
 			if (done()) return "done";
 			return undefined;

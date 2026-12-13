@@ -90,7 +90,11 @@ test("metrics: refused claims, messages per task and one row per condition", () 
 
 test("markdown: table columns, rounding and the n < 5 line", () => {
 	const rows = summarise([
-		facts("solo", [build("verified")], { costUsd: 0.0134, durationMs: 241_926, reports: 1 }),
+		facts("solo", [build("verified")], {
+			costUsd: 0.0134,
+			durationMs: 241_926,
+			reports: 1,
+		}),
 		facts("swarm", [build("failed")], { costUsd: 0.338 }),
 	]);
 	const md = toMarkdown(rows);

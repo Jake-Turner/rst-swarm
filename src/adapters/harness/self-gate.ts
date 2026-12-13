@@ -23,12 +23,19 @@ export const sandboxedChecks: Checker = (wt) => {
 				{ ro: [HARNESS_ROOT], rw: [wt], cwd: wt },
 				"npm run -s typecheck 2>&1 && npm run -s check 2>&1",
 			),
-			{ encoding: "utf8", timeout: 10 * 60_000, stdio: ["ignore", "pipe", "pipe"] },
+			{
+				encoding: "utf8",
+				timeout: 10 * 60_000,
+				stdio: ["ignore", "pipe", "pipe"],
+			},
 		);
 		return { ok: true, out };
 	} catch (e) {
 		const err = e as { stdout?: string; stderr?: string; message: string };
-		return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message };
+		return {
+			ok: false,
+			out: `${err.stdout ?? ""}${err.stderr ?? ""}` || err.message,
+		};
 	}
 };
 
@@ -50,7 +57,12 @@ export function selfGate(
 			const files = git(wt, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
 			const stat = git(wt, "diff", "--cached", "--shortstat");
 			trace.write({ kind: "gate_start", id: task.id, files, stat });
-			if (!files.length) return { ok: false, retryable: true, detail: "no changes staged: nothing to verify" };
+			if (!files.length)
+				return {
+					ok: false,
+					retryable: true,
+					detail: "no changes staged: nothing to verify",
+				};
 			if (!files.some((f) => /^test\/.*\.test\.ts$/.test(f)))
 				return {
 					ok: false,
@@ -72,7 +84,10 @@ export function selfGate(
 			);
 			const sha = git(wt, "rev-parse", "--short", "HEAD");
 			trace.write({ kind: "gate_pass", id: task.id, sha, stat });
-			return { ok: true, detail: `checks passed; committed ${sha} (${stat})\n${tail(r.out, 8)}` };
+			return {
+				ok: true,
+				detail: `checks passed; committed ${sha} (${stat})\n${tail(r.out, 8)}`,
+			};
 		},
 	};
 }

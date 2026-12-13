@@ -118,7 +118,9 @@ test("rst verifier: re-lints sheet.md itself; a certainty word is refused even t
 });
 
 test("rst verifier: refuses when no ledger command is cited", async () => {
-	const s = session({ ledger: [{ command: "node calc.mjs sum 1 2", error: false }] });
+	const s = session({
+		ledger: [{ command: "node calc.mjs sum 1 2", error: false }],
+	});
 	const { commands, shell } = fakeShell();
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
@@ -129,7 +131,9 @@ test("rst verifier: refuses when no ledger command is cited", async () => {
 
 test("rst verifier: refuses when a replayed command's status differs from the ledger, and records it", async () => {
 	const s = session();
-	const { commands, shell } = fakeShell({ "node calc.mjs avg": { ok: false, out: "Error: boom" } });
+	const { commands, shell } = fakeShell({
+		"node calc.mjs avg": { ok: false, out: "Error: boom" },
+	});
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /did not exit the way they did when you ran them/);
@@ -172,9 +176,15 @@ test("rst verifier: a multi-line probe+run command cited by its run line is repl
 
 test("rst verifier: a cited segment that did not run (command not found) is refused", async () => {
 	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
-	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: false }] });
+	const s = session({
+		sheet: sheetCiting("npx tsx tests/probes/x.ts"),
+		ledger: [{ command, error: false }],
+	});
 	const { commands, shell } = fakeShell({
-		"npx tsx tests/probes/x.ts": { ok: false, out: "sh: 1: npx: command not found" },
+		"npx tsx tests/probes/x.ts": {
+			ok: false,
+			out: "sh: 1: npx: command not found",
+		},
 	});
 	const v = await verifier(s, shell).verify(
 		s.task,
@@ -192,7 +202,9 @@ test("rst verifier: a cited segment that did not run (command not found) is refu
 test("rst verifier: a multi-line ledger command cited in full keeps the ledger status comparison", async () => {
 	const command = `node calc.mjs avg\nnode calc.mjs sum 1 2`;
 	const s = session({ ledger: [{ command, error: true }] });
-	const { commands, shell } = fakeShell({ [command.trim()]: { ok: true, out: "ok" } });
+	const { commands, shell } = fakeShell({
+		[command.trim()]: { ok: true, out: "ok" },
+	});
 	const v = await verifier(s, shell).verify(s.task, report("boom", `ran\n${command}`));
 	assert.equal(v.ok, false, "the whole command succeeded while the ledger recorded a failure");
 	assert.match(v.detail, /did not exit the way they did when you ran them/);
@@ -212,7 +224,9 @@ test("rst verifier: all cited commands match; each runs once, at most maxReplays
 	];
 	const sheet = `${GOOD_SHEET}\n\n## Commands\n${cmds.map((c) => `- \`${c}\``).join("\n")}\n`;
 	const s = session({ sheet, ledger: cmds.map((command) => ({ command })) });
-	const { commands, shell } = fakeShell({ "node -e 'process.exit(3)'": { ok: false, out: "" } });
+	const { commands, shell } = fakeShell({
+		"node -e 'process.exit(3)'": { ok: false, out: "" },
+	});
 	const v = await verifier(s, shell, 3).verify(s.task, report());
 	assert.equal(v.ok, true, v.detail);
 	assert.match(v.detail, /replayed 3 of 5/);
@@ -253,7 +267,9 @@ test("rst verifier: a navigation-only segment (`cd`) is not a citation and does 
 
 test("rst verifier: navigation-only commands yield no candidates at all", async () => {
 	const dir = "/home/esp/projects/harness/wt-tester-1";
-	const s = session({ ledger: [{ command: `cd ${dir}` }, { command: `pushd ${dir}` }, { command: `popd ${dir}` }] });
+	const s = session({
+		ledger: [{ command: `cd ${dir}` }, { command: `pushd ${dir}` }, { command: `popd ${dir}` }],
+	});
 	const { commands, shell } = fakeShell();
 	const v = await verifier(s, shell).verify(
 		s.task,
@@ -273,10 +289,28 @@ test("rst verifier: the fingerprint changes with the report, the sheet or a new 
 	const first = fp();
 	assert.equal(fp(), first);
 	assert.notEqual(v.fingerprint!(s.task, report("other summary")), first);
-	const append = (e: object) => writeFileSync(join(s.rstDir, "ledger.jsonl"), `${JSON.stringify(e)}\n`, { flag: "a" });
-	append({ kind: "tool", at: 50, id: "r1", name: "report", args: {}, mode: "T", error: false });
+	const append = (e: object) =>
+		writeFileSync(join(s.rstDir, "ledger.jsonl"), `${JSON.stringify(e)}\n`, {
+			flag: "a",
+		});
+	append({
+		kind: "tool",
+		at: 50,
+		id: "r1",
+		name: "report",
+		args: {},
+		mode: "T",
+		error: false,
+	});
 	assert.equal(fp(), first, "re-sending the report is not a change");
-	append({ kind: "tool", at: 60, id: "b9", name: "bash", args: { command: "git checkout probe.ts" }, mode: "T" });
+	append({
+		kind: "tool",
+		at: 60,
+		id: "b9",
+		name: "bash",
+		args: { command: "git checkout probe.ts" },
+		mode: "T",
+	});
 	const afterBash = fp();
 	assert.notEqual(afterBash, first, "running a command is a change");
 	writeFileSync(join(s.rstDir, "sheet.md"), `${GOOD_SHEET}\n- more`);
@@ -326,7 +360,9 @@ test("E1.2 rst verifier: a cite in a finding's Example is replayed first; the ve
 	assert.deepEqual(commands, ["node calc.mjs avg", "node a.mjs one", "node a.mjs two"], "the finding's example first");
 	assert.match(v.detail, /not replayed \(2\): node a\.mjs three; node a\.mjs five/);
 
-	const { shell: failing } = fakeShell({ "node a.mjs one": { ok: false, out: "AssertionError" } });
+	const { shell: failing } = fakeShell({
+		"node a.mjs one": { ok: false, out: "AssertionError" },
+	});
 	const refused = await verifier(s, failing, 3).verify(s.task, report());
 	assert.equal(refused.ok, false);
 	assert.match(refused.detail, /not replayed \(2\)/, "a refusal discloses the skipped cites too");
@@ -334,8 +370,16 @@ test("E1.2 rst verifier: a cite in a finding's Example is replayed first; the ve
 
 test("E1.3 rst verifier: a cited segment that fails on replay (not not-found) is refused when the whole command passed", async () => {
 	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
-	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: false }] });
-	const { shell } = fakeShell({ "npx tsx tests/probes/x.ts": { ok: false, out: "AssertionError: expected 1" } });
+	const s = session({
+		sheet: sheetCiting("npx tsx tests/probes/x.ts"),
+		ledger: [{ command, error: false }],
+	});
+	const { shell } = fakeShell({
+		"npx tsx tests/probes/x.ts": {
+			ok: false,
+			out: "AssertionError: expected 1",
+		},
+	});
 	const v = await verifier(s, shell).verify(s.task, report());
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /AssertionError/);
@@ -344,8 +388,13 @@ test("E1.3 rst verifier: a cited segment that fails on replay (not not-found) is
 
 test("E1.3 rst verifier: a failing segment of a failed whole command is accepted; red→green is disclosed", async () => {
 	const command = `printf 'x' > tests/probes/x.ts\nnpx tsx tests/probes/x.ts`;
-	const s = session({ sheet: sheetCiting("npx tsx tests/probes/x.ts"), ledger: [{ command, error: true }] });
-	const red = fakeShell({ "npx tsx tests/probes/x.ts": { ok: false, out: "AssertionError" } });
+	const s = session({
+		sheet: sheetCiting("npx tsx tests/probes/x.ts"),
+		ledger: [{ command, error: true }],
+	});
+	const red = fakeShell({
+		"npx tsx tests/probes/x.ts": { ok: false, out: "AssertionError" },
+	});
 	const stillRed = await verifier(s, red.shell).verify(s.task, report());
 	assert.equal(stillRed.ok, true, stillRed.detail);
 

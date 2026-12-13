@@ -66,7 +66,11 @@ export class PiAgent implements AgentPort {
 
 	usage(): AgentUsage {
 		const s = this.session.getSessionStats();
-		return { inputTokens: s.tokens.input, outputTokens: s.tokens.output, costUsd: s.cost };
+		return {
+			inputTokens: s.tokens.input,
+			outputTokens: s.tokens.output,
+			costUsd: s.cost,
+		};
 	}
 
 	/** Emit session_shutdown, then dispose. Await this when an extension must write its summary. */

@@ -112,11 +112,17 @@ export class VibeAcpAgent implements CloseableAgentPort {
 	async open(mcpServers: object[]): Promise<void> {
 		await this.acp.request("initialize", {
 			protocolVersion: 1,
-			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+			clientCapabilities: {
+				fs: { readTextFile: false, writeTextFile: false },
+				terminal: false,
+			},
 		});
 		this.sessionId = (await this.acp.request("session/new", { cwd: this.spec.cwd, mcpServers })).sessionId;
 		// Every vibe tool defaults to "ask". Safe to auto-approve: enabled_tools leaves only the harness's tools.
-		await this.acp.request("session/set_mode", { sessionId: this.sessionId, modeId: "auto-approve" });
+		await this.acp.request("session/set_mode", {
+			sessionId: this.sessionId,
+			modeId: "auto-approve",
+		});
 	}
 
 	isBusy(): boolean {
@@ -160,7 +166,12 @@ export class VibeAcpAgent implements CloseableAgentPort {
 			});
 		this.primed = true;
 		const r = await this.watched(this.acp.request("session/prompt", { sessionId: this.sessionId, prompt }));
-		if (this.said) this.spec.trace.write({ kind: "say", agent: this.name, text: this.said.slice(0, 2000) });
+		if (this.said)
+			this.spec.trace.write({
+				kind: "say",
+				agent: this.name,
+				text: this.said.slice(0, 2000),
+			});
 		const input = r.usage?.input_tokens ?? r.usage?.inputTokens ?? r._meta?.promptTokens;
 		const output = r.usage?.output_tokens ?? r.usage?.outputTokens ?? r._meta?.completionTokens;
 		if (typeof input === "number" && typeof output === "number") {
@@ -192,7 +203,11 @@ export class VibeAcpAgent implements CloseableAgentPort {
 					}
 					if (this.pulse.running > 0 || now - this.pulse.last < this.dog.idleMs) return;
 					cancelledAt = now;
-					this.spec.trace.write({ kind: "idle_cancel", agent: this.name, idleMs: this.dog.idleMs });
+					this.spec.trace.write({
+						kind: "idle_cancel",
+						agent: this.name,
+						idleMs: this.dog.idleMs,
+					});
 					this.acp.notify("session/cancel", { sessionId: this.sessionId });
 				},
 				Math.min(1000, Math.max(10, this.dog.idleMs >> 2)),
@@ -210,17 +225,33 @@ export class VibeAcpAgent implements CloseableAgentPort {
 		if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.said += u.content.text;
 		const m = u.sessionUpdate === "usage_update" ? u._meta : undefined;
 		if (typeof m?.promptTokens === "number" && typeof m.completionTokens === "number")
-			this.live = { input: m.promptTokens, output: m.completionTokens, cached: m.cachedTokens ?? 0 };
+			this.live = {
+				input: m.promptTokens,
+				output: m.completionTokens,
+				cached: m.cachedTokens ?? 0,
+			};
 		if (u.sessionUpdate === "tool_call")
-			this.spec.trace.write({ kind: "acp_tool_call", agent: this.name, title: u.title, toolKind: u.kind });
+			this.spec.trace.write({
+				kind: "acp_tool_call",
+				agent: this.name,
+				title: u.title,
+				toolKind: u.kind,
+			});
 	}
 
 	private onRequest(method: string, p: Params): unknown {
 		if (method !== "session/request_permission") throw new Error(`unsupported: ${method}`);
 		// The harness tools never need vibe's permission; anything asking is a native host tool.
-		this.spec.trace.write({ kind: "blocked", agent: this.name, tool: p.toolCall?.title, reason: "native tool" });
+		this.spec.trace.write({
+			kind: "blocked",
+			agent: this.name,
+			tool: p.toolCall?.title,
+			reason: "native tool",
+		});
 		const reject = (p.options ?? []).find((o: Params) => String(o.kind).startsWith("reject"));
-		return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
+		return {
+			outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" },
+		};
 	}
 
 	async stop(): Promise<{ discarded: string[] }> {
@@ -251,7 +282,11 @@ export class VibeAcpAgent implements CloseableAgentPort {
 			Math.max(t.output, l.output),
 			Math.max(t.cached, l.cached),
 		];
-		return { inputTokens: input, outputTokens: output, costUsd: estimateDeepSeekFlashUsd(input, output, cached) };
+		return {
+			inputTokens: input,
+			outputTokens: output,
+			costUsd: estimateDeepSeekFlashUsd(input, output, cached),
+		};
 	}
 
 	close(): Promise<void> {
@@ -268,7 +303,10 @@ export class VibeAcpAgent implements CloseableAgentPort {
 export function createVibeWorkerFactory(
 	opts: { root: string; command?: string; args?: string[] } & Partial<Watchdog>,
 ): WorkerFactory {
-	const dog: Watchdog = { idleMs: opts.idleMs ?? WATCHDOG.idleMs, graceMs: opts.graceMs ?? WATCHDOG.graceMs };
+	const dog: Watchdog = {
+		idleMs: opts.idleMs ?? WATCHDOG.idleMs,
+		graceMs: opts.graceMs ?? WATCHDOG.graceMs,
+	};
 	return {
 		backend: "vibe",
 		billing: "vibe-subscription",
@@ -298,7 +336,10 @@ export function createVibeWorkerFactory(
 				pulse,
 				dog,
 			);
-			const headers = Object.entries(bridge.headers).map(([name, value]) => ({ name, value }));
+			const headers = Object.entries(bridge.headers).map(([name, value]) => ({
+				name,
+				value,
+			}));
 			await agent.open([{ type: "http", name: "swarm", url: bridge.url, headers }]).catch(async (e) => {
 				await agent.close();
 				throw e;

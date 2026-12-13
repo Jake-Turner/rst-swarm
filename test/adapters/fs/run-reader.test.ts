@@ -24,7 +24,10 @@ const outcome = {
 		{
 			spec: "B1spec",
 			build: { status: "verified", attempts: 1, verdicts: [{ ok: true }] },
-			explore: { status: "failed", findings: [{ summary: "s" }, { summary: "s" }] },
+			explore: {
+				status: "failed",
+				findings: [{ summary: "s" }, { summary: "s" }],
+			},
 		},
 		{ spec: "B2spec", build: { status: "failed", attempts: 3 } },
 	],
@@ -63,9 +66,24 @@ test("run-reader: counts messages, reports and refused claims from the trace", (
 			tool: "claim",
 			out: "ERROR: you have 2 unread messages; read them before claiming",
 		},
-		{ kind: "tool_result", agent: "a", tool: "claim", out: "claimed B1\n\nSPEC: ..." },
-		{ kind: "tool_result", agent: "b", tool: "report", out: "ERROR: task B2 is not claimed by you" },
-		{ kind: "tool_result", agent: "b", tool: "claim", out: "task B1 is not open" },
+		{
+			kind: "tool_result",
+			agent: "a",
+			tool: "claim",
+			out: "claimed B1\n\nSPEC: ...",
+		},
+		{
+			kind: "tool_result",
+			agent: "b",
+			tool: "report",
+			out: "ERROR: task B2 is not claimed by you",
+		},
+		{
+			kind: "tool_result",
+			agent: "b",
+			tool: "claim",
+			out: "task B1 is not open",
+		},
 	];
 	const facts = readRunFacts(runDir(outcome, events), "swarm");
 	assert.equal(facts.messages, 2);

@@ -72,9 +72,22 @@ export class Board {
 
 	create(t: Partial<Task> & Pick<Task, "id" | "kind" | "title" | "spec">): Task {
 		if (this.tasks.has(t.id)) throw new Error(`task ${t.id} exists`);
-		const task: Task = { status: "open", eligible: [], after: [], reports: [], maxAttempts: 3, meta: {}, ...t };
+		const task: Task = {
+			status: "open",
+			eligible: [],
+			after: [],
+			reports: [],
+			maxAttempts: 3,
+			meta: {},
+			...t,
+		};
 		this.tasks.set(task.id, task);
-		this.trace.write({ kind: "task_created", id: task.id, taskKind: task.kind, title: task.title });
+		this.trace.write({
+			kind: "task_created",
+			id: task.id,
+			taskKind: task.kind,
+			title: task.title,
+		});
 		this.changed();
 		return task;
 	}

@@ -86,7 +86,10 @@ test("gateVerifier(--gate): runs only the custom command and commits without TTe
 test("gateVerifier(--gate): a non-zero custom gate fails the verdict and never commits", async () => {
 	const { d, g } = repo();
 	writeFileSync(join(d, "app.py"), "print('hello')\n");
-	const { shell } = fakeShell({ ok: false, out: "1 failed\nFAILED tests/test_app.py::test_x" });
+	const { shell } = fakeShell({
+		ok: false,
+		out: "1 failed\nFAILED tests/test_app.py::test_x",
+	});
 	let commits = 0;
 	const v = await gateVerifier(new MemoryTrace(), () => d, shell, {
 		gate: "python -m pytest -q",
@@ -103,7 +106,9 @@ test("gateVerifier(--gate): a non-zero custom gate fails the verdict and never c
 test("gateVerifier(--gate): still refuses an empty diff without running the command", async () => {
 	const { d } = repo();
 	const { commands, shell } = fakeShell();
-	const v = await gateVerifier(new MemoryTrace(), () => d, shell, { gate: "pytest" }).verify(task, rep);
+	const v = await gateVerifier(new MemoryTrace(), () => d, shell, {
+		gate: "pytest",
+	}).verify(task, rep);
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /no changes/);
 	assert.deepEqual(commands, []);

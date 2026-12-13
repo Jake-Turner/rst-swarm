@@ -20,7 +20,10 @@ export function sheetLineProblem(text: string): string | undefined {
 // rst_issue / rst_not_covered text is append-only and rst_end lints it into the sheet, so a tripping word
 // locked the sheet for good (self-test run 11-12-16). Refuse it at record time, as rst_finding does.
 const GUARDED = new Set(["rst_issue", "rst_not_covered"]);
-type Tool = { name: string; execute: (id: string, p: { text?: unknown }, ...rest: unknown[]) => unknown };
+type Tool = {
+	name: string;
+	execute: (id: string, p: { text?: unknown }, ...rest: unknown[]) => unknown;
+};
 
 export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}): (pi: ExtensionAPI) => void {
 	const make = vendorRstTester(opts);

@@ -10,7 +10,11 @@ import { startMcpBridge } from "../../../src/adapters/vibe/mcp-bridge.ts";
 const echo: WorkerTool = {
 	name: "echo",
 	description: "Echo the text back.",
-	parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+	parameters: {
+		type: "object",
+		properties: { text: { type: "string" } },
+		required: ["text"],
+	},
 	execute: (args) => `echo:${String(args.text)}`,
 };
 const boom: WorkerTool = {
@@ -62,7 +66,10 @@ test("mcp bridge: refuses a request without the session token", async () => {
 		await assert.rejects(connect(bridge.url, {}));
 		const res = await fetch(bridge.url, {
 			method: "POST",
-			headers: { "content-type": "application/json", authorization: "Bearer wrong" },
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer wrong",
+			},
 			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
 		});
 		assert.equal(res.status, 401);

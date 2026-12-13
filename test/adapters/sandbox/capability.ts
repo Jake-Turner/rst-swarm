@@ -12,7 +12,10 @@ import { sandboxCommand } from "../../../src/adapters/sandbox/bwrap.ts";
 function probe(): string | false {
 	const dir = mkdtempSync(join(tmpdir(), "cap-"));
 	try {
-		execSync(sandboxCommand({ rw: [dir], cwd: dir }, "true"), { stdio: "ignore", timeout: 10_000 });
+		execSync(sandboxCommand({ rw: [dir], cwd: dir }, "true"), {
+			stdio: "ignore",
+			timeout: 10_000,
+		});
 		return false;
 	} catch {
 		return "needs bwrap, which cannot start here (nested inside another sandbox?)";

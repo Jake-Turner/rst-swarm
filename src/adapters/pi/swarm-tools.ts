@@ -4,7 +4,10 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import type { Board } from "../../core/board.ts";
 import type { Mailbox } from "../../core/mailbox.ts";
 
-const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+const ok = (text: string) => ({
+	content: [{ type: "text" as const, text }],
+	details: {},
+});
 const guard = async (fn: () => Promise<string> | string) => {
 	try {
 		return ok(await fn());
@@ -19,7 +22,11 @@ export function mailTools(me: string, mailbox: Mailbox, peers: string[]): ToolDe
 			name: "message",
 			label: "Message",
 			description: `Send a message to a teammate (${peers.join(", ")}) or "all". Keep it short and specific.`,
-			parameters: Type.Object({ to: Type.String(), text: Type.String(), re: Type.Optional(Type.Number()) }),
+			parameters: Type.Object({
+				to: Type.String(),
+				text: Type.String(),
+				re: Type.Optional(Type.Number()),
+			}),
 			execute: async (_id, p) =>
 				guard(
 					() =>

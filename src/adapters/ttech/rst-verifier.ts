@@ -147,7 +147,11 @@ export function rstVerifier(opts: {
 				};
 			const sheetPath = join(dir, "sheet.md");
 			if (!existsSync(sheetPath))
-				return { ok: false, retryable: true, detail: `no sheet.md in ${dir}: finish with rst_end` };
+				return {
+					ok: false,
+					retryable: true,
+					detail: `no sheet.md in ${dir}: finish with rst_end`,
+				};
 			const unpinned = sheetPinProblem(dir);
 			if (unpinned) return { ok: false, retryable: true, detail: unpinned };
 			const sheet = readFileSync(sheetPath, "utf8");
@@ -168,13 +172,21 @@ export function rstVerifier(opts: {
 				};
 
 			const texts = [sheet, report.summary, report.evidence];
-			const cited: Array<{ command: string; whole: boolean; originalError: boolean }> = [];
+			const cited: Array<{
+				command: string;
+				whole: boolean;
+				originalError: boolean;
+			}> = [];
 			for (const entry of ledgerBash(join(dir, "ledger.jsonl"))) {
 				const wholeCmd = entry.command.trim();
 				for (const seg of commandSegments(entry.command)) {
 					if (cited.some((c) => c.command === seg)) continue;
 					if (!texts.some((t) => t.includes(seg))) continue;
-					cited.push({ command: seg, whole: seg === wholeCmd, originalError: entry.error });
+					cited.push({
+						command: seg,
+						whole: seg === wholeCmd,
+						originalError: entry.error,
+					});
 				}
 			}
 			if (!cited.length)

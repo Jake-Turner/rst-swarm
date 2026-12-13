@@ -64,7 +64,12 @@ export function readRunFacts(runDir: string, condition: string): RunFacts {
 		for (const s of summary) {
 			const id = s.spec ?? "?";
 			if (s.build)
-				tasks.push({ id, kind: "build", status: s.build.status ?? "open", attempts: s.build.attempts ?? 0 });
+				tasks.push({
+					id,
+					kind: "build",
+					status: s.build.status ?? "open",
+					attempts: s.build.attempts ?? 0,
+				});
 			if (s.explore)
 				tasks.push({
 					id,

@@ -56,7 +56,14 @@ export function laneDenial(spec: Spec, tool: string, input: Record<string, unkno
 		: /^\.env/.test(basename(abs))
 			? "secrets files are off-limits"
 			: undefined;
-	if (deny) spec.trace.write({ kind: "blocked", agent: spec.name, tool, path: abs, reason: deny });
+	if (deny)
+		spec.trace.write({
+			kind: "blocked",
+			agent: spec.name,
+			tool,
+			path: abs,
+			reason: deny,
+		});
 	return deny;
 }
 
@@ -106,7 +113,14 @@ export function laneTools(spec: Spec): WorkerTool[] {
 			},
 		};
 	});
-	return [...files, fromPiTool(createBashTool(spec.cwd, { spawnHook: sandboxHook(spec.sandbox) }) as never)];
+	return [
+		...files,
+		fromPiTool(
+			createBashTool(spec.cwd, {
+				spawnHook: sandboxHook(spec.sandbox),
+			}) as never,
+		),
+	];
 }
 
 export interface ToolHooks {
@@ -136,7 +150,12 @@ export function traced(spec: Pick<Spec, "name" | "trace">, tools: WorkerTool[], 
 		...t,
 		execute: async (args, signal) => {
 			const id = nextId(spec.name);
-			spec.trace.write({ kind: "tool", agent: spec.name, tool: t.name, input: summarize(args) });
+			spec.trace.write({
+				kind: "tool",
+				agent: spec.name,
+				tool: t.name,
+				input: summarize(args),
+			});
 			await hooks?.start(id, t.name, args);
 			let out = "";
 			let isError = true;

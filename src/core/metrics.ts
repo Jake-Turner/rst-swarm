@@ -13,7 +13,12 @@ export interface RunFacts {
 	costUsd: number;
 	durationMs: number;
 	reason: string;
-	tasks: { id: string; kind: "build" | "explore"; status: string; attempts: number }[];
+	tasks: {
+		id: string;
+		kind: "build" | "explore";
+		status: string;
+		attempts: number;
+	}[];
 	messages: number;
 	reports: number;
 	rejectedReports: number;

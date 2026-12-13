@@ -4,12 +4,21 @@ import { test } from "node:test";
 import { parseBackend, workerFactory } from "../../src/swarms/workers.ts";
 
 test("parseBackend: defaults to pi and leaves positional args alone", () => {
-	assert.deepEqual(parseBackend(["a.json", "0.5", "3"], {}), { backend: "pi", args: ["a.json", "0.5", "3"] });
+	assert.deepEqual(parseBackend(["a.json", "0.5", "3"], {}), {
+		backend: "pi",
+		args: ["a.json", "0.5", "3"],
+	});
 });
 
 test("parseBackend: --backend <name> and --backend=<name> are stripped wherever they appear", () => {
-	assert.deepEqual(parseBackend(["--backend", "vibe", "a.json", "1"], {}), { backend: "vibe", args: ["a.json", "1"] });
-	assert.deepEqual(parseBackend(["a.json", "--backend=pi", "1"], {}), { backend: "pi", args: ["a.json", "1"] });
+	assert.deepEqual(parseBackend(["--backend", "vibe", "a.json", "1"], {}), {
+		backend: "vibe",
+		args: ["a.json", "1"],
+	});
+	assert.deepEqual(parseBackend(["a.json", "--backend=pi", "1"], {}), {
+		backend: "pi",
+		args: ["a.json", "1"],
+	});
 });
 
 test("parseBackend: HARNESS_BACKEND applies unless the flag overrides it", () => {

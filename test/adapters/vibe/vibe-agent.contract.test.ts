@@ -76,7 +76,10 @@ agentPortContract("VibeAcpAgent (fake ACP)", async () => {
 		agent,
 		holdNextRun() {
 			writeFileSync(join(fake, "hold"), "");
-			return { started: waitFile(join(fake, "started")), release: () => writeFileSync(join(fake, "release"), "") };
+			return {
+				started: waitFile(join(fake, "started")),
+				release: () => writeFileSync(join(fake, "release"), ""),
+			};
 		},
 		seen: () => lines(join(fake, "seen.jsonl")),
 		dispose: () => agent.dispose(),
@@ -122,7 +125,9 @@ test("vibe agent: every permission request is refused, even one titled like a ha
 	try {
 		await agent.wake("ASKPERM");
 		const [answer] = lines(join(fake, "results.jsonl"));
-		assert.deepEqual(answer, { outcome: { outcome: "selected", optionId: "deny" } });
+		assert.deepEqual(answer, {
+			outcome: { outcome: "selected", optionId: "deny" },
+		});
 		assert.ok(trace.events.some((e) => e.kind === "blocked" && e.tool === "swarm_bash"));
 	} finally {
 		await agent.close();
@@ -142,7 +147,9 @@ test(
 			await agent.wake(
 				[
 					call("rst_mode", { mode: "T", why: "probe" }),
-					call("bash", { command: 'echo "home=$HOME key=${MISTRAL_API_KEY:-none}"' }),
+					call("bash", {
+						command: 'echo "home=$HOME key=${MISTRAL_API_KEY:-none}"',
+					}),
 					call("write", { path: join(root, "escape.txt"), content: "x" }),
 					call("rst_finding", { problem: "p", example: "e", oracle: "o" }),
 					call("rst_end", { narrative: GOOD }),
@@ -219,9 +226,22 @@ test("vibe swarm: the budget cap ends the run mid-turn, not when the turn ends",
 
 test("vibe agent: new mail is announced mid-turn in the next tool result, once per change", async () => {
 	let unread = 0;
-	const deliver: WorkerTool = { name: "deliver", description: "", parameters: {}, execute: () => `n=${++unread}` };
-	const clear: WorkerTool = { name: "clear", description: "", parameters: {}, execute: () => `n=${(unread = 0)}` };
-	const { fake, agent } = await start({ swarmTools: [deliver, clear], unread: () => unread });
+	const deliver: WorkerTool = {
+		name: "deliver",
+		description: "",
+		parameters: {},
+		execute: () => `n=${++unread}`,
+	};
+	const clear: WorkerTool = {
+		name: "clear",
+		description: "",
+		parameters: {},
+		execute: () => `n=${(unread = 0)}`,
+	};
+	const { fake, agent } = await start({
+		swarmTools: [deliver, clear],
+		unread: () => unread,
+	});
 	const call = (tool: string) => `CALL ${tool} {}`;
 	await agent.wake(["ls", "deliver", "ls", "deliver", "clear", "deliver"].map(call).join("\n"));
 	const texts = lines(join(fake, "results.jsonl")).map((r) => r.content[0].text as string);
@@ -271,7 +291,11 @@ test("vibe agent: a tool still running is activity, not idleness", async () => {
 			return "slept";
 		},
 	};
-	const { agent, trace } = await start({ idleMs: 150, graceMs: 100, swarmTools: [slow] });
+	const { agent, trace } = await start({
+		idleMs: 150,
+		graceMs: 100,
+		swarmTools: [slow],
+	});
 	assert.equal(await agent.wake("CALL slow {}"), "ran");
 	assert.ok(!trace.events.some((e) => e.kind === "idle_cancel"));
 	agent.dispose();

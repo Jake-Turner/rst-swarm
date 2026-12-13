@@ -37,7 +37,14 @@ export class Mailbox {
 		for (const t of targets)
 			if (!this.inbox.has(t)) throw new Error(`unknown recipient "${t}". Known: ${this.names.join(", ")}, all`);
 		const sent = targets.map((t) => {
-			const m: Message = { id: this.nextId++, from, to: t, text, re, at: this.now() };
+			const m: Message = {
+				id: this.nextId++,
+				from,
+				to: t,
+				text,
+				re,
+				at: this.now(),
+			};
 			this.inbox.get(t)!.push(m);
 			this.trace.write({ kind: "message", id: m.id, from, to: t, re, text });
 			return m;
@@ -53,7 +60,12 @@ export class Mailbox {
 	read(name: string, max = 16): Message[] {
 		const box = this.inbox.get(name) ?? [];
 		const taken = box.splice(0, max);
-		this.trace.write({ kind: "read", by: name, ids: taken.map((m) => m.id), left: box.length });
+		this.trace.write({
+			kind: "read",
+			by: name,
+			ids: taken.map((m) => m.id),
+			left: box.length,
+		});
 		return taken;
 	}
 

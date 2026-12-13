@@ -28,7 +28,11 @@ function rig(names: string[]) {
 	const verdicts: boolean[] = [];
 	const board = new Board(
 		trace,
-		{ build: { verify: async () => ({ ok: verdicts.shift() ?? true, detail: "gate" }) } },
+		{
+			build: {
+				verify: async () => ({ ok: verdicts.shift() ?? true, detail: "gate" }),
+			},
+		},
 		(n) => mailbox.unread(n),
 	);
 	const agents = names.map((n) => new ScriptedAgent(n));
@@ -106,7 +110,11 @@ test("board and mailbox stamp reports and messages with the injected clock", asy
 	board.claim("T", "w");
 	clock.advance(42);
 	assert.equal(mailbox.send("w", "w", "x")[0].at, 42);
-	const report = await board.report("T", "w", { status: "done", summary: "s", evidence: "e" });
+	const report = await board.report("T", "w", {
+		status: "done",
+		summary: "s",
+		evidence: "e",
+	});
 	assert.equal(report.at, 42);
 });
 
@@ -131,23 +139,41 @@ test("board: claim is refused with unread mail, atomic, and a done report is onl
 	board.claim("T1", "w1");
 	assert.throws(() => board.claim("T1", "w2"), /not claimable/);
 	verdicts.push(false);
-	const r1 = await board.report("T1", "w1", { status: "done", summary: "did it", evidence: "trust me" });
+	const r1 = await board.report("T1", "w1", {
+		status: "done",
+		summary: "did it",
+		evidence: "trust me",
+	});
 	assert.equal(r1.verdict?.ok, false);
 	assert.equal(board.get("T1")!.status, "claimed", "a failed verdict keeps the task with its owner");
-	await board.report("T1", "w1", { status: "done", summary: "fixed", evidence: "tests" });
+	await board.report("T1", "w1", {
+		status: "done",
+		summary: "fixed",
+		evidence: "tests",
+	});
 	assert.equal(board.get("T1")!.status, "verified");
 });
 
 test("board: a kind with no verifier is UNSUPPORTED, and dependencies gate claims", async () => {
 	const { board } = rig(["w1"]);
-	board.create({ id: "A", kind: "mystery", title: "a", spec: "s", maxAttempts: 1 });
+	board.create({
+		id: "A",
+		kind: "mystery",
+		title: "a",
+		spec: "s",
+		maxAttempts: 1,
+	});
 	board.create({ id: "B", kind: "build", title: "b", spec: "s", after: ["A"] });
 	assert.deepEqual(
 		board.claimable("w1").map((t: Task) => t.id),
 		["A"],
 	);
 	board.claim("A", "w1");
-	const r = await board.report("A", "w1", { status: "done", summary: "", evidence: "" });
+	const r = await board.report("A", "w1", {
+		status: "done",
+		summary: "",
+		evidence: "",
+	});
 	assert.match(r.verdict!.detail, /UNSUPPORTED/);
 	assert.equal(board.get("A")!.status, "failed");
 	assert.ok(board.allSettled(), "B can never run, so the board is settled");
@@ -156,7 +182,13 @@ test("board: a kind with no verifier is UNSUPPORTED, and dependencies gate claim
 test("swarm: builder claims and reports, tester is woken by mail, run ends done", async () => {
 	const { board, mailbox, trace, agents } = rig(["builder", "tester"]);
 	const [builder, tester] = agents;
-	board.create({ id: "T1", kind: "build", title: "x", spec: "s", eligible: ["builder"] });
+	board.create({
+		id: "T1",
+		kind: "build",
+		title: "x",
+		spec: "s",
+		eligible: ["builder"],
+	});
 	builder.act = async () => {
 		if (mailbox.unread("builder")) mailbox.read("builder");
 		const t = board.get("T1")!;
@@ -176,7 +208,11 @@ test("swarm: builder claims and reports, tester is woken by mail, run ends done"
 		await orig(text);
 		if (!reported && trace.events.some((e) => e.kind === "message" && e.from === "tester")) {
 			reported = true;
-			await board.report("T1", "builder", { status: "done", summary: "ok", evidence: "gate" });
+			await board.report("T1", "builder", {
+				status: "done",
+				summary: "ok",
+				evidence: "gate",
+			});
 		}
 	})(builder.act);
 	const out = await runSwarm({
@@ -259,14 +295,26 @@ test("swarm: a retryable verdict reads REFUSED (no attempt used), not FAILED", a
 	const mailbox = new Mailbox(["w"], trace);
 	const board = new Board(
 		trace,
-		{ build: { verify: async () => ({ ok: false, retryable: true, detail: "no closed session" }) } },
+		{
+			build: {
+				verify: async () => ({
+					ok: false,
+					retryable: true,
+					detail: "no closed session",
+				}),
+			},
+		},
 		(n) => mailbox.unread(n),
 	);
 	const agent = new ScriptedAgent("w");
 	agent.act = async () => {
 		if (board.get("T")!.status !== "open") return;
 		board.claim("T", "w");
-		await board.report("T", "w", { status: "done", summary: "ok", evidence: "gate" });
+		await board.report("T", "w", {
+			status: "done",
+			summary: "ok",
+			evidence: "gate",
+		});
 	};
 	board.create({ id: "T", kind: "build", title: "t", spec: "s" });
 	await runSwarm({
@@ -316,7 +364,11 @@ test("swarm: settling after a verified report ends the run done between ticks (t
 	w.act = async () => {
 		if (board.get("T")!.status !== "open") return;
 		board.claim("T", "w");
-		await board.report("T", "w", { status: "done", summary: "ok", evidence: "gate" });
+		await board.report("T", "w", {
+			status: "done",
+			summary: "ok",
+			evidence: "gate",
+		});
 	};
 	const t0 = Date.now();
 	const out = await runSwarm({
@@ -340,13 +392,23 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 test("swarm: outcome names a task left unattempted behind a failed dependency", async () => {
 	const { board, mailbox, trace, agents, verdicts } = rig(["w"]);
 	const [w] = agents;
-	board.create({ id: "A", kind: "build", title: "a", spec: "s", maxAttempts: 1 });
+	board.create({
+		id: "A",
+		kind: "build",
+		title: "a",
+		spec: "s",
+		maxAttempts: 1,
+	});
 	board.create({ id: "B", kind: "build", title: "b", spec: "s", after: ["A"] });
 	verdicts.push(false);
 	w.act = async () => {
 		if (board.get("A")!.status !== "open") return;
 		board.claim("A", "w");
-		await board.report("A", "w", { status: "done", summary: "tried", evidence: "gate" });
+		await board.report("A", "w", {
+			status: "done",
+			summary: "tried",
+			evidence: "gate",
+		});
 	};
 	const out = await runSwarm({
 		agents,
@@ -390,12 +452,22 @@ test("swarm: outcome names a task claimed but never reported", async () => {
 test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fix was lost)", async () => {
 	const { board, mailbox, trace, agents } = rig(["builder", "tester"]);
 	const [builder, tester] = agents;
-	board.create({ id: "T1", kind: "build", title: "x", spec: "s", eligible: ["builder"] });
+	board.create({
+		id: "T1",
+		kind: "build",
+		title: "x",
+		spec: "s",
+		eligible: ["builder"],
+	});
 	let fixCommitted = false;
 	builder.act = async () => {
 		if (board.get("T1")!.status === "open") {
 			board.claim("T1", "builder");
-			await board.report("T1", "builder", { status: "done", summary: "ok", evidence: "gate" });
+			await board.report("T1", "builder", {
+				status: "done",
+				summary: "ok",
+				evidence: "gate",
+			});
 			mailbox.send("builder", "tester", "T1 verified, please test");
 			return;
 		}
@@ -426,19 +498,41 @@ test("swarm: 'done' waits for an agent still mid-turn (H-fix-1: a post-verify fi
 
 test("board: the owner of a verified task can report a follow-up fix; it is re-verified and the task stays verified (H-fix-1b)", async () => {
 	const { board, verdicts } = rig(["builder", "other"]);
-	board.create({ id: "T1", kind: "build", title: "x", spec: "s", eligible: ["builder"] });
+	board.create({
+		id: "T1",
+		kind: "build",
+		title: "x",
+		spec: "s",
+		eligible: ["builder"],
+	});
 	board.claim("T1", "builder");
-	await board.report("T1", "builder", { status: "done", summary: "first", evidence: "gate" });
+	await board.report("T1", "builder", {
+		status: "done",
+		summary: "first",
+		evidence: "gate",
+	});
 	assert.equal(board.get("T1")!.status, "verified");
 	verdicts.push(true);
-	const ok = await board.report("T1", "builder", { status: "done", summary: "tester's fix", evidence: "gate" });
+	const ok = await board.report("T1", "builder", {
+		status: "done",
+		summary: "tester's fix",
+		evidence: "gate",
+	});
 	assert.equal(ok.verdict!.ok, true);
 	verdicts.push(false, false, false);
 	for (let i = 0; i < 3; i++)
-		await board.report("T1", "builder", { status: "done", summary: "bad fix", evidence: "gate" });
+		await board.report("T1", "builder", {
+			status: "done",
+			summary: "bad fix",
+			evidence: "gate",
+		});
 	assert.equal(board.get("T1")!.status, "verified", "failed follow-ups never unverify or fail the task");
 	await assert.rejects(
-		board.report("T1", "other", { status: "done", summary: "x", evidence: "y" }),
+		board.report("T1", "other", {
+			status: "done",
+			summary: "x",
+			evidence: "y",
+		}),
 		/not claimed by you/,
 	);
 });
@@ -447,7 +541,13 @@ test("board: a retryable verdict (precondition) uses no attempt; a failed task's
 	const trace = new MemoryTrace();
 	const verdicts: Array<{ ok: boolean; detail: string; retryable?: boolean }> = [];
 	const board = new Board(trace, { explore: { verify: async () => verdicts.shift()! } }, () => 0);
-	board.create({ id: "X", kind: "explore", title: "x", spec: "s", maxAttempts: 2 });
+	board.create({
+		id: "X",
+		kind: "explore",
+		title: "x",
+		spec: "s",
+		maxAttempts: 2,
+	});
 	board.claim("X", "w1");
 	const report = () => board.report("X", "w1", { status: "done", summary: "s", evidence: "e" });
 	verdicts.push({ ok: false, detail: "no closed session", retryable: true });
@@ -476,7 +576,13 @@ test("board: re-sending a refused report unchanged (same fingerprint) is refused
 		},
 		() => 0,
 	);
-	board.create({ id: "X", kind: "explore", title: "x", spec: "s", maxAttempts: 2 });
+	board.create({
+		id: "X",
+		kind: "explore",
+		title: "x",
+		spec: "s",
+		maxAttempts: 2,
+	});
 	board.claim("X", "w1");
 	const report = () => board.report("X", "w1", { status: "done", summary: "same", evidence: "e" });
 	await report();

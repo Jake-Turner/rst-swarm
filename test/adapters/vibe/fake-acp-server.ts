@@ -30,7 +30,11 @@ const ask = (method: string, params: object) =>
 async function mcpCall(method: string, params: object) {
 	const res = await fetch(mcp!.url, {
 		method: "POST",
-		headers: { "content-type": "application/json", accept: "application/json", ...mcp!.headers },
+		headers: {
+			"content-type": "application/json",
+			accept: "application/json",
+			...mcp!.headers,
+		},
 		body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
 	});
 	return ((await res.json()) as { result: unknown }).result;
@@ -49,7 +53,10 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 			method: "session/update",
 			params: {
 				sessionId: params.sessionId,
-				update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } },
+				update: {
+					sessionUpdate: "agent_message_chunk",
+					content: { type: "text", text: t },
+				},
 			},
 		});
 	if (existsSync(join(dir, "hang"))) return appendFileSync(join(dir, "started"), "1");
@@ -72,7 +79,11 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 						sessionUpdate: "usage_update",
 						used: 0,
 						size: 128000,
-						_meta: { promptTokens: +usage[1]!, completionTokens: +usage[2]!, cachedTokens: +usage[3]! },
+						_meta: {
+							promptTokens: +usage[1]!,
+							completionTokens: +usage[2]!,
+							cachedTokens: +usage[3]!,
+						},
 					},
 				},
 			});
@@ -89,17 +100,32 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 				capabilities: {},
 				clientInfo: { name: "fake", version: "0" },
 			});
-			log("results.jsonl", await mcpCall("tools/call", { name: call[1], arguments: JSON.parse(call[2]!) }));
+			log(
+				"results.jsonl",
+				await mcpCall("tools/call", {
+					name: call[1],
+					arguments: JSON.parse(call[2]!),
+				}),
+			);
 		}
 		if (line === "ASKPERM") {
 			const options = [
 				{ optionId: "allow", name: "Allow", kind: "allow_once" },
 				{ optionId: "deny", name: "Deny", kind: "reject_once" },
 			];
-			const toolCall = { toolCallId: "n1", title: "swarm_bash", kind: "execute", rawInput: { command: "id" } };
+			const toolCall = {
+				toolCallId: "n1",
+				title: "swarm_bash",
+				kind: "execute",
+				rawInput: { command: "id" },
+			};
 			log(
 				"results.jsonl",
-				await ask("session/request_permission", { sessionId: params.sessionId, toolCall, options }),
+				await ask("session/request_permission", {
+					sessionId: params.sessionId,
+					toolCall,
+					options,
+				}),
 			);
 		}
 	}
@@ -108,27 +134,55 @@ async function prompt(id: number, params: { sessionId: string; prompt: { text: s
 		id,
 		result: {
 			stopReason: "end_turn",
-			usage: { input_tokens: text.length, output_tokens: 7, cached_read_tokens: text.length >> 1 },
+			usage: {
+				input_tokens: text.length,
+				output_tokens: 7,
+				cached_read_tokens: text.length >> 1,
+			},
 		},
 	});
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {
-	const m = JSON.parse(line) as { id?: number; method?: string; params?: unknown; result?: unknown };
+	const m = JSON.parse(line) as {
+		id?: number;
+		method?: string;
+		params?: unknown;
+		result?: unknown;
+	};
 	if (m.method === undefined && m.id !== undefined) return waiting.get(m.id)?.(m.result);
 	if (m.method === "initialize")
-		return out({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
+		return out({
+			id: m.id,
+			result: {
+				protocolVersion: 1,
+				agentCapabilities: { mcpCapabilities: { http: true } },
+			},
+		});
 	if (m.method === "session/new") {
-		const s = (m.params as { mcpServers: { url: string; headers: { name: string; value: string }[] }[] })
-			.mcpServers[0];
-		if (s) mcp = { url: s.url, headers: Object.fromEntries(s.headers.map((h) => [h.name, h.value])) };
+		const s = (
+			m.params as {
+				mcpServers: {
+					url: string;
+					headers: { name: string; value: string }[];
+				}[];
+			}
+		).mcpServers[0];
+		if (s)
+			mcp = {
+				url: s.url,
+				headers: Object.fromEntries(s.headers.map((h) => [h.name, h.value])),
+			};
 		return out({ id: m.id, result: { sessionId: "s1" } });
 	}
 	// Like vibe: every tool asks unless the session is in auto-approve; the harness must set it.
 	if (m.method === "session/set_mode")
 		return (m.params as { modeId: string }).modeId === "auto-approve"
 			? out({ id: m.id, result: {} })
-			: out({ id: m.id, error: { code: -32602, message: "fake only accepts auto-approve" } });
+			: out({
+					id: m.id,
+					error: { code: -32602, message: "fake only accepts auto-approve" },
+				});
 	if (m.method === "session/prompt") return void prompt(m.id!, m.params as never);
 	if (m.method === "session/cancel") cancelled = true;
 });

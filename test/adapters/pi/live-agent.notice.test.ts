@@ -28,9 +28,24 @@ const call = (name: string) => fauxAssistantMessage([fauxToolCall(name, {})], { 
 
 test("pi worker: unread mail rides the next tool result, once per change", async () => {
 	let unread = 0;
-	const deliver: WorkerTool = { name: "deliver", description: "", parameters: {}, execute: () => `n=${++unread}` };
-	const quiet: WorkerTool = { name: "quiet", description: "", parameters: {}, execute: () => `n=${unread}` };
-	const clear: WorkerTool = { name: "clear", description: "", parameters: {}, execute: () => `n=${(unread = 0)}` };
+	const deliver: WorkerTool = {
+		name: "deliver",
+		description: "",
+		parameters: {},
+		execute: () => `n=${++unread}`,
+	};
+	const quiet: WorkerTool = {
+		name: "quiet",
+		description: "",
+		parameters: {},
+		execute: () => `n=${unread}`,
+	};
+	const clear: WorkerTool = {
+		name: "clear",
+		description: "",
+		parameters: {},
+		execute: () => `n=${(unread = 0)}`,
+	};
 
 	const seen: string[][] = [];
 	const steps: FauxResponseStep[] = ["deliver", "quiet", "deliver", "clear", "deliver"].map((name) => (context) => {
@@ -44,7 +59,10 @@ test("pi worker: unread mail rides the next tool result, once per change", async
 
 	const faux = await createFauxRuntime("notice");
 	faux.script(steps);
-	const factory = createPiWorkerFactory({ runtime: faux.runtime, model: faux.model });
+	const factory = createPiWorkerFactory({
+		runtime: faux.runtime,
+		model: faux.model,
+	});
 	assert.equal(factory.backend, "pi");
 
 	const lane = mkdtempSync(join(tmpdir(), "pi-notice-"));

@@ -57,9 +57,15 @@ export class AcpClient {
 		}
 		if (m.id === undefined) return this.handler.notify(m.method, m.params ?? {});
 		try {
-			this.send({ id: m.id, result: await this.handler.request(m.method, m.params ?? {}) });
+			this.send({
+				id: m.id,
+				result: await this.handler.request(m.method, m.params ?? {}),
+			});
 		} catch (e) {
-			this.send({ id: m.id, error: { code: -32601, message: (e as Error).message } });
+			this.send({
+				id: m.id,
+				error: { code: -32601, message: (e as Error).message },
+			});
 		}
 	}
 }
