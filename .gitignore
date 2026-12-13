@@ -1,6 +1,7 @@
 node_modules
 vendor
 runs/
+vault/
 *.log
 .env*
 
@@ -8,7 +9,8 @@ runs/
 docs/evidence/findings.csv
 docs/evidence/messages.csv
 docs/evidence/scripts/finalize_findings.py
-runs/loop/evidence-backup-*
+runs/
+vault/loop/evidence-backup-*
 .claude/
 .agents/
 docs/evidence/scripts/_findings_raw.json

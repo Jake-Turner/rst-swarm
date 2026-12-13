@@ -36,6 +36,7 @@ import {
 } from "../core/rst-debrief.ts";
 import { WORKER_MODEL } from "../adapters/pricing.ts";
 import { vibeEnv } from "../adapters/vibe/vibe-agent.ts";
+import { gardenRun } from "./garden.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -134,6 +135,13 @@ export async function runDebrief(runDir: string, opts: { coachingLogPath?: strin
 					coachingNote: r.coachingNote,
 				})}\n`,
 			);
+		}
+		if (!process.argv.includes("--no-garden")) {
+			try {
+				await gardenRun(absRun);
+			} catch (err) {
+				console.error(`[garden] warning: ${err instanceof Error ? err.message : String(err)}`);
+			}
 		}
 	}
 
