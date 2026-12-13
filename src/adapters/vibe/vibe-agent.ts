@@ -7,7 +7,8 @@
  *  - AgentPort semantics are the harness's: one ACP turn at a time, a FIFO queue, stop() discards it.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentUsage, CloseableAgentPort } from "../../core/agent-port.ts";
 import type { WorkerFactory, WorkerSpec, WorkerTool } from "../../core/worker-port.ts";
@@ -38,6 +39,9 @@ export function writeVibeHome(home: string): void {
 		'alias = "harness-worker"',
 	];
 	writeFileSync(join(home, "config.toml"), `${config.join("\n")}\n`);
+	// Preserve user's Vibe auth mechanism (e.g. OIDC subscription login with ignore_shell_api_key) without copying caches/history.
+	const authMech = join(homedir(), ".vibe", "auth_mechanism.json");
+	if (existsSync(authMech)) copyFileSync(authMech, join(home, "auth_mechanism.json"));
 }
 
 /** Liveness shared by the agent and its tool bridge: last sign of life, and tools mid-call (busy, not idle). */

@@ -1,5 +1,5 @@
 {
-  "defaultBackend": "pi",
+  "defaultBackend": "vibe",
   "buckets": [
     {
       "id": "mistral-vibe-sub",
