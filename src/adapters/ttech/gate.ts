@@ -18,6 +18,15 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 
 export type GateShell = (cwd: string, command: string) => { ok: boolean; out: string };
 
+/**
+ * The git metadata directory under `root` the sandbox must bind: the TTech layout keeps the bare
+ * repo in `<root>/clone`, but a repo explored directly in place (harness, jobfind) has `<root>/.git`.
+ * Binding a path that does not exist is what bwrap refuses, so pick the one that is there.
+ */
+export function gitDirFor(root: string): string {
+	return existsSync(`${root}/clone/.git`) ? `${root}/clone/.git` : `${root}/.git`;
+}
+
 /** A shell runner scoped to `root`: every command runs inside the bwrap sandbox, no network. */
 export const sandboxedShellFor =
 	(root = TTECH_ROOT): GateShell =>
@@ -28,7 +37,12 @@ export const sandboxedShellFor =
 			const browsers = join(homedir(), ".cache/ms-playwright");
 			const ro = existsSync(browsers) ? [browsers] : [];
 			const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
+			// The rw bind covers the git dir when it lives under root; a repo explored in place
+			// keeps it in <root>/.git, which `root` already covers. Name it (read-only when it is
+			// outside root) so a missing clone/.git is never handed to bwrap as a source path.
+			const gitDir = gitDirFor(root);
 			const rw = cwd === root || cwd.startsWith(`${root}/`) ? [root] : [root, cwd];
+			if (!gitDir.startsWith(`${root}/`)) ro.push(gitDir);
 			const out = execSync(sandboxCommand({ ro, rw, cwd }, env + command), {
 				encoding: "utf8",
 				timeout: 20 * 60_000,
@@ -183,7 +197,7 @@ export function gateVerifier(
 }
 
 export function makeWorktree(name: string, root = TTECH_ROOT): string {
-	const hasCloneDir = existsSync(`${root}/clone/.git`);
+	const hasCloneDir = gitDirFor(root) === `${root}/clone/.git`;
 	const repoDir = hasCloneDir ? `${root}/clone` : root;
 	const wt = hasCloneDir ? `${root}/wt/${name}` : `${dirname(TTECH_ROOT)}/wt/${basename(root)}/${name}`;
 	mkdirSync(dirname(wt), { recursive: true });

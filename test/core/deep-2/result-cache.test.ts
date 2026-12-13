@@ -83,6 +83,15 @@ test("isCacheFresh: with a max age, the record ages out", () => {
 	assert.equal(isCacheFresh(entry({ recordedAtMs: Number.NaN }), 1_000, 0), false, "NaN is never fresh");
 });
 
+test("isCacheFresh: with a max age, a timestamp in the future is never fresh", () => {
+	const skewed = entry({ recordedAtMs: 2_000 });
+	assert.equal(isCacheFresh(skewed, 1_000, 1_000), false, "a record stamped after now has no known age");
+	assert.equal(isCacheFresh(skewed, 1_999, 10_000), false, "even a generous max age cannot age a future record");
+	assert.equal(isCacheFresh(skewed, 2_000, 1_000), true, "once now reaches the stamp, it ages normally");
+	assert.equal(isCacheFresh(skewed, 2_001, 1_000), true);
+	assert.equal(isCacheFresh(entry({ recordedAtMs: 1_000 }), Number.NaN, 1_000), false, "NaN now is never fresh");
+});
+
 test("formatCacheHit redirects an agent to the passing result", () => {
 	const text = formatCacheHit(entry({ source: "builder-1" }));
 	assert.match(text, /^gate passed for (\w+)/);

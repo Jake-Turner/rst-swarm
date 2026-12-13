@@ -30,20 +30,23 @@ export interface ActiveTimeOptions {
  * Suspend-safe elapsed time (HB-4): a laptop waking from sleep makes `now()` jump hours ahead,
  * which must not burn the whole deadline. Each sample credits the delta since the last sample,
  * except a delta over `maxTickJumpMs`, which is credited one tick at most and reported as a jump.
- * A clock that goes backwards credits nothing.
+ * A clock that goes backwards credits nothing, and the sample after it must not credit the same
+ * stretch of wall-clock time again: `last` only moves forward, so re-reaching the high-water mark
+ * is worth nothing and only time past it counts.
  */
 export function activeTime(clock: Clock, opts: ActiveTimeOptions): ActiveTime {
 	const tickMs = opts.tickMs;
 	const maxTickJumpMs = opts.maxTickJumpMs ?? Math.max(tickMs * 10, 60_000);
+	// The high-water mark: never lowered, so a backwards jump cannot make the next sample re-credit time.
 	let last = clock.now();
 	let elapsed = 0;
 	return {
 		elapsed: () => elapsed,
 		sample: () => {
 			const now = clock.now();
+			if (now <= last) return elapsed;
 			const delta = now - last;
 			last = now;
-			if (delta <= 0) return elapsed;
 			if (delta > maxTickJumpMs) {
 				const creditedMs = Math.min(delta, tickMs);
 				opts.onJump?.(delta, creditedMs);

@@ -9,6 +9,7 @@
  * writing tables on the shared DynamoDB Local do not collide.
  */
 import type { Clock } from "./clock.ts";
+import { sanitizeSha } from "./result-cache.ts";
 import type { TraceSink } from "./trace.ts";
 
 export interface RuntimeLease {
@@ -35,6 +36,21 @@ export interface RuntimePoolOptions {
 
 export const DEFAULT_PREVIEW_PORT = 5173;
 
+/**
+ * The canonical SHA a lease is keyed by. A SHA can arrive from a worker's message and becomes a URL
+ * path segment, so it is validated through the cache's own rules and refused when it is not a SHA.
+ */
+function leaseSha(sha: string): string {
+	const normalised = sanitizeSha(sha);
+	if (normalised === null) throw new Error(`invalid git SHA: ${JSON.stringify(sha)}`);
+	return normalised;
+}
+
+/** `leaseSha` for a read-only lookup: an invalid SHA names no lease, so it matches nothing. */
+function findSha(sha: string): string {
+	return sanitizeSha(sha) ?? "";
+}
+
 export class RuntimePool {
 	private readonly clock: Clock;
 	private readonly previewPort: number;
@@ -52,7 +68,7 @@ export class RuntimePool {
 
 	/** The shared preview URL for a SHA. One server per SHA, so the address is the SHA itself. */
 	urlFor(sha: string): string {
-		return `http://localhost:${this.previewPort}/preview/${sha}`;
+		return `http://localhost:${this.previewPort}/preview/${leaseSha(sha)}`;
 	}
 
 	/** The tables a holder owns. Per holder, so siblings on one DynamoDB Local do not collide. */
@@ -66,25 +82,28 @@ export class RuntimePool {
 	 * first, so a dead holder's slot is reusable without a special case.
 	 */
 	acquire(sha: string, holder: string, ttlMs: number): RuntimeLease {
+		const valid = leaseSha(sha);
+		if (!Number.isFinite(ttlMs) || ttlMs <= 0)
+			throw new Error(`runtime lease needs a positive ttlMs, got ${JSON.stringify(ttlMs)}`);
 		this.sweepExpired();
 		const expiresAtMs = this.clock.now() + ttlMs;
-		const existing = this.leaseFor(sha, holder);
+		const existing = this.leaseFor(valid, holder);
 		if (existing) {
 			existing.expiresAtMs = expiresAtMs;
-			this.trace?.write({ kind: "runtime_lease_refreshed", sha, holder, leaseId: existing.id, ttlMs });
+			this.trace?.write({ kind: "runtime_lease_refreshed", sha: valid, holder, leaseId: existing.id, ttlMs });
 			return { ...existing };
 		}
 		const lease: RuntimeLease = {
 			id: `runtime-${++this.nextId}`,
-			sha,
-			url: this.urlFor(sha),
+			sha: valid,
+			url: this.urlFor(valid),
 			tablePrefix: this.tablePrefixFor(holder),
 			holder,
 			acquiredAtMs: this.clock.now(),
 			expiresAtMs,
 		};
 		this.leases.set(lease.id, lease);
-		this.trace?.write({ kind: "runtime_lease_acquired", sha, holder, leaseId: lease.id, ttlMs });
+		this.trace?.write({ kind: "runtime_lease_acquired", sha: valid, holder, leaseId: lease.id, ttlMs });
 		return { ...lease };
 	}
 
@@ -102,11 +121,12 @@ export class RuntimePool {
 
 	/** Leases live on `sha`: after a sweep, so only unexpired holders are listed. */
 	activeForSha(sha: string): RuntimeLease[] {
+		const wanted = findSha(sha);
 		this.sweepExpired();
-		return [...this.leases.values()].filter((lease) => lease.sha === sha).map((lease) => ({ ...lease }));
+		return [...this.leases.values()].filter((lease) => lease.sha === wanted).map((lease) => ({ ...lease }));
 	}
 
-	/** Drop expired leases, tracing each so a stopped runtime is visible in the one log (P5). */
+	/** Drop leases past their deadline (now >= expiresAtMs), tracing each for the one log (P5). */
 	sweepExpired(): RuntimeLease[] {
 		const now = this.clock.now();
 		const expired: RuntimeLease[] = [];

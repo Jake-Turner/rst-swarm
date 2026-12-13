@@ -8,6 +8,7 @@ import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
 import {
 	gateVerifier,
+	gitDirFor,
 	makeWorktree,
 	sandboxedShell,
 	sandboxedShellFor,
@@ -228,6 +229,50 @@ test(
 		const r = shell(wt, "mkdir -p tests/probes && echo ok > tests/probes/p.txt && cat tests/probes/p.txt");
 		assert.ok(r.ok, r.out);
 		assert.equal(r.out.trim(), "ok");
+	},
+);
+
+test("gitDirFor & makeWorktree: a repo explored in place falls back to <root>/.git, not <root>/clone/.git", () => {
+	// The TTech layout: the bare repo sits in clone/, and worktrees are per root.
+	const ttech = mkdtempSync(join(tmpdir(), "ttechclone-"));
+	mkdirSync(join(ttech, "clone", ".git"), { recursive: true });
+	assert.equal(gitDirFor(ttech), join(ttech, "clone", ".git"));
+
+	// A repo explored directly (harness, jobfind): no clone dir, its git dir is <root>/.git, so the
+	// sandbox must bind that instead of a path that does not exist (bwrap: "Can't find source path").
+	const inPlace = mkdtempSync(join(tmpdir(), "inplace-"));
+	const g = (...a: string[]) => execFileSync("git", a, { cwd: inPlace, encoding: "utf8" });
+	g("init", "-q");
+	g("config", "user.email", "t@example.invalid");
+	g("config", "user.name", "t");
+	writeFileSync(join(inPlace, "index.ts"), "export const ok = true;\n");
+	g("add", "index.ts");
+	g("commit", "-q", "-m", "init");
+	assert.ok(existsSync(join(inPlace, ".git")));
+	assert.equal(gitDirFor(inPlace), join(inPlace, ".git"));
+	assert.ok(!existsSync(join(inPlace, "clone", ".git")), "the fallback path is the one that was missing");
+
+	// makeWorktree resolves the repo through the same helper, so it never asks git for <root>/clone.
+	assert.match(gitDirFor(inPlace), /\/\.git$/);
+	assert.doesNotMatch(gitDirFor(inPlace), /\/clone\/\.git$/);
+});
+
+test(
+	"sandboxedShellFor: a root without clone/.git still runs a git command in the sandbox",
+	{ skip: needsBwrap },
+	() => {
+		const root = mkdtempSync(join(tmpdir(), "inplace-shell-"));
+		const g = (...a: string[]) => execFileSync("git", a, { cwd: root, encoding: "utf8" });
+		g("init", "-q");
+		g("config", "user.email", "t@example.invalid");
+		g("config", "user.name", "t");
+		writeFileSync(join(root, "index.ts"), "export const ok = true;\n");
+		g("add", "index.ts");
+		g("commit", "-q", "-m", "init");
+
+		const r = sandboxedShellFor(root)(root, "git rev-parse --show-toplevel");
+		assert.ok(r.ok, r.out);
+		assert.equal(r.out.trim(), root);
 	},
 );
 

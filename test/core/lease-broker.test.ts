@@ -185,6 +185,26 @@ test("lease broker: trace carries the grant, refusal and release fields and noth
 	for (const event of trace.events) assert.equal(typeof event.t, "number");
 });
 
+test("lease broker: a ttl of zero, a negative ttl and NaN are refused instead of granted already expired", () => {
+	const { broker, trace } = setup({ full_suite: 1 });
+	for (const ttlMs of [0, -1, -60_000, Number.NaN, Number.POSITIVE_INFINITY]) {
+		const refused = broker.acquire({ kind: "full_suite", holder: "worker-1", ttlMs });
+		assert.equal(refused.ok, false, `ttlMs ${ttlMs} must not be granted`);
+		assert.equal(refused.ok ? "" : refused.reason, "ttl");
+		assert.match(refused.ok ? "" : refused.hint, /^full_suite lease needs a positive ttlMs, got /);
+	}
+	assert.deepEqual(broker.snapshot().active, [], "a refused ttl starts no lease and takes no slot");
+	assert.equal(
+		broker.acquire({ kind: "full_suite", holder: "worker-2", ttlMs: 1_000 }).ok,
+		true,
+		"the only slot was never consumed by the refused requests",
+	);
+	assert.deepEqual(
+		trace.events.filter((e) => e.kind === "lease_refused").map((e) => e.reason),
+		["ttl", "ttl", "ttl", "ttl", "ttl"],
+	);
+});
+
 test("lease broker: releasing an unknown lease id is a no-op, not an error", () => {
 	const { broker, trace } = setup();
 	assert.equal(broker.release("lease-nope"), false);

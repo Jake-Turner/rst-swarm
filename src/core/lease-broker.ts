@@ -19,7 +19,11 @@ export interface LeaseRequest {
 export type LeaseResult =
 	| { ok: true; leaseId: string; expiresAt: number }
 	| { ok: false; reason: "busy"; holders: string[]; hint: string }
-	| { ok: false; reason: "cached"; hint: string };
+	| { ok: false; reason: "cached"; hint: string }
+	| { ok: false; reason: "ttl"; hint: string };
+
+/** A lease lives strictly into the future: a TTL of zero would expire before the holder used it. */
+const validTtl = (ttlMs: number) => Number.isFinite(ttlMs) && ttlMs > 0;
 
 export interface LeaseView {
 	leaseId: string;
@@ -66,10 +70,24 @@ export class LeaseBroker {
 	}
 
 	/**
-	 * Ask for a slot. Expired leases are evicted first, then a cached SHA short-circuits, then the
-	 * slot count decides. Refusals are traced and carry a hint the refused agent can act on.
+	 * Ask for a slot. A TTL that is not a positive finite number is refused, so no lease is granted
+	 * already expired; then expired leases are evicted, a cached SHA short-circuits, and the slot
+	 * count decides. Refusals are traced and carry a hint the refused agent can act on.
 	 */
 	acquire(req: LeaseRequest): LeaseResult {
+		if (!validTtl(req.ttlMs)) {
+			this.trace?.write({
+				kind: "lease_refused",
+				resource: req.kind,
+				holder: req.holder,
+				reason: "ttl",
+			});
+			return {
+				ok: false,
+				reason: "ttl",
+				hint: `${req.kind} lease needs a positive ttlMs, got ${JSON.stringify(req.ttlMs)}; ask again with the time the work needs`,
+			};
+		}
 		this.evictExpired();
 		if (req.sha !== undefined && this.cached.has(`${req.kind}:${req.sha}`)) {
 			return {
@@ -136,6 +154,7 @@ export class LeaseBroker {
 		return { active, cached: [...this.cached] };
 	}
 
+	/** Expired at the deadline itself (now >= expiresAt), matching RuntimePool's sweep. */
 	private expired(lease: LeaseView): boolean {
 		return this.clock.now() >= lease.expiresAt;
 	}

@@ -192,6 +192,34 @@ test("swarm: maxTickJumpMs is configurable, so a shorter stall is still clamped 
 	assert.equal(out.value!.reason, "done", JSON.stringify(out.value));
 });
 
+test("activeTime: after a backwards jump, re-reaching the high-water mark is not credited twice", () => {
+	let t = 0;
+	const clock: Clock = { now: () => t, every: () => () => {} };
+	const jumps: Array<{ jumpedMs: number; creditedMs: number }> = [];
+	const active = activeTime(clock, {
+		tickMs: 1000,
+		maxTickJumpMs: 5000,
+		onJump: (jumpedMs, creditedMs) => jumps.push({ jumpedMs, creditedMs }),
+	});
+	t = 2000;
+	assert.equal(active.sample(), 2000);
+	t = 1000; // a backwards jump of 1s: credits nothing...
+	assert.equal(active.sample(), 2000);
+	t = 2000; // ...and re-reaching the mark credits nothing either
+	assert.equal(active.sample(), 2000, "the 1000-2000 stretch is not credited a second time");
+	t = 3000; // only time past the mark is new
+	assert.equal(active.sample(), 3000);
+	assert.equal(active.elapsed(), 3000);
+	assert.deepEqual(jumps, [], "a backwards jump is not a suspend jump");
+
+	// A jump is still clamped once, however many backwards samples came before it.
+	t = 2_000; // below the mark: still nothing
+	active.sample();
+	t = 100_000;
+	assert.equal(active.sample(), 4000, "credited one tick on top of 3000");
+	assert.deepEqual(jumps, [{ jumpedMs: 97_000, creditedMs: 1000 }]);
+});
+
 test("activeTime: small deltas accumulate, a jump is capped at one tick, a backwards clock credits nothing", () => {
 	let t = 0;
 	const clock: Clock = { now: () => t, every: () => () => {} };

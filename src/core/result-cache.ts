@@ -62,12 +62,16 @@ export function isCacheKind(kind: string): kind is CacheKind {
 
 /**
  * Whether a recorded result may be served. A git SHA names immutable content, so without
- * `maxAgeMs` a hit is always fresh; with it, the record ages out and the work is redone.
+ * `maxAgeMs` a hit is always fresh; with it, the record ages out and the work is redone. A record
+ * stamped after `nowMs` is never served under a max age: a future timestamp cannot have a known
+ * age, so it is clock skew or a forged entry, and redoing the work is the only safe answer.
  */
 export function isCacheFresh(entry: CachedResult, nowMs: number, maxAgeMs?: number): boolean {
 	if (maxAgeMs === undefined) return true;
-	if (!Number.isFinite(entry.recordedAtMs)) return false;
-	return nowMs - entry.recordedAtMs <= maxAgeMs;
+	if (!Number.isFinite(entry.recordedAtMs) || !Number.isFinite(nowMs)) return false;
+	const ageMs = nowMs - entry.recordedAtMs;
+	if (ageMs < 0) return false;
+	return ageMs <= maxAgeMs;
 }
 
 /** The line an agent sees instead of re-running: what happened, when, and where the detail is. */

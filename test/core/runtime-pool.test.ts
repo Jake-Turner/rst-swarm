@@ -114,6 +114,32 @@ test("RuntimePool: lease snapshots are copies, so a caller cannot mutate the poo
 	assert.equal(pool.activeForSha(SHA_A)[0].expiresAtMs, 61_000);
 });
 
+test("RuntimePool: a ttl of zero, a negative ttl and NaN are rejected instead of leased already expired", () => {
+	const pool = new RuntimePool({ clock: testClock() });
+	for (const ttlMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+		assert.throws(() => pool.acquire(SHA_A, "tester-1", ttlMs), /positive ttlMs/, `ttlMs ${ttlMs}`);
+	}
+	assert.deepEqual(pool.active(), [], "a rejected ttl starts no lease");
+	assert.equal(pool.acquire(SHA_A, "tester-1", 1).expiresAtMs, 1_001, "a one-ms ttl is still a lease");
+});
+
+test("RuntimePool: a SHA is validated through the cache's sanitizeSha before it reaches a URL", () => {
+	const pool = new RuntimePool({ clock: testClock(), previewPort: 4321 });
+	for (const bad of ["../../etc/passwd", "not-a-sha", "", "a1b2c3", "a".repeat(41), " sha "]) {
+		assert.throws(() => pool.urlFor(bad), /invalid git SHA/, `urlFor(${JSON.stringify(bad)})`);
+		assert.throws(() => pool.acquire(bad, "tester-1", 1_000), /invalid git SHA/, `acquire(${JSON.stringify(bad)})`);
+		assert.deepEqual(pool.activeForSha(bad), [], `activeForSha(${JSON.stringify(bad)})`);
+	}
+	assert.deepEqual(pool.active(), [], "a refused SHA never became a lease");
+
+	// A SHA that arrives in another case is normalised, so one commit is one preview server.
+	const lease = pool.acquire(SHA_A.toUpperCase(), "tester-1", 1_000);
+	assert.equal(lease.sha, SHA_A);
+	assert.equal(lease.url, `http://localhost:4321/preview/${SHA_A}`);
+	assert.equal(pool.activeForSha(SHA_A).length, 1);
+	assert.equal(pool.acquire(SHA_A, "tester-2", 1_000).url, lease.url, "the normalised SHA is the shared key");
+});
+
 test("RuntimePool: acquired, refreshed and released leases are traced", () => {
 	const pool = new RuntimePool({ clock: testClock(), trace: recorder() });
 	const trace = recorder();
