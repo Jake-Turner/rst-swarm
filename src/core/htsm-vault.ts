@@ -263,6 +263,43 @@ export function buildGardenPrompt(input: GardenPromptInput): string {
 		.join("\n");
 }
 
+function sanitizeJsonStrings(src: string): string {
+	let out = "";
+	let inStr = false;
+	let escaped = false;
+	for (let i = 0; i < src.length; i++) {
+		const ch = src[i]!;
+		if (escaped) {
+			out += ch;
+			escaped = false;
+			continue;
+		}
+		if (inStr) {
+			if (ch === "\\") {
+				out += ch;
+				escaped = true;
+			} else if (ch === '"') {
+				out += ch;
+				inStr = false;
+			} else if (ch === "\n") {
+				out += "\\n";
+			} else if (ch === "\r") {
+				out += "\\r";
+			} else if (ch === "\t") {
+				out += "\\t";
+			} else if (ch.charCodeAt(0) < 0x20) {
+				out += " ";
+			} else {
+				out += ch;
+			}
+		} else {
+			if (ch === '"') inStr = true;
+			out += ch;
+		}
+	}
+	return out;
+}
+
 function extractJsonObject(raw: string): Record<string, unknown> {
 	const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
 	const candidate = (fenced ? fenced[1] : raw).trim();
@@ -271,7 +308,7 @@ function extractJsonObject(raw: string): Record<string, unknown> {
 	if (start === -1 || end === -1 || end <= start) {
 		throw new Error("garden response did not contain a JSON object");
 	}
-	return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+	return JSON.parse(sanitizeJsonStrings(candidate.slice(start, end + 1))) as Record<string, unknown>;
 }
 
 const VALID_STATUS = new Set<ProductStatus>(["healthy", "risks-open", "fragile", "unknown"]);

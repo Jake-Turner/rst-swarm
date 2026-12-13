@@ -63,6 +63,7 @@ async function callVibeGardener(prompt: string, vibeHome: string): Promise<strin
 function inferProject(root: string | undefined, spec: string): string {
 	const r = `${root ?? ""} ${spec}`.toLowerCase();
 	if (r.includes("jobfind")) return "jobfind";
+	if (r.includes("ttech") || r.includes("waas")) return "ttech";
 	if (r.includes("/projects/harness") || r.includes("harness-")) return "harness";
 	return "ttech";
 }
