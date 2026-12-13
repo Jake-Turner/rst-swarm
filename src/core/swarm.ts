@@ -5,7 +5,7 @@
  */
 import type { AgentPort, AgentUsage } from "./agent-port.ts";
 import type { Board, Verdict } from "./board.ts";
-import { type Clock, systemClock } from "./clock.ts";
+import { activeTime, type Clock, systemClock } from "./clock.ts";
 import type { Mailbox } from "./mailbox.ts";
 import type { TraceSink } from "./trace.ts";
 
@@ -20,6 +20,8 @@ export interface SwarmOptions {
 	/** Wakes with no new mail allowed per agent (guards against nudge loops). */
 	maxNudges?: number;
 	tickMs?: number;
+	/** A clock delta over this is a suspend/sleep, credited one tick only (default max(tickMs*10, 60s)). */
+	maxTickJumpMs?: number;
 	quietMs?: number;
 	/** Time source for the deadline, the quiescence window and durationMs. */
 	clock?: Clock;
@@ -55,7 +57,14 @@ export const unreadLine = (n: number): string => `[harness] Unread messages: ${n
 
 export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 	const clock = o.clock ?? systemClock;
-	const start = clock.now();
+	const tickMs = o.tickMs ?? 1000;
+	// Active time, not wall clock: a suspend would otherwise jump straight past the deadline (HB-4).
+	const active = activeTime(clock, {
+		tickMs,
+		maxTickJumpMs: o.maxTickJumpMs,
+		onJump: (jumpedMs, creditedMs) =>
+			o.trace.write({ kind: "clock_jump", jumpedMs, creditedMs, elapsedMs: active.elapsed() }),
+	});
 	const maxNudges = o.maxNudges ?? 6;
 	const nudges = new Map(o.agents.map((a) => [a.name, 0]));
 	const byName = new Map(o.agents.map((a) => [a.name, a]));
@@ -136,7 +145,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			const outcome: SwarmOutcome = {
 				reason,
 				costUsd: cost(),
-				durationMs: clock.now() - start,
+				durationMs: active.sample(),
 				perAgent,
 				errors,
 				unattempted: tasks.filter((t) => t.status === "open").map((t) => t.id),
@@ -171,7 +180,7 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 					);
 				}
 			}
-			if (clock.now() - start >= o.deadlineMs) return "deadline";
+			if (active.sample() >= o.deadlineMs) return "deadline";
 			if (done()) return "done";
 			return undefined;
 		};
@@ -195,13 +204,14 @@ export async function runSwarm(o: SwarmOptions): Promise<SwarmOutcome> {
 			}),
 		);
 		unsubs.push(o.board.onChange(() => setTimeout(() => o.agents.forEach((a) => schedule(a.name)), 0)));
-		cancelTick = clock.every(o.tickMs ?? 1000, () => {
+		cancelTick = clock.every(tickMs, () => {
+			const now = active.sample();
 			if (stopping || limited()) return;
 			const quiet = inFlight.size === 0 && o.agents.every((a) => !a.isBusy()) && o.mailbox.totalUnread() === 0;
 			if (!quiet) quietSince = undefined;
 			else {
-				quietSince ??= clock.now();
-				if (clock.now() - quietSince >= (o.quietMs ?? 3000)) {
+				quietSince ??= now;
+				if (now - quietSince >= (o.quietMs ?? 3000)) {
 					o.agents.forEach((a) => schedule(a.name));
 					if (inFlight.size === 0) return void finish("quiescent");
 				}
