@@ -61,9 +61,12 @@ export function selfGate(
 			if (!r.ok) return { ok: false, detail: `checks FAILED:\n${tail(r.out)}` };
 			git(
 				wt,
+				"-c",
+				"commit.gpgsign=false",
 				"commit",
 				"-q",
 				"--no-verify",
+				"--no-gpg-sign",
 				"-m",
 				`${task.title}\n\nHarness task ${task.id}, written by a pi/DeepSeek worker, gated by typecheck + tests.\n\n${report.summary}`,
 			);

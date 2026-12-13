@@ -20,6 +20,7 @@ export interface WorkerSandbox {
 	rw: string[];
 	ro?: string[];
 	cwd: string;
+	evidenceDir?: string;
 }
 
 export interface WorkerSpec {

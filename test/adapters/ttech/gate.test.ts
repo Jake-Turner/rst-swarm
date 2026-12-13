@@ -25,6 +25,7 @@ function repo() {
 	g("init", "-q");
 	g("config", "user.email", "t@example.invalid");
 	g("config", "user.name", "t");
+	g("config", "commit.gpgsign", "false");
 	writeFileSync(join(d, "a.ts"), "export {}\n");
 	g("add", "-A");
 	g("commit", "-q", "-m", "init");

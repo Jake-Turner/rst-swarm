@@ -1,11 +1,11 @@
 /**
  * Shell sandbox for worker commands: bubblewrap with no network, the whole of $HOME hidden
- * (only the node install and the run directory are visible), /run/user hidden (no ssh-agent),
- * and write access only to the given paths.
+ * (only the node install, cached Playwright/agent-browser binaries, and the run directory are
+ * visible), /run/user hidden (no ssh-agent), and write access only to the given paths.
  */
-import { realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 export interface SandboxSpec {
 	/** Paths visible read-write. */
@@ -14,6 +14,8 @@ export interface SandboxSpec {
 	ro?: string[];
 	/** Working directory inside the sandbox. */
 	cwd: string;
+	/** Optional writable directory where agents drop visual evidence (screenshots/recordings) for the dashboard. */
+	evidenceDir?: string;
 }
 
 /** POSIX single-quote a shell word. */
@@ -23,8 +25,35 @@ export function nodeInstallDir(): string {
 	return dirname(dirname(realpathSync(process.execPath)));
 }
 
+function findAgentBrowser(): { root: string; bin: string } | null {
+	const npxDir = join(homedir(), ".npm", "_npx");
+	if (!existsSync(npxDir)) return null;
+	for (const entry of readdirSync(npxDir)) {
+		const root = join(npxDir, entry);
+		const bin = join(root, "node_modules", ".bin", "agent-browser");
+		if (existsSync(bin)) return { root, bin };
+	}
+	return null;
+}
+
+function findPlaywrightChrome(): { cacheDir: string; chromeBin: string } | null {
+	const cacheDir = join(homedir(), ".cache", "ms-playwright");
+	if (!existsSync(cacheDir)) return null;
+	const chromes = readdirSync(cacheDir)
+		.filter((d) => d.startsWith("chromium-"))
+		.sort()
+		.reverse();
+	for (const c of chromes) {
+		const bin = join(cacheDir, c, "chrome-linux64", "chrome");
+		if (existsSync(bin)) return { cacheDir, chromeBin: bin };
+	}
+	return null;
+}
+
 export function bwrapArgs(spec: SandboxSpec): string[] {
 	const home = homedir();
+	const ab = findAgentBrowser();
+	const pw = findPlaywrightChrome();
 	const args = [
 		"--ro-bind",
 		"/",
@@ -43,8 +72,11 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 		nodeInstallDir(),
 		nodeInstallDir(),
 	];
+	if (pw) args.push("--ro-bind", pw.cacheDir, pw.cacheDir);
+	if (ab) args.push("--ro-bind", ab.root, ab.root);
 	for (const p of spec.ro ?? []) args.push("--ro-bind", p, p);
 	for (const p of spec.rw) args.push("--bind", p, p);
+	if (spec.evidenceDir) args.push("--bind", spec.evidenceDir, spec.evidenceDir);
 	args.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "--chdir", spec.cwd);
 	// H-fix-4: an empty environment. The host's (session tokens, agent markers, sockets) never reaches a worker.
 	args.push("--clearenv");
@@ -54,13 +86,23 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 		"/tmp/home",
 		"--setenv",
 		"PATH",
-		`${nodeInstallDir()}/bin:/usr/local/bin:/usr/bin:/bin`,
+		`/tmp/bin:${nodeInstallDir()}/bin:/usr/local/bin:/usr/bin:/bin`,
 	);
+	if (pw) args.push("--setenv", "PLAYWRIGHT_BROWSERS_PATH", pw.cacheDir);
+	if (spec.evidenceDir) args.push("--setenv", "EVIDENCE_DIR", spec.evidenceDir);
 	args.push("--setenv", "CI", "1", "--setenv", "GIT_TERMINAL_PROMPT", "0", "--setenv", "LANG", "C.UTF-8");
 	return args;
 }
 
 /** A shell command string that runs `command` inside the sandbox. */
 export function sandboxCommand(spec: SandboxSpec, command: string): string {
-	return `bwrap ${bwrapArgs(spec).map(q).join(" ")} bash -c ${q(`mkdir -p /tmp/home; ${command}`)}`;
+	const ab = findAgentBrowser();
+	const pw = findPlaywrightChrome();
+	const setup: string[] = ["mkdir -p /tmp/home /tmp/bin"];
+	if (ab && pw) {
+		// Provide a zero-boilerplate `agent-browser` wrapper pre-configured for headless bwrap Chromium.
+		const wrapper = `#!/bin/sh\nexec ${q(ab.bin)} --executable-path ${q(pw.chromeBin)} --args "--no-sandbox,--disable-dev-shm-usage" "$@"\n`;
+		setup.push(`printf %s ${q(wrapper)} > /tmp/bin/agent-browser && chmod +x /tmp/bin/agent-browser`);
+	}
+	return `bwrap ${bwrapArgs(spec).map(q).join(" ")} bash -c ${q(`${setup.join(" && ")}; ${command}`)}`;
 }

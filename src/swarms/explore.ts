@@ -5,7 +5,7 @@
  * Usage: node src/swarms/explore.ts [--backend pi|vibe] <charters.json> [budgetUsd] [minutes]
  * charters.json: [{ id, title, charter }] or { root?, about?, stakeholders?, charters } (at most 5)
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
@@ -83,13 +83,15 @@ if (import.meta.main) {
 			const name = `tester-${c.id}`;
 			const wt = wtOf.get(`X-${c.id}`)!;
 			const rstDir = join(dir, "rst", name);
+			const evidenceDir = join(dir, "evidence", name);
+			mkdirSync(evidenceDir, { recursive: true });
 			const peers = names.filter((n) => n !== name);
 			return factory.create({
 				name,
 				cwd: wt,
 				profile: "build",
 				trace,
-				sandbox: { ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt },
+				sandbox: { ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt, evidenceDir },
 				readRoots: [wt],
 				writeRoots: [join(wt, "tests/probes")],
 				systemPrompt: `${testerPrompt({ opening: explorerOpening(spec, c), rstDir, roleRules: ["Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings."] })}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,

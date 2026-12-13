@@ -7,6 +7,7 @@ export const SHARED_TESTER_RULES: string[] = [
 	"Record every problem you recognise with rst_finding: problem, a concrete example someone can repeat, and the oracle that let you recognise it (spec/ADR text, consistency, user expectation, comparable product, purpose, image, statute, history). Say who it hurts. Never assign severity or priority; the client decides.",
 	"Record obstacles and questions with rst_issue, and what you did not test with rst_not_covered. Silence on what you skipped is a red flag.",
 	"Prefer real experiments (unit tests, probes calling the code) over reading alone. A problem you can show beats one you suspect; say which it is.",
+	"Browser & visual evidence: `agent-browser` (headless Chromium, offline/local only) is on PATH and `$EVIDENCE_DIR` is writable. For UI/page charters, open built HTML (`file://...`) or a local `127.0.0.1` server with `agent-browser open <url>`, steer it like a real user (`agent-browser snapshot -i`, `click @e1`, `fill @e2 ...`), save screenshots to `$EVIDENCE_DIR/<descriptive-name>.png` (`agent-browser screenshot $EVIDENCE_DIR/01-home.png`), and close with `agent-browser close`. Every image in `$EVIDENCE_DIR` is linked directly in the founder's dashboard for acceptance.",
 	"Finish with rst_end: a markdown narrative with '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.",
 ];
 

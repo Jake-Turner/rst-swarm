@@ -109,9 +109,12 @@ export function gateVerifier(
 			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
 			git(
 				wt,
+				"-c",
+				"commit.gpgsign=false",
 				"commit",
 				"-q",
 				"--no-verify",
+				"--no-gpg-sign",
 				"-m",
 				`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
 			);

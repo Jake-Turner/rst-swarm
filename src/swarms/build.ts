@@ -6,7 +6,7 @@
  *  bestof: the first task attempted N times (default 3, max 5) by workers that cannot message each
  *          other, one branch bestof/<id>-<stamp>-<k> each (design §5's strong baseline).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
@@ -112,7 +112,11 @@ const BUILDER = (s: Spec) =>
 const testerOpening = (s: Spec) =>
 	`You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd).`;
 
-const sandboxOf = (wt: string) => ({ ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt });
+const sandboxOf = (wt: string, name: string) => {
+	const evidenceDir = join(dir, "evidence", name);
+	mkdirSync(evidenceDir, { recursive: true });
+	return { ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt, evidenceDir };
+};
 const othersOf = (name: string) => names.filter((n) => n !== name);
 
 function builderAgent(a: Attempt) {
@@ -123,10 +127,10 @@ function builderAgent(a: Attempt) {
 		cwd: a.wt,
 		profile: "build",
 		trace,
-		sandbox: sandboxOf(a.wt),
+		sandbox: sandboxOf(a.wt, a.agent),
 		readRoots: [a.wt],
 		writeRoots: [a.wt],
-		systemPrompt: `${BUILDER(a.spec)}\nTeammates: ${teammates.join(", ") || "none"}.\n${PROTOCOL}`,
+		systemPrompt: `${BUILDER(a.spec)}\nVisual evidence: \`agent-browser\` is on PATH and \`$EVIDENCE_DIR\` is writable. For UI/HTML changes, render and capture before/after screenshots into \`$EVIDENCE_DIR/*.png\` (\`agent-browser open <url>\`, \`agent-browser screenshot $EVIDENCE_DIR/after.png\`, \`agent-browser close\`) so the founder can inspect and accept directly from the dashboard.\nTeammates: ${teammates.join(", ") || "none"}.\n${PROTOCOL}`,
 		swarmTools: asWorkerTools([
 			...(teammates.length ? mailTools(a.agent, mailbox, teammates) : []),
 			...boardTools(a.agent, board),
@@ -143,7 +147,7 @@ function testerAgent(a: Attempt, i: number) {
 		cwd: a.wt,
 		profile: "build",
 		trace,
-		sandbox: sandboxOf(a.wt),
+		sandbox: sandboxOf(a.wt, name),
 		readRoots: [a.wt],
 		writeRoots: [join(a.wt, "tests/probes")],
 		systemPrompt: `${testerPrompt({ opening: testerOpening(a.spec), rstDir, roleRules: ["While the builder works, read the sources and the builder's diff (git diff) and message the builder early about any problem you see, with a concrete example.", "When B is verified, claim your explore task and probe edges and failure paths with real experiments (run tests, write probes)."] })}\nTeammates: ${othersOf(name).join(", ") || "none"}.\n${PROTOCOL}`,
