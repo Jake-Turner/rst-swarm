@@ -1,5 +1,9 @@
 /**
- * Build & Test swarm. Usage: node src/swarms/build.ts <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
+ * Build & Test swarm. Usage: node src/swarms/build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
+ *  --root: the target repo root (a clone at <root>/clone; worktrees under <root>/wt), default TTECH_ROOT.
+ *  --gate: a shell command run in the worktree (via sandboxedShellFor(root)) as the whole gate; default
+ *          TTech's pre-commit.mjs --check-only + lint + vitest. It replaces only the checks, not the
+ *          requirement of a non-empty diff, and it does not need TTech's tests/ test-file convention.
  * tasks.json: [{ id, title, spec, acceptance, sources }]
  *  swarm : per task one builder + one RST tester, each task in its own worktree/branch swarm/<id>.
  *  solo  : one worker does the first task alone on branch baseline/<id> (the baseline floor).
@@ -14,11 +18,11 @@ import { pickWinner } from "../core/metrics.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
-import { gateVerifier, makeWorktree, worktreeDrift, TTECH_ROOT } from "../adapters/ttech/gate.ts";
+import { gateVerifier, makeWorktree, sandboxedShellFor, worktreeDrift } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 import { testerPrompt } from "./prompts.ts";
-import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
+import { asWorkerTools, parseSwarmArgs, workerFactory } from "./workers.ts";
 
 interface Spec {
 	id: string;
@@ -34,10 +38,12 @@ interface Attempt {
 	agent: string;
 	wt: string;
 }
-const { backend, args } = parseBackend(process.argv.slice(2));
+const { backend, root, gate, args } = parseSwarmArgs(process.argv.slice(2));
 const [file, mode = "swarm", budget = "0.5", nArg = "3"] = args;
 if (!file || !["swarm", "solo", "bestof"].includes(mode))
-	throw new Error("usage: build.ts [--backend pi|vibe] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]");
+	throw new Error(
+		"usage: build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]",
+	);
 const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
 /** Independent workers in one run, capped so the run stays under 6 concurrent sessions. */
 const N = Math.min(5, Math.max(1, Math.floor(Number(nArg)) || 3));
@@ -45,10 +51,18 @@ const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
 const factory = await workerFactory(backend, dir);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
-const clone = `${TTECH_ROOT}/clone`;
+const clone = `${root}/clone`;
 const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";
 const branchOf = (s: Spec, k?: number) =>
 	`${prefix}/${s.id}-${Date.now().toString(36)}${k === undefined ? "" : `-${k}`}`;
+
+/** What the board tells a builder its gate will do: the TTech default, or the custom command. */
+const TTECH_GATE =
+	"The harness gate: stages your worktree, requires at least one tests/**/*.test.ts file in the diff, runs scripts/hooks/pre-commit.mjs --check-only and the related vitest unit tests. Do not commit yourself.";
+const gateNote = (g?: string) =>
+	g === undefined
+		? TTECH_GATE
+		: `The harness gate: stages your worktree, requires a non-empty diff, then runs \`${g}\` inside the sandbox. It commits to your branch only if that exits 0. Do not commit yourself.`;
 
 const attempts: Attempt[] = [];
 for (const s of chosen) {
@@ -60,7 +74,7 @@ for (const s of chosen) {
 			spec: s,
 			taskId: `B${n}`,
 			agent: mode === "bestof" ? `solo-${k}` : mode === "solo" ? "solo" : `builder-${n}`,
-			wt: makeWorktree(branchOf(s, k)),
+			wt: makeWorktree(branchOf(s, k), root),
 		});
 	}
 }
@@ -74,12 +88,14 @@ const verifiedShas = new Map<string, string>();
 const board = new Board(
 	trace,
 	{
-		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, undefined, {
+		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, sandboxedShellFor(root), {
+			gate,
 			onCommit: (taskId, sha) => verifiedShas.set(taskId, sha),
 		}),
 		explore: rstVerifier({
 			worktreeOf: (t) => wtOf.get(t.id)!,
 			rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
+			shell: sandboxedShellFor(root),
 		}),
 	},
 	(n) => mailbox.unread(n),
@@ -92,7 +108,7 @@ attempts.forEach((a, i) => {
 		eligible: [a.agent],
 		maxAttempts: 4,
 		meta: { spec: a.spec.id },
-		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance}\nSOURCES: ${a.spec.sources.join(", ")}\n\nThe harness gate: stages your worktree, requires at least one tests/**/*.test.ts file in the diff, runs scripts/hooks/pre-commit.mjs --check-only and the related vitest unit tests. Do not commit yourself.`,
+		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance}\nSOURCES: ${a.spec.sources.join(", ")}\n\n${gateNote(gate)}`,
 	});
 	if (!testers[i]) return;
 	const x = `X${i + 1}`;
@@ -108,11 +124,11 @@ attempts.forEach((a, i) => {
 });
 
 const BUILDER = (s: Spec) =>
-	`You are the BUILDER for task "${s.title}" in the TTech/waas repo (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a unit test under tests/ that would fail without your change. Run the relevant vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
+	`You are the BUILDER for task "${s.title}" in ${gate === undefined ? "the TTech/waas repo" : `the repo rooted at ${root}`} (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a test that would fail without your change. Run the relevant ${gate === undefined ? "vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files" : `checks yourself (the harness runs \`${gate}\`)`} before reporting. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
 const testerOpening = (s: Spec) =>
 	`You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd).`;
 
-const sandboxOf = (wt: string) => ({ ro: [TTECH_ROOT], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt });
+const sandboxOf = (wt: string) => ({ ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt });
 const othersOf = (name: string) => names.filter((n) => n !== name);
 
 function builderAgent(a: Attempt) {
