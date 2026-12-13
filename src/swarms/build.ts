@@ -21,6 +21,7 @@ import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, sandboxedShellFor, worktreeDrift } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { gardenRun, loadVaultBrief } from "./garden.ts";
 import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseSwarmArgs, workerFactory } from "./workers.ts";
 
@@ -101,6 +102,7 @@ const board = new Board(
 	(n) => mailbox.unread(n),
 );
 attempts.forEach((a, i) => {
+	const vaultBrief = loadVaultBrief({ root, spec: a.spec.id, title: a.spec.title });
 	board.create({
 		id: a.taskId,
 		kind: "build",
@@ -108,7 +110,14 @@ attempts.forEach((a, i) => {
 		eligible: [a.agent],
 		maxAttempts: 4,
 		meta: { spec: a.spec.id },
-		spec: `${a.spec.spec}\n\nACCEPTANCE: ${a.spec.acceptance ?? ""}\nSOURCES: ${(a.spec.sources ?? []).join(", ")}\n\n${gateNote(gate)}`,
+		spec: [
+			a.spec.spec,
+			`ACCEPTANCE: ${a.spec.acceptance ?? ""}\nSOURCES: ${(a.spec.sources ?? []).join(", ")}`,
+			vaultBrief,
+			gateNote(gate),
+		]
+			.filter(Boolean)
+			.join("\n\n"),
 	});
 	if (!testers[i]) return;
 	const x = `X${i + 1}`;
@@ -119,7 +128,13 @@ attempts.forEach((a, i) => {
 		title: `Explore: ${a.spec.title}`,
 		eligible: [testers[i]!],
 		after: [a.taskId],
-		spec: `Exploratory test of ${a.taskId} (${a.spec.title}). Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).`,
+		spec: [
+			`Exploratory test of ${a.taskId} (${a.spec.title}).`,
+			vaultBrief,
+			"Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).",
+		]
+			.filter(Boolean)
+			.join("\n\n"),
 	});
 });
 
@@ -244,6 +259,11 @@ writeOutcome(
 	outcome,
 	winner === undefined ? { mode, summary, ...billing } : { mode, summary, winner, ...billing },
 );
+try {
+	await gardenRun(dir);
+} catch {
+	// non-fatal: build outcome is already recorded
+}
 console.log(
 	JSON.stringify({
 		dir,

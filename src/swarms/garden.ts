@@ -21,9 +21,12 @@ import { promisify } from "node:util";
 import type { OracleCoverage } from "../core/hiccups.ts";
 import {
 	buildGardenPrompt,
+	type FounderOracle,
+	inferProjectFromText,
 	inferSubsystem,
 	parseGardenResponse,
 	renderProductElementMarkdown,
+	renderVaultBrief,
 	renderVaultIndexMarkdown,
 	type ProductElementNote,
 } from "../core/htsm-vault.ts";
@@ -61,11 +64,71 @@ async function callVibeGardener(prompt: string, vibeHome: string): Promise<strin
 }
 
 function inferProject(root: string | undefined, spec: string): string {
-	const r = `${root ?? ""} ${spec}`.toLowerCase();
-	if (r.includes("jobfind")) return "jobfind";
-	if (r.includes("ttech") || r.includes("waas")) return "ttech";
-	if (r.includes("/projects/harness") || r.includes("harness-")) return "harness";
-	return "ttech";
+	return inferProjectFromText(root, spec);
+}
+
+/**
+ * Loads the living HTSM Vault note for a subsystem + recent Founder Oracles from decisions.jsonl
+ * and returns a compact prompt brief (empty string if neither exists).
+ */
+export function loadVaultBrief(opts: {
+	root?: string;
+	spec?: string;
+	title?: string;
+	vaultDir?: string;
+	decisionsFile?: string;
+}): string {
+	const harnessRoot = resolve(import.meta.dirname, "..", "..");
+	const vaultRoot = resolve(opts.vaultDir ?? process.env.HARNESS_VAULT_DIR ?? join(harnessRoot, "vault"));
+	const project = inferProjectFromText(opts.root, opts.spec ?? opts.title ?? "");
+	const sub = inferSubsystem({ spec: opts.spec, title: opts.title, project });
+	const notePath = join(vaultRoot, project, "product-elements", `${sub.id}.json`);
+	let note: ProductElementNote | undefined;
+	if (existsSync(notePath)) {
+		try {
+			note = JSON.parse(readFileSync(notePath, "utf8")) as ProductElementNote;
+		} catch {
+			// ignore malformed note
+		}
+	}
+	const decFile =
+		opts.decisionsFile ??
+		process.env.ENGINE_DECISIONS_FILE ??
+		join(homedir(), "dev", "TTech-project", "engine", "decisions.jsonl");
+	const oracles: FounderOracle[] = [];
+	if (existsSync(decFile)) {
+		for (const line of readFileSync(decFile, "utf8").split("\n")) {
+			if (!line.trim()) continue;
+			try {
+				const row = JSON.parse(line) as {
+					verdict?: string;
+					spec?: string;
+					note?: string;
+					ts?: string;
+					imageNotes?: Array<{ file?: string; note?: string }>;
+				};
+				const combined = [
+					row.note ?? "",
+					...(Array.isArray(row.imageNotes)
+						? row.imageNotes.map((n) => `[${n.file ?? "img"}] ${n.note ?? ""}`)
+						: []),
+				]
+					.filter(Boolean)
+					.join(" | ")
+					.trim();
+				if (!combined) continue;
+				oracles.push({
+					verdict: row.verdict === "rejected" ? "rejected" : "accepted",
+					spec: String(row.spec ?? ""),
+					note: combined,
+					ts: row.ts,
+				});
+			} catch {
+				// ignore
+			}
+		}
+	}
+	return renderVaultBrief(note, oracles);
 }
 
 function readEvidenceManifest(runDir: string): Array<{ file: string; purpose?: string }> {

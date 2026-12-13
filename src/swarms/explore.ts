@@ -17,6 +17,7 @@ import { gitDirFor, makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapt
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 import { runDebrief } from "./debrief.ts";
+import { loadVaultBrief } from "./garden.ts";
 import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
@@ -73,14 +74,22 @@ if (import.meta.main) {
 		},
 		(n) => mailbox.unread(n),
 	);
-	for (const c of charters)
+	for (const c of charters) {
+		const vaultBrief = loadVaultBrief({ root, spec: c.id, title: c.title });
 		board.create({
 			id: `X-${c.id}`,
 			kind: "explore",
 			title: c.title,
 			eligible: [`tester-${c.id}`],
-			spec: `CHARTER: ${c.charter}\n\nReport findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).`,
+			spec: [
+				`CHARTER: ${c.charter}`,
+				vaultBrief,
+				"Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).",
+			]
+				.filter(Boolean)
+				.join("\n\n"),
 		});
+	}
 
 	const agents = await Promise.all(
 		charters.map((c) => {

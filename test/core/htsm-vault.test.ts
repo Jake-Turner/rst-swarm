@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	buildGardenPrompt,
+	inferProjectFromText,
 	inferSubsystem,
 	parseGardenResponse,
 	renderProductElementMarkdown,
+	renderVaultBrief,
 	renderVaultIndexMarkdown,
 } from "../../src/core/htsm-vault.ts";
 
@@ -160,5 +162,62 @@ describe("htsm-vault core", () => {
 		assert.match(prompt, /How's the testing\?/);
 		assert.match(prompt, /How do we know\?/);
 		assert.match(prompt, /\/terms quotes £99/);
+	});
+
+	it("renders a compact closed-loop vault brief with open risks, dark areas, and founder oracles", () => {
+		assert.equal(renderVaultBrief(undefined, []), "");
+		assert.equal(inferProjectFromText("/home/esp/projects/harness/runs/ttech/wt/foo", "bar"), "ttech");
+		assert.equal(inferProjectFromText("/home/esp/projects/harness/runs/jobfind/wt/foo", "bar"), "jobfind");
+
+		const sampleRaw = JSON.stringify({
+			status: "risks-open",
+			sfdpot: {
+				Structure: ["DesignDock"],
+				Function: ["Palette"],
+				Data: [],
+				Interfaces: [],
+				Platform: [],
+				Operations: [],
+				Time: [],
+			},
+			qualityCriteria: { Capability: "Works" },
+			openRisks: [
+				{ id: "d7-colourset-readers", risk: "certify ignores choice.palette", oracle: "[Claims]", status: "open" },
+			],
+			story: {
+				howIsTheProduct: { summary: "Open risk on D7", working: ["Dock"], openRisks: ["D7"], changedThisRun: [] },
+				howIsTheTesting: {
+					summary: "Shallow",
+					depth: "shallow",
+					sfdpotCovered: ["Structure"],
+					sfdpotDark: ["Time"],
+					hiccupsCovered: [],
+					hiccupsBlindSpots: ["History"],
+					obstacles: ["file:// blocked"],
+				},
+				howDoWeKnow: {
+					summary: "Unit tests",
+					provenClaims: ["Dock renders"],
+					unverifiedClaims: ["Live persist"],
+					evidenceRefs: [],
+				},
+			},
+		});
+		const note = parseGardenResponse(sampleRaw, {
+			project: "ttech",
+			subsystemId: "colours-lane-and-photo-library",
+			subsystemTitle: "Colours Lane & Photo Library (ADR 0089)",
+			runId: "run-1",
+			sha: "0bfa54c7",
+		});
+		const brief = renderVaultBrief(note, [
+			{ verdict: "rejected", spec: "dental-demo", note: "No AI-slop bold pill badges above titles" },
+		]);
+		assert.match(brief, /LIVING HTSM VAULT BRIEF/);
+		assert.match(brief, /d7-colourset-readers/);
+		assert.match(brief, /SFDPOT dark areas to probe: .*Time/);
+		assert.match(brief, /Founder Oracles/);
+		assert.match(brief, /No AI-slop bold pill badges/);
+		assert.ok(brief.length <= 2200);
 	});
 });

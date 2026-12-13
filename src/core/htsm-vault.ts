@@ -624,3 +624,61 @@ export function renderVaultIndexMarkdown(
 
 	return lines.join("\n");
 }
+
+export interface FounderOracle {
+	verdict: "accepted" | "rejected";
+	spec: string;
+	note: string;
+	ts?: string;
+}
+
+export function inferProjectFromText(root: string | undefined, spec: string): string {
+	const r = `${root ?? ""} ${spec}`.toLowerCase();
+	if (r.includes("jobfind")) return "jobfind";
+	if (r.includes("ttech") || r.includes("waas")) return "ttech";
+	if (r.includes("/projects/harness") || r.includes("harness-")) return "harness";
+	return "ttech";
+}
+
+/**
+ * Renders a compact (~1.5k char) closed-loop mental model brief from the living HTSM Vault
+ * plus recent Founder Oracles (from decisions.jsonl) to inject into explore/build prompts.
+ */
+export function renderVaultBrief(note: ProductElementNote | undefined, founderOracles: FounderOracle[] = []): string {
+	if (!note && founderOracles.length === 0) return "";
+	const lines: string[] = [
+		"LIVING HTSM VAULT BRIEF (do not rediscover what is already known; probe dark areas & verify open risks):",
+	];
+	if (note) {
+		lines.push(
+			`- Subsystem: ${note.title} (${note.project}/${note.id}) | status=${note.status} | sessions=${note.sessions.length}${note.lastTestedSha ? ` | lastSha=${note.lastTestedSha}` : ""}`,
+		);
+		const openRisks = note.openRisks.filter((r) => r.status !== "resolved").slice(0, 5);
+		if (openRisks.length) {
+			lines.push("- Known open/watching risks:");
+			for (const r of openRisks) {
+				lines.push(`  * [${r.status}] ${r.id}: ${r.risk.slice(0, 160)}`);
+			}
+		}
+		const dark = note.story.howIsTheTesting.sfdpotDark;
+		if (dark.length) {
+			lines.push(`- SFDPOT dark areas to probe: ${dark.join(", ")}`);
+		}
+		const blind = note.story.howIsTheTesting.hiccupsBlindSpots;
+		if (blind.length) {
+			lines.push(`- FEW HICCUPS blind spots: ${blind.join(", ")}`);
+		}
+		const obs = note.story.howIsTheTesting.obstacles.slice(0, 3);
+		if (obs.length) {
+			lines.push(`- Known testing obstacles: ${obs.map((o) => o.slice(0, 120)).join(" | ")}`);
+		}
+	}
+	const relevantOracles = founderOracles.filter((o) => o.note.trim().length > 0).slice(-5);
+	if (relevantOracles.length) {
+		lines.push("- Founder Oracles (recent accept/reject preferences):");
+		for (const o of relevantOracles) {
+			lines.push(`  * [${o.verdict.toUpperCase()} ${o.spec || "run"}] ${o.note.slice(0, 180)}`);
+		}
+	}
+	return lines.join("\n").slice(0, 2200);
+}
