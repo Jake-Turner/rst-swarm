@@ -5,9 +5,9 @@
  * to the task branch only if everything passes.
  */
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
 import type { TraceSink } from "../../core/trace.ts";
 import { sandboxCommand } from "../sandbox/bwrap.ts";
@@ -142,15 +142,20 @@ export function gateVerifier(
 }
 
 export function makeWorktree(name: string, root = TTECH_ROOT): string {
-	const wt = `${root}/wt/${name}`;
-	git(`${root}/clone`, "worktree", "add", "-q", "-b", name, wt, "HEAD");
-	if (existsSync(`${root}/clone/node_modules`))
-		execFileSync("ln", ["-s", `${root}/clone/node_modules`, `${wt}/node_modules`]);
+	const hasCloneDir = existsSync(`${root}/clone/.git`);
+	const repoDir = hasCloneDir ? `${root}/clone` : root;
+	const wt = hasCloneDir
+		? `${root}/wt/${name}`
+		: `${dirname(TTECH_ROOT)}/wt/${basename(root)}/${name}`;
+	mkdirSync(dirname(wt), { recursive: true });
+	git(repoDir, "worktree", "add", "-q", "-b", name, wt, "HEAD");
+	if (existsSync(`${repoDir}/node_modules`))
+		execFileSync("ln", ["-s", `${repoDir}/node_modules`, `${wt}/node_modules`]);
 	// TTech's astro-check installs a pinned checker at gate time; the sandbox has no network.
-	if (existsSync(`${root}/clone/tools/astro-check/node_modules`))
+	if (existsSync(`${repoDir}/tools/astro-check/node_modules`))
 		execFileSync("ln", [
 			"-s",
-			`${root}/clone/tools/astro-check/node_modules`,
+			`${repoDir}/tools/astro-check/node_modules`,
 			`${wt}/tools/astro-check/node_modules`,
 		]);
 	return wt;

@@ -51,7 +51,7 @@ const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
 const factory = await workerFactory(backend, dir);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
-const clone = `${root}/clone`;
+const clone = existsSync(`${root}/clone/.git`) ? `${root}/clone` : root;
 const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";
 const branchOf = (s: Spec, k?: number) =>
 	`${prefix}/${s.id}-${Date.now().toString(36)}${k === undefined ? "" : `-${k}`}`;
@@ -131,7 +131,9 @@ const testerOpening = (s: Spec) =>
 const sandboxOf = (wt: string, name: string) => {
 	const evidenceDir = join(dir, "evidence", name);
 	mkdirSync(evidenceDir, { recursive: true });
-	return { ro: [root], rw: [wt, `${clone}/.git`, `${clone}/node_modules`], cwd: wt, evidenceDir };
+	const rw = [wt, `${clone}/.git`];
+	if (existsSync(`${clone}/node_modules`)) rw.push(`${clone}/node_modules`);
+	return { ro: [root], rw, cwd: wt, evidenceDir };
 };
 const othersOf = (name: string) => names.filter((n) => n !== name);
 
