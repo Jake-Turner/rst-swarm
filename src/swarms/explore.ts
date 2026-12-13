@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Board } from "../core/board.ts";
+import { classifyOracles, type OracleFinding } from "../core/hiccups.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
@@ -124,6 +125,13 @@ if (import.meta.main) {
 			? JSON.parse(readFileSync(join(p, "summary.json"), "utf8"))
 			: undefined;
 	};
+	// I1: oracle coverage is a first-class run output. Every recorded finding is scanned for its
+	// FEW HICCUPS lens (both the report's summary and its evidence are scanned, since the oracle
+	// tag and the lens's own words can appear in either),
+	// so outcome.json names the lenses used and the blind spots this run never looked through.
+	const findings: OracleFinding[] = board
+		.list()
+		.flatMap((t) => t.reports.map((r) => ({ problem: r.summary, oracle: r.evidence })));
 	const summary = charters.map((c) => {
 		const x = board.get(`X-${c.id}`)!;
 		return {
@@ -144,6 +152,7 @@ if (import.meta.main) {
 		mode: "explore",
 		root,
 		summary,
+		hiccups: classifyOracles(findings),
 		backend: factory.backend,
 		billing: factory.billing,
 	});
