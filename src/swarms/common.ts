@@ -1,4 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SwarmOutcome } from "../core/swarm.ts";
 
 export const PROTOCOL = `
@@ -15,9 +17,10 @@ TEAM PROTOCOL (enforced by the harness):
 
 export const WORKER_MODEL_NOTE = "DeepSeek V4.1 Flash";
 
-export function runDir(kind: string): string {
-	const id = `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${kind}`;
-	const dir = `/home/esp/projects/harness/runs/${id}`;
+export function runDir(kind: string, baseDir = "/home/esp/projects/harness/runs"): string {
+	const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+	const suffix = randomBytes(3).toString("hex");
+	const dir = join(baseDir, `${stamp}-${kind}-${suffix}`);
 	mkdirSync(dir, { recursive: true });
 	return dir;
 }
