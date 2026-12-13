@@ -1,13 +1,18 @@
 /**
  * Hexagonal budget & pace planner (pure core, zero I/O).
- * Decides which billing bucket (subscription vs metered API) to draw from and packs a
- * balanced Big / Large / Small activity mix to spend remaining allowance productively by reset date.
+ *
+ * Selects the healthiest billing bucket (subscription credits before metered API) and packs a
+ * discipline-tilted daily wave grounded in Rapid Software Testing (Four Frames: Intention,
+ * Discipline, Testability, Realization; Round-Earth Test Strategy: Surface, Subterranean,
+ * Platform) paired with iterative value builds and prospect audits across projects.
  */
 import type { Backend } from "./worker-port.ts";
 
 export type BillingKind = "subscription" | "metered";
 export type ActivitySize = "big" | "large" | "small";
-export type ActivityKind = "explore" | "build" | "bestof" | "harness" | "experiment";
+export type ActivityKind = "explore" | "build" | "audit" | "polish";
+export type RstFrame = "intention" | "discipline" | "testability" | "realization";
+export type RoundEarthSphere = "surface" | "subterranean" | "platform";
 
 export interface BillingBucket {
 	id: string;
@@ -29,14 +34,40 @@ export interface PaceActivity {
 	title: string;
 	estCostEur: number;
 	kind: ActivityKind;
+	/** RST Four Frames lens (Bolton 2025). */
+	frame?: RstFrame;
+	/** Round-Earth Test Strategy sphere (Bach 2018): risk grows toward the user. */
+	sphere?: RoundEarthSphere;
+	/** Governing ADR or implementation plan path. */
+	planRef?: string;
+	/** Short boundary statement: what is in scope and what is explicitly excluded. */
+	scope?: string;
+	/** Named heuristic oracles used to recognise problems (never just "the spec"). */
+	oracles?: string[];
 	repeatable?: boolean;
 }
 
 export interface PaceGoal {
 	id: string;
 	title: string;
+	/** Target repository / project key (e.g. "ttech", "harness", "jobfind"). */
+	project?: string;
+	/** Default governing plan or ADR path for this goal. */
+	planRef?: string;
+	/** High-level scope boundary for this goal. */
+	scope?: string;
 	weight: number;
 	activities: PaceActivity[];
+}
+
+export interface PacePolicy {
+	/**
+	 * Minimum share of the daily budget reserved for deep RST exploration (`kind: "explore"`)
+	 * before build/audit/polish items consume remaining headroom. Default: 0.45 (45%).
+	 */
+	minExploreShare?: number;
+	/** Maximum number of `size: "big"` builds in one daily wave to protect review quality. Default: 1. */
+	maxBigBuilds?: number;
 }
 
 export interface BucketStatus {
@@ -49,6 +80,9 @@ export interface BucketStatus {
 export interface PlannedActivity {
 	goalId: string;
 	goalTitle: string;
+	project: string;
+	planRef?: string;
+	scope?: string;
 	activity: PaceActivity;
 	count: number;
 	totalEur: number;
@@ -61,10 +95,18 @@ export interface PacePlan {
 	dailyBudgetEur: number;
 	plannedEur: number;
 	leftoverEur: number;
+	exploreEur: number;
+	exploreShare: number;
+	byKind: Record<string, number>;
+	byProject: Record<string, number>;
+	byFrame: Record<string, number>;
+	bySphere: Record<string, number>;
 	picked: PlannedActivity[];
 }
 
 const MS_PER_DAY = 86_400_000;
+const DEFAULT_MIN_EXPLORE_SHARE = 0.45;
+const DEFAULT_MAX_BIG_BUILDS = 1;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -107,26 +149,39 @@ export function selectActiveBucket(buckets: readonly BillingBucket[], nowMs: num
 }
 
 /**
- * Packs a balanced Big / Large / Small daily menu within the active bucket's daily target:
- * pass 1 picks at most one "big" activity, pass 2 picks up to one "large" per goal (by weight),
- * pass 3 fills remaining headroom with "small" activities across goals (respecting `repeatable`).
+ * Packs a discipline-tilted daily wave within the active bucket's daily target:
+ * - Pass 1 (Deep Exploration Floor): reserves `minExploreShare` (default 45%) for `explore`
+ *   activities across goals, prioritising Round-Earth sphere diversity (`surface`, `subterranean`,
+ *   `platform`) and RST Four Frames (`realization`, `testability`, `intention`, `discipline`).
+ * - Pass 2 (Big Iterative Value Builds): picks at most `maxBigBuilds` (default 1) big build plus
+ *   large builds across projects by goal weight.
+ * - Pass 3 (Prospect Audits, Polish & Remaining Exploration): round-robins remaining non-big
+ *   activities (including repeatable audits/polish/explore) across projects until budget fills.
  */
 export function planPace(input: {
 	buckets: readonly BillingBucket[];
 	goals: readonly PaceGoal[];
 	nowMs: number;
+	policy?: PacePolicy;
 }): PacePlan {
 	const bucketStates = input.buckets.map((b) => evaluateBucket(b, input.nowMs));
 	const activeBucket = selectActiveBucket(input.buckets, input.nowMs);
 	const dailyBudgetEur = activeBucket ? activeBucket.targetDailyEur : 0;
 	const sortedGoals = [...input.goals].sort((a, b) => b.weight - a.weight);
 
+	const minExploreShare = Math.min(1, Math.max(0, input.policy?.minExploreShare ?? DEFAULT_MIN_EXPLORE_SHARE));
+	const maxBigBuilds = Math.max(0, input.policy?.maxBigBuilds ?? DEFAULT_MAX_BIG_BUILDS);
+	const exploreFloorEur = round2(dailyBudgetEur * minExploreShare);
+
 	const pickedMap = new Map<string, PlannedActivity>();
 	let spent = 0;
+	let exploreSpent = 0;
+	let bigBuildsPicked = 0;
 
 	const tryAdd = (goal: PaceGoal, act: PaceActivity): boolean => {
 		if (act.estCostEur <= 0) return false;
 		if (round2(spent + act.estCostEur) > dailyBudgetEur) return false;
+		if (act.kind === "build" && act.size === "big" && bigBuildsPicked >= maxBigBuilds) return false;
 		const key = `${goal.id}:${act.id}`;
 		const existing = pickedMap.get(key);
 		if (existing && !act.repeatable) return false;
@@ -137,34 +192,76 @@ export function planPace(input: {
 			pickedMap.set(key, {
 				goalId: goal.id,
 				goalTitle: goal.title,
+				project: goal.project ?? goal.id,
+				planRef: act.planRef ?? goal.planRef,
+				scope: act.scope ?? goal.scope,
 				activity: act,
 				count: 1,
 				totalEur: round2(act.estCostEur),
 			});
 		}
 		spent = round2(spent + act.estCostEur);
+		if (act.kind === "explore") exploreSpent = round2(exploreSpent + act.estCostEur);
+		if (act.kind === "build" && act.size === "big") bigBuildsPicked += 1;
 		return true;
 	};
 
-	// Pass 1: one anchor "big" activity from the highest-weighted goal that fits
-	for (const g of sortedGoals) {
-		const big = g.activities.find((a) => a.size === "big");
-		if (big && tryAdd(g, big)) break;
+	// Pass 1: Deep RST exploration floor — sweep Round-Earth spheres & goals for coverage breadth
+	const sphereOrder: (RoundEarthSphere | undefined)[] = ["surface", "subterranean", "platform", undefined];
+	for (const targetSphere of sphereOrder) {
+		if (exploreSpent >= exploreFloorEur) break;
+		for (const g of sortedGoals) {
+			if (exploreSpent >= exploreFloorEur) break;
+			const match = g.activities.find(
+				(a) =>
+					a.kind === "explore" &&
+					(targetSphere === undefined ? true : a.sphere === targetSphere) &&
+					!pickedMap.has(`${g.id}:${a.id}`),
+			);
+			if (match) tryAdd(g, match);
+		}
+	}
+	// Top up exploration floor if still short, using any remaining explore activities
+	if (exploreSpent < exploreFloorEur) {
+		for (let round = 0; round < 6 && exploreSpent < exploreFloorEur; round++) {
+			let addedAny = false;
+			for (const g of sortedGoals) {
+				if (exploreSpent >= exploreFloorEur) break;
+				for (const act of g.activities.filter((a) => a.kind === "explore")) {
+					if (tryAdd(g, act)) {
+						addedAny = true;
+						break;
+					}
+				}
+			}
+			if (!addedAny) break;
+		}
 	}
 
-	// Pass 2: one "large" activity per goal in priority order
+	// Pass 2: Big iterative value builds (capped by maxBigBuilds), then large builds across projects
 	for (const g of sortedGoals) {
-		for (const act of g.activities.filter((a) => a.size === "large")) {
+		const bigBuild = g.activities.find((a) => a.kind === "build" && a.size === "big");
+		if (bigBuild && tryAdd(g, bigBuild)) break;
+	}
+	for (const g of sortedGoals) {
+		for (const act of g.activities.filter((a) => a.kind === "build" && a.size === "large")) {
 			if (tryAdd(g, act)) break;
 		}
 	}
 
-	// Pass 3: round-robin "small" activities across goals until budget fills or no activity fits
-	const maxSmallRounds = 12;
-	for (let round = 0; round < maxSmallRounds; round++) {
+	// Pass 3: Prospect audits, polish, small builds, and repeatable exploration round-robin across goals
+	const maxFillRounds = 16;
+	for (let round = 0; round < maxFillRounds; round++) {
 		let addedAny = false;
 		for (const g of sortedGoals) {
-			for (const act of g.activities.filter((a) => a.size === "small")) {
+			const candidates = g.activities.filter(
+				(a) =>
+					a.kind === "audit" ||
+					a.kind === "polish" ||
+					(a.kind === "explore" && a.size !== "big") ||
+					(a.kind === "build" && a.size === "small"),
+			);
+			for (const act of candidates) {
 				if (tryAdd(g, act)) {
 					addedAny = true;
 					break;
@@ -174,6 +271,22 @@ export function planPace(input: {
 		if (!addedAny) break;
 	}
 
+	const picked = [...pickedMap.values()];
+	const byKind: Record<string, number> = {};
+	const byProject: Record<string, number> = {};
+	const byFrame: Record<string, number> = {};
+	const bySphere: Record<string, number> = {};
+	for (const p of picked) {
+		byKind[p.activity.kind] = round2((byKind[p.activity.kind] ?? 0) + p.totalEur);
+		byProject[p.project] = round2((byProject[p.project] ?? 0) + p.totalEur);
+		if (p.activity.frame) {
+			byFrame[p.activity.frame] = round2((byFrame[p.activity.frame] ?? 0) + p.totalEur);
+		}
+		if (p.activity.sphere) {
+			bySphere[p.activity.sphere] = round2((bySphere[p.activity.sphere] ?? 0) + p.totalEur);
+		}
+	}
+
 	return {
 		nowIso: new Date(input.nowMs).toISOString(),
 		buckets: bucketStates,
@@ -181,11 +294,24 @@ export function planPace(input: {
 		dailyBudgetEur,
 		plannedEur: round2(spent),
 		leftoverEur: round2(Math.max(0, dailyBudgetEur - spent)),
-		picked: [...pickedMap.values()],
+		exploreEur: round2(exploreSpent),
+		exploreShare: spent > 0 ? round2(exploreSpent / spent) : 0,
+		byKind,
+		byProject,
+		byFrame,
+		bySphere,
+		picked,
 	};
 }
 
-/** Formats a compact prompt brief for a small frontier decision turn to turn the pace plan into concrete tasks. */
+function fmtMap(map: Record<string, number>): string {
+	return Object.entries(map)
+		.sort((a, b) => b[1] - a[1])
+		.map(([k, v]) => `${k} €${v.toFixed(2)}`)
+		.join(" · ");
+}
+
+/** Formats a compact RST-disciplined brief for a decision turn or operator wave approval. */
 export function formatPaceBrief(plan: PacePlan): string {
 	const lines: string[] = [];
 	if (!plan.activeBucket) {
@@ -201,12 +327,33 @@ export function formatPaceBrief(plan: PacePlan): string {
 			`Other buckets: ${other.map((b) => `${b.bucket.label}: €${b.remainingEur.toFixed(2)} left (${b.bucket.billing})`).join("; ")}.`,
 		);
 	}
-	lines.push(`Suggested today's mix (€${plan.plannedEur.toFixed(2)} / €${plan.dailyBudgetEur.toFixed(2)}):`);
+	const pct = Math.round(plan.exploreShare * 100);
+	lines.push(
+		`Discipline mix (€${plan.plannedEur.toFixed(2)} / €${plan.dailyBudgetEur.toFixed(2)}, exploration ${pct}%): ${fmtMap(plan.byKind)}`,
+	);
+	if (Object.keys(plan.byProject).length) {
+		lines.push(`Cross-project: ${fmtMap(plan.byProject)}`);
+	}
+	if (Object.keys(plan.byFrame).length || Object.keys(plan.bySphere).length) {
+		const parts: string[] = [];
+		if (Object.keys(plan.byFrame).length) parts.push(`RST Frames: ${fmtMap(plan.byFrame)}`);
+		if (Object.keys(plan.bySphere).length) parts.push(`Round-Earth: ${fmtMap(plan.bySphere)}`);
+		lines.push(parts.join(" | "));
+	}
+	lines.push("Suggested wave:");
 	for (const p of plan.picked) {
 		const mult = p.count > 1 ? ` ×${p.count}` : "";
-		lines.push(
-			`- [${p.activity.size.toUpperCase()} · ${p.activity.kind}] ${p.activity.title}${mult} (~€${p.totalEur.toFixed(2)}) — Goal: ${p.goalTitle}`,
-		);
+		const lens = [p.activity.frame, p.activity.sphere].filter(Boolean).join("/");
+		const tag = [p.activity.size.toUpperCase(), p.activity.kind, p.project, lens].filter(Boolean).join(" · ");
+		lines.push(`- [${tag}] ${p.activity.title}${mult} (~€${p.totalEur.toFixed(2)})`);
+		const meta: string[] = [];
+		if (p.planRef) meta.push(`plan: ${p.planRef}`);
+		if (p.scope) meta.push(`scope: ${p.scope}`);
+		if (p.activity.oracles?.length) meta.push(`oracles: ${p.activity.oracles.join(", ")}`);
+		if (meta.length) lines.push(`    ${meta.join(" | ")}`);
 	}
+	lines.push(
+		"RST discipline: every exploration session reports Problem / Example / Oracle + what was NOT looked at (limits); testing stops on judgement, not case count.",
+	);
 	return lines.join("\n");
 }

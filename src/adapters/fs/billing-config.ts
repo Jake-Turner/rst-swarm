@@ -1,36 +1,63 @@
 /**
- * Outbound config adapter for hexagonal billing buckets, default backend, and pace goals.
- * Reads `harness.config.json` (or HARNESS_CONFIG env path) with a safe fallback when absent.
+ * Outbound config adapter for hexagonal billing buckets, default backend, pace policy, and goals.
+ * Reads and updates `harness.config.json` (or HARNESS_CONFIG env path) with a safe fallback when absent.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type BillingBucket, type PaceGoal, selectActiveBucket } from "../../core/budget-pace.ts";
+import { type BillingBucket, type PaceGoal, type PacePolicy, selectActiveBucket } from "../../core/budget-pace.ts";
 import type { Backend } from "../../core/worker-port.ts";
 
 export interface HarnessBillingConfig {
 	defaultBackend?: Backend;
+	policy?: PacePolicy;
 	buckets: BillingBucket[];
 	goals: PaceGoal[];
 }
 
 const DEFAULT_CONFIG_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "harness.config.json");
 
+export function resolveBillingConfigPath(configPath?: string): string {
+	return configPath ?? process.env.HARNESS_CONFIG ?? DEFAULT_CONFIG_PATH;
+}
+
 export function loadBillingConfig(configPath?: string): HarnessBillingConfig {
-	const p = configPath ?? process.env.HARNESS_CONFIG ?? DEFAULT_CONFIG_PATH;
+	const p = resolveBillingConfigPath(configPath);
 	if (!existsSync(p)) return { buckets: [], goals: [] };
 	try {
 		const raw = JSON.parse(readFileSync(p, "utf8")) as Partial<HarnessBillingConfig>;
 		const defaultBackend =
 			raw.defaultBackend === "pi" || raw.defaultBackend === "vibe" ? raw.defaultBackend : undefined;
+		const policy = raw.policy && typeof raw.policy === "object" ? raw.policy : undefined;
 		return {
 			defaultBackend,
+			policy,
 			buckets: Array.isArray(raw.buckets) ? raw.buckets : [],
 			goals: Array.isArray(raw.goals) ? raw.goals : [],
 		};
 	} catch {
 		return { buckets: [], goals: [] };
 	}
+}
+
+/**
+ * Persists a synced `spentEur` reading for a billing bucket in `harness.config.json`.
+ * Returns the updated config, or null if the file or bucket does not exist.
+ */
+export function updateBucketSpent(
+	bucketId: string,
+	spentEur: number,
+	configPath?: string,
+): HarnessBillingConfig | null {
+	if (!Number.isFinite(spentEur) || spentEur < 0) return null;
+	const p = resolveBillingConfigPath(configPath);
+	if (!existsSync(p)) return null;
+	const cfg = loadBillingConfig(p);
+	const bucket = cfg.buckets.find((b) => b.id === bucketId);
+	if (!bucket) return null;
+	bucket.spentEur = Math.round(spentEur * 100) / 100;
+	writeFileSync(p, `${JSON.stringify(cfg, null, 2)}\n`);
+	return cfg;
 }
 
 /**

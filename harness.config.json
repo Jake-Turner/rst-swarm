@@ -1,5 +1,9 @@
 {
   "defaultBackend": "vibe",
+  "policy": {
+    "minExploreShare": 0.45,
+    "maxBigBuilds": 1
+  },
   "buckets": [
     {
       "id": "mistral-vibe-sub",
@@ -28,86 +32,185 @@
   ],
   "goals": [
     {
-      "id": "dental-10-clients",
+      "id": "ttech-dental",
       "title": "10 paying UK dental practices at £349/mo by 31 March 2027",
+      "project": "ttech",
+      "planRef": "docs/plans/2026-10-12-lead-engine-operating-playbook.md",
+      "scope": "Dental pitch funnel (/demos/dental, 3-point audit report, /onboard?plan=dental) & East Midlands prospect audits; excludes live email sending.",
       "weight": 10,
       "activities": [
         {
-          "id": "bestof3-dental-pitch",
-          "size": "big",
-          "title": "Best-of-3 visual build of 3-point dental audit report & /demos/dental",
-          "estCostEur": 3.0,
-          "kind": "bestof",
-          "repeatable": false
-        },
-        {
-          "id": "dental-persona-swarm",
+          "id": "dental-surface-swarm",
           "size": "large",
-          "title": "5-persona RST exploration swarm on /demos/dental and /onboard?plan=dental",
-          "estCostEur": 1.8,
+          "title": "Multi-persona RST exploration on /demos/dental, 3-point audit report & /onboard?plan=dental",
+          "estCostEur": 2.0,
           "kind": "explore",
+          "frame": "realization",
+          "sphere": "surface",
+          "scope": "Mobile 390px + Desktop 1440px; dental principal, practice manager & keyboard-only user.",
+          "oracles": ["FEW HICCUPPS", "WCAG 2.1 AA/AAA contrast", "£349/mo £0 setup claim", "no fake £ demo prices"],
           "repeatable": false
         },
         {
-          "id": "lead-site-evidence",
+          "id": "dental-prospect-audit",
           "size": "small",
-          "title": "Capture mobile screenshot + PECR/UX audit for next dental prospect batch",
-          "estCostEur": 0.45,
-          "kind": "explore",
+          "title": "Prospect site visual & UX/PECR audit (mobile + desktop screenshots, tap-to-call, speed)",
+          "estCostEur": 0.5,
+          "kind": "audit",
+          "frame": "realization",
+          "sphere": "surface",
+          "scope": "Next East Midlands dental prospect batch; evidence pack only, never auto-email.",
+          "oracles": ["UK PECR corporate-subscriber rule", "mobile tap-to-call", "Core Web Vitals", "comparable local dental sites"],
+          "repeatable": true
+        },
+        {
+          "id": "dental-funnel-polish",
+          "size": "small",
+          "title": "Targeted fix + before/after screenshot for confirmed dental funnel defect",
+          "estCostEur": 0.4,
+          "kind": "polish",
+          "frame": "discipline",
+          "sphere": "surface",
+          "oracles": ["confirmed PEO bug report", "design-system lint"],
           "repeatable": true
         }
       ]
     },
     {
-      "id": "rst-swarm-flagship",
-      "title": "Ship Resource-Aware rst-swarm & README benchmark suite to GitHub",
+      "id": "ttech-portal-adr0089",
+      "title": "Client Portal Edit, ADR 0089 Unified Site Photo Library & Ark Cutover",
+      "project": "ttech",
+      "planRef": "docs/plans/2026-12-13-adr-0089-site-photo-library.md",
+      "scope": "Portal edit UX, ADR 0089 Slices 4a/4b (photo library + UK GDPR Art 5(2) consent + act-as Rapid Edge) and Ark cutover readiness.",
+      "weight": 9,
+      "activities": [
+        {
+          "id": "adr0089-slice-build",
+          "size": "big",
+          "title": "Iterative value build: ADR 0089 Slice 4a/4b (Unified Site Photo Library + GDPR consent tick)",
+          "estCostEur": 2.4,
+          "kind": "build",
+          "frame": "discipline",
+          "sphere": "subterranean",
+          "planRef": "docs/plans/2026-12-13-adr-0089-site-photo-library.md",
+          "scope": "Clean feature branch off origin/main; no new media route/storage; full unit + visual screenshot proof.",
+          "oracles": ["ADR 0089 D3a/D9", "UK GDPR Art 5(2) audit record", "hexagonal core purity"],
+          "repeatable": false
+        },
+        {
+          "id": "portal-ark-surface-explore",
+          "size": "large",
+          "title": "Deep RST exploration: Portal edit/act-as + Ark newcomer/giver/volunteer journeys",
+          "estCostEur": 1.8,
+          "kind": "explore",
+          "frame": "realization",
+          "sphere": "surface",
+          "planRef": "docs/plans/2026-11-ark-cutover-runbook.md",
+          "scope": "Experiential browser exploration including act-as provenance, /cn routes, photo upload consent, and mobile layout.",
+          "oracles": ["FEW HICCUPPS", "Rapid Edge act-as provenance", "SFDIPOT Time & Operations"],
+          "repeatable": false
+        },
+        {
+          "id": "portal-platform-leaks",
+          "size": "large",
+          "title": "Round-Earth Platform & Intention probe: leaky abstractions (Cloudflare/DynamoDB/auth) & ADR 0089 gaps",
+          "estCostEur": 1.2,
+          "kind": "explore",
+          "frame": "intention",
+          "sphere": "platform",
+          "planRef": "docs/adr/0089-customer-palettes-from-a-photo.md",
+          "scope": "Interrogate assumptions, silent failure modes, filename telemetry leaks, and missing testability hooks.",
+          "oracles": ["UK GDPR filename privacy", "Fail-closed auth", "Testability heuristics"],
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "id": "harness-resource-orchestrator",
+      "title": "Resource-Aware rst-swarm Orchestrator & GitHub Readiness",
+      "project": "harness",
+      "planRef": "/home/esp/Downloads/Resource-aware swarm orchestrator.md",
+      "scope": "Slices 3-6 (shared SHA cache, bwrap lane enforcement, harness ctl) + deep subterranean reliability testing.",
       "weight": 7,
       "activities": [
         {
-          "id": "cross-model-benchmark",
-          "size": "big",
-          "title": "Controlled benchmark: swarm vs solo & mail on vs off across models",
-          "estCostEur": 3.5,
-          "kind": "experiment",
-          "repeatable": false
-        },
-        {
-          "id": "resource-orchestrator-slice",
+          "id": "harness-subterranean-explore",
           "size": "large",
-          "title": "Self-build next Resource-Aware Orchestrator slice (Slices 3-6)",
-          "estCostEur": 1.2,
-          "kind": "harness",
+          "title": "Subterranean RST exploration: LeaseBroker TTL, suspend/clock jumps, bwrap & Vibe OIDC edge cases",
+          "estCostEur": 1.4,
+          "kind": "explore",
+          "frame": "testability",
+          "sphere": "subterranean",
+          "scope": "CLI/port-level adversarial probing of concurrency, mid-lease aborts, and observability gaps.",
+          "oracles": ["SFDIPOT Time & Concurrency", "HB-4 clock monotonicity", "Observability/Explainability"],
           "repeatable": false
         },
         {
-          "id": "harness-polish-task",
+          "id": "harness-orchestrator-slice",
+          "size": "large",
+          "title": "Iterative value build: Resource-Aware Orchestrator next slice (Slices 3-6) via harness-task.ts",
+          "estCostEur": 1.5,
+          "kind": "build",
+          "frame": "discipline",
+          "sphere": "subterranean",
+          "scope": "Pure core + adapter + unit tests; must pass tsc, biome, core-purity, and node:test.",
+          "oracles": ["Resource-aware orchestrator spec", "Hexagonal core purity", "Zero test regressions"],
+          "repeatable": false
+        },
+        {
+          "id": "harness-testability-polish",
           "size": "small",
-          "title": "Small harness test/adapter polish task via harness-task.ts",
-          "estCostEur": 0.25,
-          "kind": "harness",
+          "title": "Small testability & adapter polish (hooks, logs, edge-case tests)",
+          "estCostEur": 0.35,
+          "kind": "polish",
+          "frame": "testability",
+          "sphere": "subterranean",
+          "oracles": ["Intrinsic testability heuristics", "node:test"],
           "repeatable": true
         }
       ]
     },
     {
-      "id": "ark-cutover-ready",
-      "title": "Ark Community Church cutover readiness & zero-regression guard",
-      "weight": 6,
+      "id": "jobfind-hexagonal-pipeline",
+      "title": "jobfind Hexagonal Pipeline & Scraping Resilience",
+      "project": "jobfind",
+      "planRef": "/home/esp/projects/jobfind/docs/plans/2026-12-13-hexagonal-pipeline.md",
+      "scope": "Cross-project hexagonal pipeline hardening, external feed/scraper leaky abstractions, and iterative slice delivery.",
+      "weight": 5,
       "activities": [
         {
-          "id": "ark-persona-swarm",
+          "id": "jobfind-platform-explore",
           "size": "large",
-          "title": "Rotating persona RST swarm (newcomer, giver, /cn, volunteer editor)",
-          "estCostEur": 1.5,
+          "title": "Round-Earth Platform & Subterranean probe: scraper failure modes, aging data & schema drift",
+          "estCostEur": 1.2,
           "kind": "explore",
+          "frame": "realization",
+          "sphere": "platform",
+          "scope": "Probe malformed HTML/feeds, rate limits, date boundaries (aging data), and pipeline idempotency.",
+          "oracles": ["Ellis Island data-conversion oracle", "Idempotency", "SFDIPOT Data & Time"],
           "repeatable": false
         },
         {
-          "id": "ark-targeted-fix",
-          "size": "small",
-          "title": "Targeted solo fix + visual screenshot for confirmed portal defect",
-          "estCostEur": 0.35,
+          "id": "jobfind-pipeline-slice",
+          "size": "large",
+          "title": "Iterative value build: next jobfind hexagonal pipeline slice",
+          "estCostEur": 1.3,
           "kind": "build",
+          "frame": "discipline",
+          "sphere": "subterranean",
+          "scope": "Plan-backed slice with mock adapter parity and unit checks.",
+          "oracles": ["2026-12-13-hexagonal-pipeline.md", "Hexagonal boundary"],
+          "repeatable": false
+        },
+        {
+          "id": "jobfind-polish",
+          "size": "small",
+          "title": "Small jobfind hardening or testability polish",
+          "estCostEur": 0.35,
+          "kind": "polish",
+          "frame": "testability",
+          "sphere": "subterranean",
+          "oracles": ["Existing test suite", "Data integrity"],
           "repeatable": true
         }
       ]
