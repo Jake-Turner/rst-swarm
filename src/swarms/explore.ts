@@ -16,6 +16,7 @@ import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gitDirFor, makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { runDebrief } from "./debrief.ts";
 import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
@@ -158,6 +159,13 @@ if (import.meta.main) {
 		backend: factory.backend,
 		billing: factory.billing,
 	});
+	if (!process.argv.includes("--no-debrief")) {
+		try {
+			await runDebrief(dir);
+		} catch (err) {
+			console.error(`[debrief] warning: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
 	console.log(
 		JSON.stringify({
 			dir,
