@@ -3,11 +3,12 @@ import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Backend, WorkerFactory, WorkerTool } from "../core/worker-port.ts";
 import { fromPiTool } from "../adapters/tools/worker-tools.ts";
+import { resolveConfiguredBackend } from "../adapters/fs/billing-config.ts";
 import { TTECH_ROOT } from "../adapters/ttech/gate.ts";
 
 export function parseBackend(argv: string[], env: Record<string, string | undefined> = process.env) {
 	const args: string[] = [];
-	let backend = env.HARNESS_BACKEND || "pi";
+	let backend = env.HARNESS_BACKEND || (env === process.env ? resolveConfiguredBackend(env) : "pi");
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]!;
 		if (a === "--backend") backend = argv[++i] ?? "";

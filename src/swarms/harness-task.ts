@@ -1,10 +1,9 @@
 /**
- * Pi headless route for changes to the harness itself.
- * Usage: node src/swarms/harness-task.ts [--base <ref>] <task.json> [budgetUsd]   (base defaults to main)
+ * Headless self-hosted route for changes to the harness itself (supports both --backend pi and --backend vibe).
+ * Usage: node src/swarms/harness-task.ts [--backend pi|vibe] [--base <ref>] <task.json> [budgetUsd]
  * task.json: { id, title, spec, acceptance }
- * One pi/DeepSeek worker edits a harness worktree on branch loop/<id>-<stamp>; the self-gate
+ * One worker edits a harness worktree on branch loop/<id>-<stamp>; the self-gate
  * (typecheck + full test suite, sandboxed) is the only thing that can close the task.
- * Claude reviews the commit and merges it into main by hand.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,9 +12,9 @@ import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { HARNESS_ROOT, makeHarnessWorktree, selfGate } from "../adapters/harness/self-gate.ts";
-import { createLiveAgent } from "../adapters/pi/live-agent.ts";
 import { boardTools } from "../adapters/pi/swarm-tools.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { asWorkerTools, parseBackend, workerFactory } from "./workers.ts";
 
 interface Spec {
 	id: string;
@@ -23,7 +22,8 @@ interface Spec {
 	spec: string;
 	acceptance: string;
 }
-const args = process.argv.slice(2);
+const { backend, args: rest } = parseBackend(process.argv.slice(2));
+const args = [...rest];
 const at = args.indexOf("--base");
 const base = at >= 0 ? args.splice(at, 2)[1] : undefined;
 const [file, budget = "0.5"] = args;
@@ -42,7 +42,8 @@ board.create({
 	maxAttempts: 4,
 	spec: `${s.spec}\n\nACCEPTANCE: ${s.acceptance}\n\nThe gate stages your worktree, requires a test/**/*.test.ts file in the diff, and runs \`npm run typecheck\` and \`npm run check\` (node --test). Do not commit yourself.`,
 });
-const agent = await createLiveAgent({
+const workers = await workerFactory(backend, dir);
+const agent = await workers.create({
 	name: "dev",
 	cwd: wt,
 	profile: "build",
@@ -51,7 +52,7 @@ const agent = await createLiveAgent({
 	readRoots: [wt, `${HARNESS_ROOT}/vendor/pi/packages`, `${HARNESS_ROOT}/vendor/rst`],
 	writeRoots: [wt],
 	systemPrompt: `You are the developer for one change to a small TypeScript swarm harness (cwd = your git worktree, already on its branch). The repo is hexagonal: src/core holds pure ports and logic (no node:child_process, no pi imports), src/adapters hold adapters, src/swarms hold runnable compositions, test/ holds node:test tests (contract tests for ports, fake-model tests, no network, no API spend). Read docs/design.md §3 and the files the task names first. Make the smallest correct change and add tests that would fail without it. Run \`npm run typecheck\` and \`node --test <your test file>\` yourself before reporting. Node runs .ts directly: no parameter properties, no enums, imports end in .ts.\n${PROTOCOL}`,
-	swarmTools: boardTools("dev", board),
+	swarmTools: asWorkerTools(boardTools("dev", board)),
 });
 const outcome = await runSwarm({
 	agents: [agent],
@@ -65,6 +66,8 @@ const outcome = await runSwarm({
 });
 const t = board.get(s.id)!;
 writeOutcome(dir, outcome, {
+	backend: workers.backend,
+	billing: workers.billing,
 	task: s.id,
 	branch,
 	worktree: wt,
@@ -74,6 +77,7 @@ writeOutcome(dir, outcome, {
 console.log(
 	JSON.stringify({
 		dir,
+		backend: workers.backend,
 		branch,
 		status: t.status,
 		attempts: t.reports.length,
@@ -82,5 +86,5 @@ console.log(
 		min: (outcome.durationMs / 60000).toFixed(1),
 	}),
 );
-agent.dispose();
+await agent.dispose();
 process.exit(0);

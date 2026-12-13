@@ -1,0 +1,116 @@
+{
+  "defaultBackend": "pi",
+  "buckets": [
+    {
+      "id": "mistral-vibe-sub",
+      "label": "Mistral Vibe Subscription",
+      "backend": "vibe",
+      "billing": "subscription",
+      "model": "deepseek-v4-1-flash-1017",
+      "allowanceEur": 255.0,
+      "spentEur": 2.31,
+      "resetsOn": "2027-01-01",
+      "dailyCapEur": 14.0,
+      "enabled": true
+    },
+    {
+      "id": "mistral-api-included",
+      "label": "Mistral Included API",
+      "backend": "pi",
+      "billing": "metered",
+      "model": "deepseek-v4-1-flash-1017",
+      "allowanceEur": 25.5,
+      "spentEur": 16.36,
+      "resetsOn": "2027-01-01",
+      "dailyCapEur": 1.0,
+      "enabled": true
+    }
+  ],
+  "goals": [
+    {
+      "id": "dental-10-clients",
+      "title": "10 paying UK dental practices at £349/mo by 31 March 2027",
+      "weight": 10,
+      "activities": [
+        {
+          "id": "bestof3-dental-pitch",
+          "size": "big",
+          "title": "Best-of-3 visual build of 3-point dental audit report & /demos/dental",
+          "estCostEur": 3.0,
+          "kind": "bestof",
+          "repeatable": false
+        },
+        {
+          "id": "dental-persona-swarm",
+          "size": "large",
+          "title": "5-persona RST exploration swarm on /demos/dental and /onboard?plan=dental",
+          "estCostEur": 1.8,
+          "kind": "explore",
+          "repeatable": false
+        },
+        {
+          "id": "lead-site-evidence",
+          "size": "small",
+          "title": "Capture mobile screenshot + PECR/UX audit for next dental prospect batch",
+          "estCostEur": 0.45,
+          "kind": "explore",
+          "repeatable": true
+        }
+      ]
+    },
+    {
+      "id": "rst-swarm-flagship",
+      "title": "Ship Resource-Aware rst-swarm & README benchmark suite to GitHub",
+      "weight": 7,
+      "activities": [
+        {
+          "id": "cross-model-benchmark",
+          "size": "big",
+          "title": "Controlled benchmark: swarm vs solo & mail on vs off across models",
+          "estCostEur": 3.5,
+          "kind": "experiment",
+          "repeatable": false
+        },
+        {
+          "id": "resource-orchestrator-slice",
+          "size": "large",
+          "title": "Self-build next Resource-Aware Orchestrator slice (Slices 3-6)",
+          "estCostEur": 1.2,
+          "kind": "harness",
+          "repeatable": false
+        },
+        {
+          "id": "harness-polish-task",
+          "size": "small",
+          "title": "Small harness test/adapter polish task via harness-task.ts",
+          "estCostEur": 0.25,
+          "kind": "harness",
+          "repeatable": true
+        }
+      ]
+    },
+    {
+      "id": "ark-cutover-ready",
+      "title": "Ark Community Church cutover readiness & zero-regression guard",
+      "weight": 6,
+      "activities": [
+        {
+          "id": "ark-persona-swarm",
+          "size": "large",
+          "title": "Rotating persona RST swarm (newcomer, giver, /cn, volunteer editor)",
+          "estCostEur": 1.5,
+          "kind": "explore",
+          "repeatable": false
+        },
+        {
+          "id": "ark-targeted-fix",
+          "size": "small",
+          "title": "Targeted solo fix + visual screenshot for confirmed portal defect",
+          "estCostEur": 0.35,
+          "kind": "build",
+          "repeatable": true
+        }
+      ]
+    }
+  ]
+}
