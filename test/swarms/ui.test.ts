@@ -431,8 +431,6 @@ test("ui: / serves the HTSM Vault and Pace & Wave tabs with valid inline JavaScr
 		for (const text of [
 			"HTSM Vault",
 			"Pace & Wave",
-			"Story",
-			"Visuals",
 			"1. How's the product?",
 			"2. How's the testing?",
 			"3. How do we know?",
@@ -447,19 +445,19 @@ test("ui: / serves the HTSM Vault and Pace & Wave tabs with valid inline JavaScr
 	});
 });
 
-test("ui: / serves the zero-scroll review queue with Mission Control and the keyboard shortcuts", async () => {
+test("ui: / serves the zero-scroll Notice Board beside the map, with no verdict buttons", async () => {
 	await withUi(async (base) => {
 		const html = await (await fetch(base)).text();
 		for (const text of [
-			"Review Queue",
-			"Mission Control",
-			"Visual",
-			"Accept (A)",
-			"Reject (R)",
-			"Z zoom",
-			"Live trace",
+			"Notice Board",
+			"Territory Map",
+			"Front page",
+			"Testing Obstacles &amp; Blind Spots",
+			"All ground",
 		])
 			assert.ok(html.includes(text), `missing ${text}`);
+		for (const gone of ["Review Queue", "Mission Control", "Accept (A)", "Reject (R)", "Z zoom"])
+			assert.ok(!html.includes(gone), `${gone} belongs to the retired review queue`);
 		assert.match(html, /html,body\{height:100%;margin:0;overflow:hidden\}/);
 	});
 });
