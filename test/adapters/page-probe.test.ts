@@ -387,12 +387,15 @@ test(
 );
 
 test("page-probe: main refuses without agent-browser instead of inventing a passing report", async () => {
-	const previous = process.env.PATH;
+	const previousPath = process.env.PATH;
+	const previousHome = process.env.HOME;
 	process.env.PATH = "/nonexistent";
+	process.env.HOME = "/nonexistent";
 	try {
 		assert.equal(findAgentBrowser(), null);
 		await assert.rejects(probeMain(["http://127.0.0.1:4310/"]), /agent-browser not found/);
 	} finally {
-		process.env.PATH = previous;
+		process.env.PATH = previousPath;
+		process.env.HOME = previousHome;
 	}
 });
