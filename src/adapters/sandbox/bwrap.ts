@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export interface SandboxSpec {
 	/** Paths visible read-write. */
@@ -27,6 +28,11 @@ export function nodeInstallDir(): string {
 
 /** The one-shot static server copied to /tmp/bin/serve-dist: it must run inside the sandbox, bare `node`. */
 const STATIC_SERVE = new URL("./static-serve.ts", import.meta.url);
+
+/** The page-probe CLI, inside this adapter: the non-visual replacement for reading screenshots. */
+export function pageProbeEntry(): string {
+	return fileURLToPath(new URL("./page-probe.ts", import.meta.url));
+}
 
 function findAgentBrowser(): { root: string; bin: string } | null {
 	const npxDir = join(homedir(), ".npm", "_npx");
@@ -117,6 +123,10 @@ export function sandboxCommand(spec: SandboxSpec, command: string): string {
 		// Provide a zero-boilerplate `agent-browser` wrapper pre-configured for headless bwrap Chromium.
 		const wrapper = `#!/bin/sh\nexec ${q(ab.bin)} --executable-path ${q(pw.chromeBin)} --args "--no-sandbox,--disable-dev-shm-usage" "$@"\n`;
 		setup.push(`printf %s ${q(wrapper)} > /tmp/bin/agent-browser && chmod +x /tmp/bin/agent-browser`);
+		// `page-probe <url>`: the same Chromium, driven into a DOM/a11y/forced-colours report a blind
+		// tester can act on instead of looking at a screenshot.
+		const probe = `#!/bin/sh\nexec ${q(process.execPath)} ${q(pageProbeEntry())} "$@"\n`;
+		setup.push(`printf %s ${q(probe)} > /tmp/bin/page-probe && chmod +x /tmp/bin/page-probe`);
 	}
 	return `bwrap ${bwrapArgs(spec).map(q).join(" ")} bash -c ${q(`${setup.join(" && ")}; ${command}`)}`;
 }
