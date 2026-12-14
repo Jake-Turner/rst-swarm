@@ -1,7 +1,7 @@
 node_modules
 vendor
-runs/
-vault/
+/runs/
+/vault/
 *.log
 .env*
 

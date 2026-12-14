@@ -6,6 +6,7 @@
  * Discipline, Testability, Realization; Round-Earth Test Strategy: Surface, Subterranean,
  * Platform) paired with iterative value builds and prospect audits across projects.
  */
+import { canonicalSubsystem } from "./decision-loop.ts";
 import type { Backend } from "./worker-port.ts";
 
 export type BillingKind = "subscription" | "metered";
@@ -392,6 +393,17 @@ export interface FeedbackVaultRisk {
 	oracle: string;
 }
 
+/** One active testing obstacle: the area it blocks and the seam that would unblock it. */
+export interface FeedbackTestabilityObstacle {
+	project: string;
+	/** Raw or canonical subsystem name; folded with canonicalSubsystem. */
+	subsystem: string;
+	/** What cannot be observed right now ("unstyled preview iframe", "no offline fixture"). */
+	obstacle: string;
+	/** The seam to build first: what makes the blind spot observable. */
+	seam?: string;
+}
+
 export interface FeedbackOutlookCharter {
 	project: string;
 	runId: string;
@@ -409,14 +421,91 @@ const slug = (s: string) =>
 		.slice(0, 36) || "item";
 
 /**
- * Turns live HTSM Vault open risks and PROOF Debrief outlook charters into concrete PaceGoals
- * so exploration results automatically feed forward into Today's Wave.
+ * The Seam-Before-Explore guard (docs/decision-loop.md §3.3, Blind spot × Testability): a subsystem
+ * whose active testability obstacle keeps it blind is not worth re-exploring — the wave should build
+ * the seam that makes it observable first. Returns one entry per blocked canonical subsystem.
+ */
+export function seamBeforeExplore(obstacles: readonly FeedbackTestabilityObstacle[]): Array<{
+	project: string;
+	subsystem: string;
+	obstacle: string;
+	seam?: string;
+}> {
+	const byArea = new Map<string, { project: string; subsystem: string; obstacle: string; seam?: string }>();
+	for (const o of obstacles) {
+		const project = o.project.trim();
+		const obstacle = o.obstacle.trim();
+		if (!project || !obstacle) continue;
+		const subsystem = canonicalSubsystem(project, o.subsystem);
+		const key = `${project.toLowerCase()}\u0000${subsystem}`;
+		const seam = o.seam?.trim();
+		const found = byArea.get(key);
+		if (!found) {
+			byArea.set(key, { project, subsystem, obstacle, ...(seam ? { seam } : {}) });
+			continue;
+		}
+		// Several obstacles on one wall: the seam named in any of them is the one to build.
+		if (!found.seam && seam) found.seam = seam;
+	}
+	return [...byArea.values()].sort(
+		(a, b) => a.project.localeCompare(b.project) || a.subsystem.localeCompare(b.subsystem),
+	);
+}
+
+/**
+ * Turns live HTSM Vault open risks, PROOF Debrief outlook charters and active testability obstacles into
+ * concrete PaceGoals so exploration results automatically feed forward into Today's Wave. A seam build
+ * outranks the charters that would re-explore the very blind spot it unblocks, and no charter survives on
+ * a blocked area, so the wave never spends budget on a place it cannot see (Blind spot × Testability).
  */
 export function deriveFeedbackGoals(input: {
 	vaultRisks: FeedbackVaultRisk[];
 	outlookCharters: FeedbackOutlookCharter[];
+	testabilityObstacles?: FeedbackTestabilityObstacle[];
 }): PaceGoal[] {
 	const goals: PaceGoal[] = [];
+	const seams = seamBeforeExplore(input.testabilityObstacles ?? []);
+	if (seams.length > 0) {
+		const byProject = new Map<string, typeof seams>();
+		for (const seam of seams) {
+			const list = byProject.get(seam.project) ?? [];
+			list.push(seam);
+			byProject.set(seam.project, list);
+		}
+		for (const [project, list] of byProject) {
+			goals.push({
+				id: `testability-seams-${project}`,
+				title: `Build Testability Seams (${project})`,
+				project,
+				planRef: `vault/${project}/INDEX.md`,
+				scope: "Seams that make blocked subsystems observable, built before any further blind exploration",
+				// A wall beats a risk fix (15+) and any project weighting applied to a lower-weight goal.
+				weight: 30,
+				activities: list.map((seam) => ({
+					id: `seam-${slug(seam.subsystem).slice(0, 24)}`,
+					size: "large" as const,
+					kind: "build" as const,
+					frame: "testability" as const,
+					sphere: "surface" as const,
+					title: `Build seam [${seam.subsystem}]: ${seam.seam ?? "make it observable"}`,
+					estCostEur: 1.2,
+					planRef: `vault/${project}/INDEX.md`,
+					scope: seam.obstacle.slice(0, 260),
+					oracles: [seam.obstacle.slice(0, 120)],
+					repeatable: false,
+				})),
+			});
+		}
+	}
+	const blocked = new Set(seams.map((s) => `${s.project.toLowerCase()}\u0000${s.subsystem}`));
+	const isBlocked = (project: string, charter: string): boolean => {
+		for (const area of blocked) {
+			const [blockedProject, subsystem] = area.split("\u0000") as [string, string];
+			if (blockedProject !== project.toLowerCase()) continue;
+			if (canonicalSubsystem(project, charter) === subsystem) return true;
+		}
+		return false;
+	};
 
 	const risksByProj = new Map<string, FeedbackVaultRisk[]>();
 	for (const r of input.vaultRisks) {
@@ -450,6 +539,8 @@ export function deriveFeedbackGoals(input: {
 
 	const outByProj = new Map<string, FeedbackOutlookCharter[]>();
 	for (const o of input.outlookCharters) {
+		// Seam first: a charter on a blocked area is a blind re-exploration, so it waits for the seam.
+		if (isBlocked(o.project, `${o.title} ${o.charter}`)) continue;
 		const list = outByProj.get(o.project) ?? [];
 		list.push(o);
 		outByProj.set(o.project, list);

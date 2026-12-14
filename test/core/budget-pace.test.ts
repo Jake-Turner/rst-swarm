@@ -7,6 +7,7 @@ import {
 	formatPaceBrief,
 	type PaceGoal,
 	planPace,
+	seamBeforeExplore,
 	selectActiveBucket,
 } from "../../src/core/budget-pace.ts";
 
@@ -243,4 +244,88 @@ test("planPace: prioritises high-impact project open Vault risks over lower-weig
 	);
 	assert.equal(ttechRiskFixes.length, 5);
 	assert.ok((plan.byProject.ttech ?? 0) > (plan.byProject.jobfind ?? 0) * 3);
+});
+
+test("seamBeforeExplore: one entry per blocked canonical area, whichever run names it", () => {
+	const seams = seamBeforeExplore([
+		{ project: "ttech", subsystem: "portal-editing-and-auth", obstacle: "unstyled preview iframe" },
+		{
+			project: "ttech",
+			subsystem: "colours-lane-and-photo-library",
+			obstacle: "no seeded photo",
+			seam: "photo fixture",
+		},
+		{ project: "ttech", subsystem: "Portal & Editor", obstacle: "  " },
+		{ project: "", subsystem: "portal", obstacle: "orphan" },
+	]);
+	assert.deepEqual(seams, [
+		{ project: "ttech", subsystem: "Portal & Editor", obstacle: "unstyled preview iframe", seam: "photo fixture" },
+	]);
+	assert.deepEqual(seamBeforeExplore([]), []);
+});
+
+test("Seam-Before-Explore: a blocked blind spot gets a seam build, not another explore run", () => {
+	const feedback = deriveFeedbackGoals({
+		vaultRisks: [],
+		testabilityObstacles: [
+			{
+				project: "ttech",
+				subsystem: "portal-editing-and-auth",
+				obstacle: "the preview iframe renders unstyled, so editor layout cannot be observed",
+				seam: "styled preview harness",
+			},
+		],
+		outlookCharters: [
+			{
+				project: "ttech",
+				runId: "r1",
+				title: "Portal editor layout",
+				charter: "Explore the portal editor layout end to end",
+				sfdpotDimension: "Structure",
+				hiccupsLens: "Claims",
+			},
+			{
+				project: "ttech",
+				runId: "r2",
+				title: "Dental booking copy",
+				charter: "Explore the dental funnel booking copy",
+				sfdpotDimension: "Function",
+				hiccupsLens: "Claims",
+			},
+		],
+	});
+	const seamGoals = feedback.filter((g) => g.id === "testability-seams-ttech");
+	assert.equal(seamGoals.length, 1);
+	const seam = seamGoals[0]!.activities[0]!;
+	assert.equal(seam.kind, "build");
+	assert.equal(seam.frame, "testability");
+	assert.match(seam.title, /Portal & Editor/);
+	// the charter that would re-explore the blind spot is dropped; the other area keeps its charter
+	const charters = feedback.flatMap((g) => g.activities.map((a) => a.title)).join("\n");
+	assert.doesNotMatch(charters, /Portal editor layout/);
+	assert.match(charters, /Dental booking copy/);
+
+	const plan = planPace({ buckets: [VIBE_SUB], goals: feedback, nowMs: NOW, policy: { minExploreShare: 0.35 } });
+	const built = plan.picked.find((p) => p.activity.id === seam.id);
+	assert.ok(built, "the seam build is in the wave");
+	assert.equal(built.activity.frame, "testability");
+	// exploration never lands on the blocked area, even though it must fill its floor elsewhere
+	assert.ok(!plan.picked.some((p) => p.activity.title.includes("Portal editor layout")));
+});
+
+test("Seam-Before-Explore: without obstacles the charters are unchanged", () => {
+	const charters = [
+		{
+			project: "ttech",
+			runId: "r1",
+			title: "Portal editor layout",
+			charter: "Explore the portal editor layout end to end",
+			sfdpotDimension: "Structure",
+			hiccupsLens: "Claims",
+		},
+	];
+	const plain = deriveFeedbackGoals({ vaultRisks: [], outlookCharters: charters });
+	const empty = deriveFeedbackGoals({ vaultRisks: [], outlookCharters: charters, testabilityObstacles: [] });
+	assert.deepEqual(empty, plain);
+	assert.equal(plain.length, 1);
 });

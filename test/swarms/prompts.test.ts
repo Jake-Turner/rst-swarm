@@ -58,3 +58,39 @@ test("explore.ts and build.ts share the template instead of keeping their own co
 		assert.doesNotMatch(src, /rst_mode/, `${file}.ts must not keep its own copy of the rules`);
 	}
 });
+
+test("a tester is handed the oracle calibrations on its ground, and only when there are some", () => {
+	const bare = testerPrompt({ opening: "You are an exploratory TESTER.", rstDir: "/runs/r1/rst/t1", roleRules: [] });
+	assert.doesNotMatch(bare, /CALIBRATED ORACLES/);
+	assert.equal(
+		testerPrompt({
+			opening: "You are an exploratory TESTER.",
+			rstDir: "/runs/r1/rst/t1",
+			roleRules: [],
+			calibrations: [],
+		}),
+		bare,
+		"no calibrations, no block: the prompt is unchanged",
+	);
+
+	const calibrated = testerPrompt({
+		opening: "You are an exploratory TESTER.",
+		rstDir: "/runs/r1/rst/t1",
+		roleRules: ["Share leads with your teammates."],
+		calibrations: [
+			{
+				project: "ttech",
+				subsystem: "portal-editing-and-auth",
+				frame: "intention",
+				note: "Not a bug: ADR 0091 allows the dock to close on a second click.",
+				oracle: "[Statutes] ADR 0091",
+				ts: "2026-12-13T09:00:00.000Z",
+			},
+		],
+	});
+	assert.match(calibrated, /CALIBRATED ORACLES/);
+	assert.match(calibrated, /Not a bug: ADR 0091 allows the dock to close on a second click\./);
+	assert.match(calibrated, /apply oracle: \[Statutes\] ADR 0091/);
+	// the block comes after the closing rule, so it never breaks the rules list
+	assert.ok(calibrated.indexOf("CALIBRATED ORACLES") > calibrated.indexOf("sheet.md"));
+});
