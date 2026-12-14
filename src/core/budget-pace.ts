@@ -68,6 +68,16 @@ export interface PacePolicy {
 	minExploreShare?: number;
 	/** Maximum number of `size: "big"` builds in one daily wave to protect review quality. Default: 1. */
 	maxBigBuilds?: number;
+	/**
+	 * Business-impact multipliers per project key (e.g. `{ ttech: 3.0, harness: 1.0, jobfind: 0.5 }`).
+	 * Applied uniformly to static goals and dynamic Vault/Debrief feedback goals.
+	 */
+	projectWeights?: Record<string, number>;
+	/**
+	 * Maximum number of open HTSM Vault risk-fix builds to pack in one wave (prioritised by
+	 * effective project weight + open risk backlog). Default: 4.
+	 */
+	maxRiskFixes?: number;
 }
 
 export interface BucketStatus {
@@ -107,6 +117,7 @@ export interface PacePlan {
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_MIN_EXPLORE_SHARE = 0.45;
 const DEFAULT_MAX_BIG_BUILDS = 1;
+const DEFAULT_MAX_RISK_FIXES = 4;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -167,10 +178,13 @@ export function planPace(input: {
 	const bucketStates = input.buckets.map((b) => evaluateBucket(b, input.nowMs));
 	const activeBucket = selectActiveBucket(input.buckets, input.nowMs);
 	const dailyBudgetEur = activeBucket ? activeBucket.targetDailyEur : 0;
-	const sortedGoals = [...input.goals].sort((a, b) => b.weight - a.weight);
+	const projectWeights = input.policy?.projectWeights ?? {};
+	const effectiveWeight = (g: PaceGoal): number => g.weight * (projectWeights[g.project ?? g.id] ?? 1);
+	const sortedGoals = [...input.goals].sort((a, b) => effectiveWeight(b) - effectiveWeight(a));
 
 	const minExploreShare = Math.min(1, Math.max(0, input.policy?.minExploreShare ?? DEFAULT_MIN_EXPLORE_SHARE));
 	const maxBigBuilds = Math.max(0, input.policy?.maxBigBuilds ?? DEFAULT_MAX_BIG_BUILDS);
+	const maxRiskFixes = Math.max(0, input.policy?.maxRiskFixes ?? DEFAULT_MAX_RISK_FIXES);
 	const exploreFloorEur = round2(dailyBudgetEur * minExploreShare);
 
 	const pickedMap = new Map<string, PlannedActivity>();
@@ -238,12 +252,23 @@ export function planPace(input: {
 		}
 	}
 
-	// Pass 2: Big iterative value builds (capped by maxBigBuilds), then large builds across projects
+	// Pass 2: Open HTSM Vault risk-fix builds first (weighted by business impact & backlog),
+	// then big iterative value builds (capped by maxBigBuilds), then large builds across projects
+	let riskFixesPicked = 0;
+	for (const g of sortedGoals) {
+		if (!g.id.startsWith("vault-risks-")) continue;
+		for (const act of g.activities.filter((a) => a.kind === "build" && a.size === "large")) {
+			if (riskFixesPicked >= maxRiskFixes) break;
+			if (tryAdd(g, act)) riskFixesPicked += 1;
+		}
+		if (riskFixesPicked >= maxRiskFixes) break;
+	}
 	for (const g of sortedGoals) {
 		const bigBuild = g.activities.find((a) => a.kind === "build" && a.size === "big");
 		if (bigBuild && tryAdd(g, bigBuild)) break;
 	}
 	for (const g of sortedGoals) {
+		if (g.id.startsWith("vault-risks-")) continue;
 		for (const act of g.activities.filter((a) => a.kind === "build" && a.size === "large")) {
 			if (tryAdd(g, act)) break;
 		}
@@ -406,8 +431,8 @@ export function deriveFeedbackGoals(input: {
 			project,
 			planRef: `vault/${project}/INDEX.md`,
 			scope: "Targeted fixes with regression tests for open risks discovered by RST exploration",
-			weight: 1.6,
-			activities: risks.slice(0, 8).map((r) => ({
+			weight: round2(15 + Math.min(risks.length, 40) * 0.25),
+			activities: risks.slice(0, 12).map((r) => ({
 				id: `vault-fix-${slug(r.subsystemId).slice(0, 16)}-${slug(r.riskId).slice(0, 20)}`,
 				size: "large" as const,
 				kind: "build" as const,
@@ -436,7 +461,7 @@ export function deriveFeedbackGoals(input: {
 			project,
 			planRef: "runs/coaching-log.jsonl",
 			scope: "Follow-up charters targeting SFDPOT dark areas and FEW HICCUPS blind spots",
-			weight: 1.5,
+			weight: 8,
 			activities: charters.slice(0, 8).map((c) => ({
 				id: `outlook-${slug(c.title)}`,
 				size: "small" as const,

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
 	type BillingBucket,
 	daysUntilReset,
+	deriveFeedbackGoals,
 	formatPaceBrief,
 	type PaceGoal,
 	planPace,
@@ -187,4 +188,59 @@ test("planPace: handles no remaining allowance cleanly", () => {
 	assert.equal(plan.picked.length, 0);
 	assert.equal(plan.exploreShare, 0);
 	assert.match(formatPaceBrief(plan), /No enabled billing bucket/);
+});
+
+test("planPace: prioritises high-impact project open Vault risks over lower-weight projects", () => {
+	const ttechRisks = Array.from({ length: 10 }, (_, i) => ({
+		project: "ttech",
+		subsystemId: "dental-funnel",
+		subsystemTitle: "Dental Funnel",
+		riskId: `risk-${i + 1}`,
+		risk: `High-impact customer defect ${i + 1}`,
+		oracle: "Claims",
+	}));
+	const jobfindRisks = Array.from({ length: 4 }, (_, i) => ({
+		project: "jobfind",
+		subsystemId: "pipeline",
+		subsystemTitle: "Pipeline",
+		riskId: `jf-risk-${i + 1}`,
+		risk: `Scraper defect ${i + 1}`,
+		oracle: "Data",
+	}));
+	const feedback = deriveFeedbackGoals({
+		vaultRisks: [...ttechRisks, ...jobfindRisks],
+		outlookCharters: [
+			{
+				project: "ttech",
+				runId: "r1",
+				title: "Probe booking form",
+				charter: "Explore booking edge cases",
+				sfdpotDimension: "Interfaces",
+				hiccupsLens: "Claims",
+			},
+			{
+				project: "jobfind",
+				runId: "r2",
+				title: "Probe RSS feed",
+				charter: "Explore RSS edge cases",
+				sfdpotDimension: "Data",
+				hiccupsLens: "Claims",
+			},
+		],
+	});
+	const plan = planPace({
+		buckets: [VIBE_SUB],
+		goals: feedback,
+		nowMs: NOW,
+		policy: {
+			minExploreShare: 0.35,
+			maxRiskFixes: 5,
+			projectWeights: { ttech: 3.0, jobfind: 0.5 },
+		},
+	});
+	const ttechRiskFixes = plan.picked.filter(
+		(p) => p.project === "ttech" && p.activity.kind === "build" && p.goalId === "vault-risks-ttech",
+	);
+	assert.equal(ttechRiskFixes.length, 5);
+	assert.ok((plan.byProject.ttech ?? 0) > (plan.byProject.jobfind ?? 0) * 3);
 });
