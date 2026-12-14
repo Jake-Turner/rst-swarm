@@ -1,16 +1,19 @@
 /**
- * Command Center & Visual Review Queue (design P8: the swarm gathers evidence, a person judges).
+ * The Notice Board & Live Territory Map (docs/decision-loop.md §4–§5): news is read, not cleared.
  * Zero-dependency Node server: `node src/swarms/ui.ts [port]` (default 4710).
  *
- *  GET  /                          single-screen UI: Review Queue, Mission Control, HTSM Vault, Pace & Wave
+ *  GET  /                          single screen: Shipping Runway, SVG Territory Map, Front-Page Notice Board, Vault, Pace
  *  GET  /api/state                 runs, the review queue (core/review-queue.ts) + story/debrief/findings/evidenceMeta, decisions, trace tail
  *  GET  /api/vault                 living HTSM Vault notes (vault/<project>/product-elements/*.json) + coaching backlog
+ *  GET  /api/territory-map         deterministic TerritoryGraph (core/territory-map.ts) from vault/ + queue-state.json + the runway
  *  GET  /api/pace                  today's pace plan + brief (core/budget-pace.ts over the billing config)
  *  GET  /evidence/<runId>/<agent>/<file>   safe static serving from runs/<runId>/evidence/<agent>/<file>
  *  POST /api/image-feedback        append {ts, runId, spec, agent, file, note} to runs/image-feedback.jsonl
  *  POST /api/decision              append {ts, runId, spec, sha, worktree, title, verdict, note, imageNotes}
+ *  POST /api/decision/knot         append a knotted deferral to vault/<project>/decisions.jsonl
+ *  POST /api/decision/refute       append an oracle calibration to vault/<project>/calibrations.jsonl
  *
- * The queue logic is pure core; this file only reads runs/, vault/ and writes the two append-only files.
+ * The map and queue logic are pure core; this file only reads runs/, vault/, queue-state.json and appends rows.
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -19,7 +22,8 @@ import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadBillingConfig } from "../adapters/fs/billing-config.ts";
 import { formatPaceBrief, type PacePlan, planPace } from "../core/budget-pace.ts";
-import type { ProductElementNote } from "../core/htsm-vault.ts";
+import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
+import { inferProjectFromText, type ProductElementNote } from "../core/htsm-vault.ts";
 import {
 	buildReviewQueue,
 	compileRejectionNote,
@@ -30,6 +34,14 @@ import {
 	type RunSummary,
 	runCreatedAt,
 } from "../core/review-queue.ts";
+import {
+	buildTerritoryGraph,
+	canonicalSubsystemId,
+	canonicalSubsystemTitle,
+	type ScoutInput,
+	type SpecFold,
+	type TerritoryGraph,
+} from "../core/territory-map.ts";
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"]);
 const BODY_LIMIT = 1_000_000;
@@ -75,12 +87,21 @@ export interface EvidenceMeta {
 	viewport?: string;
 }
 
+/** The canonical map area an item belongs to, so a headline and a node always agree. */
+export interface AreaRef {
+	project: string;
+	id: string;
+	title: string;
+}
+
 /** A queue item enriched with whatever RST story, debrief, findings and evidence metadata the run left behind. */
 export interface UiReviewItem extends ReviewItem {
 	story?: Record<string, unknown>;
 	debrief?: Record<string, unknown>[];
 	findings?: Finding[];
 	evidenceMeta?: Record<string, EvidenceMeta>;
+	/** Set by readState(); folded with the same rules the Territory Map uses. */
+	area?: AreaRef;
 }
 
 interface State {
@@ -195,7 +216,7 @@ function evidenceMetaOf(runsDir: string, runId: string): Record<string, Evidence
 	return meta;
 }
 
-/** Attach the run-level RST material the Review Queue renders alongside each spec. */
+/** Attach the run-level RST material the Notice Board renders alongside each spec. */
 function enrichItem(runsDir: string, item: ReviewItem): UiReviewItem {
 	const enriched: UiReviewItem = { ...item };
 	const story = readJsonFile<Record<string, unknown>>(join(runsDir, item.runId, "story.json"));
@@ -206,6 +227,9 @@ function enrichItem(runsDir: string, item: ReviewItem): UiReviewItem {
 	if (findings.length) enriched.findings = findings;
 	const evidenceMeta = evidenceMetaOf(runsDir, item.runId);
 	if (Object.keys(evidenceMeta).length) enriched.evidenceMeta = evidenceMeta;
+	const project = (typeof story?.project === "string" && story.project) || inferProjectFromText(undefined, item.spec);
+	const name = (story?.subsystemTitle as string) || item.title || item.spec;
+	enriched.area = { project, id: canonicalSubsystemId(project, name), title: canonicalSubsystemTitle(project, name) };
 	return enriched;
 }
 
@@ -391,6 +415,92 @@ export function readVault(runsDir: string, vaultDir = resolveVaultDir(runsDir)):
 	};
 }
 
+/** One worker as queue-state.json records it; only the live ones become scouts. */
+interface QueueStateWorker {
+	worker?: string;
+	id?: string;
+	spec?: string;
+	title?: string;
+	project?: string;
+	activity?: string;
+	startedAt?: string;
+	status?: string;
+}
+
+/** queue-state.json as the swarm writes it: either a bare array or `{ workers }`. */
+function readQueueState(runsDir: string): QueueStateWorker[] {
+	const raw = readJsonFile<unknown>(join(runsDir, "queue-state.json"));
+	const list = Array.isArray(raw) ? raw : ((raw as { workers?: unknown })?.workers ?? []);
+	return Array.isArray(list) ? (list.filter((w) => w && typeof w === "object") as QueueStateWorker[]) : [];
+}
+
+/** A worker is live unless it explicitly says it is not. */
+function isLive(worker: QueueStateWorker): boolean {
+	return !/^(done|idle|stopped|closed|failed)$/i.test(worker.status ?? "");
+}
+
+/** A ship ticket is on the runway only when it is verified or still moving. */
+function onRunway(state: string): boolean {
+	return (
+		state === "verified" ||
+		state === "queued" ||
+		state === "merging" ||
+		state === "mr_pipeline" ||
+		state === "verifying"
+	);
+}
+
+/** Each project's ShipPort `list()`, injected so tests never touch git or the network. */
+export type RunwayReader = (project: string) => Promise<{ id: string; branch: string; sha?: string; state: string }[]>;
+
+/**
+ * The Territory Map's inputs: vault notes, queue-state.json, the two append-only decision logs and
+ * whatever the ShipPorts report. Anything unreadable simply contributes nothing.
+ */
+export async function readTerritoryMap(
+	runsDir: string,
+	readRunway: RunwayReader = async () => [],
+	vaultDir = resolveVaultDir(runsDir),
+	nowMs = Date.now(),
+): Promise<TerritoryGraph> {
+	const vault = readVault(runsDir, vaultDir);
+	const queue = readQueueState(runsDir);
+	const specs: SpecFold[] = queue
+		.filter((w) => w.project || w.spec)
+		.map((w) => ({ project: w.project ?? "", spec: w.spec ?? w.title ?? "" }));
+	const scouts: ScoutInput[] = queue.filter(isLive).map((w) => ({
+		worker: w.worker ?? w.id ?? "worker",
+		activity: w.activity ?? w.title ?? "",
+		project: w.project ?? "",
+		spec: w.spec ?? w.title ?? "",
+		...(w.startedAt ? { startedAt: w.startedAt } : {}),
+	}));
+	const notes = vault.projects.flatMap((project) => {
+		const rows = readJsonl<Record<string, unknown>>(join(vaultDir, project, "decisions.jsonl"));
+		const calibrations = readJsonl<Record<string, unknown>>(join(vaultDir, project, "calibrations.jsonl"));
+		return { project, rows, calibrations };
+	});
+	const runway: TerritoryGraph["projects"][number]["runway"] = [];
+	for (const project of vault.projects) {
+		try {
+			for (const ticket of await readRunway(project)) {
+				if (onRunway(ticket.state)) runway.push({ ...ticket, id: ticket.id || `${project}-${ticket.branch}` });
+			}
+		} catch {
+			// a project with no working ShipPort simply has no runway
+		}
+	}
+	return buildTerritoryGraph({
+		notes: vault.notes,
+		specs,
+		scouts,
+		decisions: notes.flatMap((n) => n.rows.map((r) => ({ project: n.project, ...(r as object) }))),
+		calibrations: notes.flatMap((n) => n.calibrations.map((r) => ({ project: n.project, ...(r as object) }))),
+		runway,
+		nowMs,
+	});
+}
+
 export interface PaceState {
 	plan: PacePlan;
 	brief: string;
@@ -442,8 +552,34 @@ function appendRow(path: string, row: unknown): void {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
+/** `Knot / Defer…` and `Refute oracle…`: one append-only row in the project's Vault. */
+function handleDecisionNote(
+	vaultDir: string,
+	pathname: string,
+	row: Record<string, unknown>,
+	res: ServerResponse,
+): void {
+	const kind: NoteKind = pathname === "/api/decision/knot" ? "knot" : "refute";
+	const errors = validateNote(kind, row);
+	if (errors.length > 0) return sendJson(res, 400, { error: errors.join("; ") });
+	const project = str(row.project).toLowerCase();
+	if (
+		!safeSegment(project) ||
+		!safeSegment(str(row.subsystem)) ||
+		!safeSegment(str(row.subsystem).replace(/\s+/g, "-"))
+	)
+		return sendJson(res, 400, { error: "project and subsystem must be plain path segments" });
+	const path = join(vaultDir, project, kind === "knot" ? "decisions.jsonl" : "calibrations.jsonl");
+	const taken = new Set(readJsonl<{ id?: string }>(path).map((r) => r.id ?? ""));
+	const note = buildNote(kind, row, new Date().toISOString(), taken);
+	appendRow(path, note);
+	return sendJson(res, 200, { ok: true, note });
+}
+
 async function handlePost(runsDir: string, pathname: string, req: IncomingMessage, res: ServerResponse) {
 	const row = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+	if (pathname === "/api/decision/knot" || pathname === "/api/decision/refute")
+		return handleDecisionNote(resolveVaultDir(runsDir), pathname, row, res);
 	const runId = str(row.runId);
 	if (!runId || !safeSegment(runId)) return sendJson(res, 400, { error: "runId required" });
 	const spec = str(row.spec);
@@ -506,7 +642,17 @@ function serveEvidence(runsDir: string, segments: string[], res: ServerResponse)
 	res.end(body);
 }
 
-export async function handle(runsDir: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+export interface UiOptions {
+	/** Injected ShipPort reader; defaults to none, so the stock UI shows a runway only for local tickets. */
+	readRunway?: RunwayReader;
+}
+
+export async function handle(
+	runsDir: string,
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: UiOptions = {},
+): Promise<void> {
 	const url = new URL(req.url ?? "/", "http://127.0.0.1");
 	const segments = url.pathname
 		.split("/")
@@ -518,13 +664,18 @@ export async function handle(runsDir: string, req: IncomingMessage, res: ServerR
 	}
 	if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, readState(runsDir));
 	if (req.method === "GET" && url.pathname === "/api/vault") return sendJson(res, 200, readVault(runsDir));
+	if (req.method === "GET" && url.pathname === "/api/territory-map")
+		return sendJson(res, 200, await readTerritoryMap(runsDir, options.readRunway));
 	if (req.method === "GET" && url.pathname === "/api/pace") {
 		const raw = url.searchParams.get("minExplore");
 		const minExplore = raw === null ? undefined : Number.parseFloat(raw);
 		return sendJson(res, 200, readPace(minExplore));
 	}
 	if (req.method === "GET" && segments[0] === "evidence") return serveEvidence(runsDir, segments, res);
-	if (req.method === "POST" && (url.pathname === "/api/image-feedback" || url.pathname === "/api/decision")) {
+	if (
+		req.method === "POST" &&
+		["/api/image-feedback", "/api/decision", "/api/decision/knot", "/api/decision/refute"].includes(url.pathname)
+	) {
 		try {
 			return await handlePost(runsDir, url.pathname, req, res);
 		} catch (e) {
@@ -535,8 +686,8 @@ export async function handle(runsDir: string, req: IncomingMessage, res: ServerR
 }
 
 /** Start the server on loopback; port 0 picks a free port (used by tests). */
-export async function startUi(runsDir: string, port = 4710) {
-	const server = createServer((req, res) => void handle(runsDir, req, res));
+export async function startUi(runsDir: string, port = 4710, options: UiOptions = {}) {
+	const server = createServer((req, res) => void handle(runsDir, req, res, options));
 	await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 	return { url, server };
@@ -546,10 +697,11 @@ const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Command Center</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0e1116;--panel:#161b23;--panel2:#1d242e;--line:#2a3340;--fg:#e6edf3;--dim:#8b96a5;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff}
+:root{--bg:#fbfaf7;--panel:#ffffff;--panel2:#f1efe9;--line:#c9c4b8;--fg:#1a1a1a;--dim:#514d45;--ok:#14532d;--bad:#991b1b;--amber:#8a4b00;--knot:#4b5563;--acc:#1d4ed8;--fog:#e7e4dc}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden}
 body{background:var(--bg);color:var(--fg);font:13px/1.45 ui-sans-serif,system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
 button.on{border-color:var(--acc);color:var(--acc)}
 button.ok{border-color:var(--ok);color:var(--ok)}
@@ -560,46 +712,55 @@ header h1{font-size:14px;margin:0;letter-spacing:.3px}
 header .grow{flex:1}
 #msg{color:var(--dim)}
 main{min-height:0;overflow:hidden;display:grid}
-main[data-tab=review]{grid-template-columns:280px 1fr 340px}
-main[data-tab=mission]{grid-template-columns:1fr 1.4fr 1fr}
+main[data-tab=review]{grid-template-columns:minmax(320px,1.1fr) minmax(360px,1.6fr) 280px}
+#runway{display:flex;gap:10px;align-items:center;padding:6px 14px;border-bottom:2px solid var(--ok);background:var(--panel2)}
+#runway[hidden]{display:none}
+#runway .t{font-weight:700;color:var(--ok)}
+#runway .tk{display:flex;gap:6px;align-items:center;font:12px/1.4 ui-monospace,monospace}
+#runway .ship{background:var(--ok);border-color:var(--ok);color:#fff}
+#mapbox{min-height:0;overflow:auto;padding:10px}
+#map{display:block;width:100%;height:auto}
+#map text{font:12px ui-sans-serif,system-ui,sans-serif;fill:var(--fg)}
+#map .sub{fill:var(--dim);font-size:11px}
+#map .node{cursor:pointer}
+#map .node.sel .box{stroke:var(--acc);stroke-width:3}
+#map .fog-untouched{fill:#fbfaf7;stroke:var(--dim);stroke-dasharray:5 4}
+#map .fog-skimmed{fill:var(--fog);stroke:var(--dim)}
+#map .fog-deep{fill:#cbd5c0;stroke:var(--fg)}
+#map .fog-blocked{fill:url(#hatch);stroke:var(--bad);stroke-dasharray:2 3}
+#map .beacon-realization{fill:var(--bad)}
+#map .beacon-intention{fill:var(--amber)}
+#map .beacon-discipline{fill:#92400e}
+#map .beacon-knot{fill:var(--knot)}
+#map .beacon-calibration{fill:var(--acc)}
+#map .scout{fill:var(--acc)}
+@media (prefers-reduced-motion:no-preference){#map .scout{animation:pulse 2.4s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}}
+#front{padding:0 12px}
+.headline{border-bottom:1px solid var(--line);padding:10px 0}
+.headline h3{font-size:15px;margin:0 0 4px;line-height:1.25}
+.headline .frame{text-transform:uppercase;letter-spacing:.5px;font-size:10px;padding:0 6px;border-radius:9px;border:1px solid var(--line);margin-right:6px}
+.headline .frame.realization{color:var(--bad);border-color:var(--bad)}
+.headline .frame.intention{color:var(--amber);border-color:var(--amber)}
+.headline .frame.discipline{color:#92400e;border-color:#92400e}
+.headline .frame.testability{color:var(--knot);border-color:var(--knot)}
+.headline .ctl{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#blind{padding:0 12px 12px}
+#blind .bs{border-bottom:1px solid var(--line);padding:8px 0}
 .pane{min-height:0;overflow:auto;border-right:1px solid var(--line)}
 .pane:last-child{border-right:0}
 .panehd{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:8px;background:var(--panel);border-bottom:1px solid var(--line)}
 .panehd .grow{flex:1}
-#rail .item{padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
-#rail .item.sel{background:var(--panel2);box-shadow:inset 3px 0 0 var(--acc)}
-#rail .t{font-weight:600}
-#rail .m{color:var(--dim);font-size:11px;display:flex;gap:6px;flex-wrap:wrap}
 .badge{border:1px solid var(--line);border-radius:10px;padding:0 6px;font-size:10px;color:var(--dim)}
 .badge.ok{color:var(--ok);border-color:var(--ok)}
 .badge.bad{color:var(--bad);border-color:var(--bad)}
-#stage{display:grid;grid-template-rows:auto 1fr auto;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
-#stagebar{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);color:var(--dim)}
-#stagebar .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#viewport{min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#080a0d;padding:8px}
-#viewport.zoom{overflow:auto;display:block}
-#viewport img{max-width:100%;max-height:100%;object-fit:contain}
-#viewport.zoom img{max-width:none;max-height:none;width:auto;height:auto}
-#film{display:flex;gap:6px;overflow-x:auto;padding:6px 8px;border-top:1px solid var(--line);background:var(--panel)}
-#film img{height:48px;width:auto;border:1px solid var(--line);border-radius:4px;cursor:pointer}
-#film img.sel{border-color:var(--acc)}
-#empty{color:var(--dim);align-self:center}
-#insp{display:flex;flex-direction:column;gap:10px;padding:10px;min-height:0;overflow:auto}
-#insp h2{font-size:13px;margin:0}
-#insp .meta{color:var(--dim);font-size:11px;word-break:break-all}
 label{display:block;color:var(--dim);font-size:11px;margin-bottom:3px}
-textarea{width:100%;min-height:64px;resize:vertical;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px;font:12px/1.4 ui-monospace,monospace}
+textarea{width:100%;min-height:56px;resize:vertical;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px;font:12px/1.4 ui-monospace,monospace}
 .row{display:flex;gap:6px}
 .row .grow{flex:1}
-#hint{color:var(--dim);font-size:11px;margin-top:auto}
-#mission .row{padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px}
-#mission .dim{color:var(--dim)}
-#feed .ev{padding:3px 10px;border-bottom:1px solid #202833;font:11px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#feed .k{color:var(--acc)}
 main[data-tab=vault],main[data-tab=pace]{grid-template-columns:1fr}
 #vaulttab,#pacetab{display:none;min-height:0;overflow:hidden;grid-template-rows:auto minmax(0,1fr)}
 #vaultbody,#pacebody{min-height:0;overflow:auto;padding:10px 14px}
-#storyview{display:none;overflow:auto;padding:10px 12px;min-height:0}
+#storyview{display:none;overflow:auto;padding:10px 12px;min-height:0;border-top:2px solid var(--line)}
 #storyview h3{font-size:12px;margin:16px 0 6px;color:var(--acc);text-transform:none}
 #storyview h4{font-size:12px;margin:8px 0 4px;color:var(--fg)}
 #storyview ul{margin:4px 0 4px 18px;padding:0}
@@ -632,108 +793,183 @@ td.dark{color:var(--dim);text-align:center}
 pre.brief{white-space:pre-wrap;font:11px/1.5 ui-monospace,monospace;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
 </style></head>
 <body><div id="app">
-<header><h1>Command Center</h1>
-<button id="tab-review" class="on">Review Queue</button><button id="tab-mission">Mission Control</button><button id="tab-vault">HTSM Vault</button><button id="tab-pace">Pace & Wave</button>
-<span class="grow"></span><span id="msg"></span></header>
+<header><h1>Notice Board</h1>
+<button id="tab-review" class="on">Notice Board</button><button id="tab-vault">HTSM Vault</button><button id="tab-pace">Pace & Wave</button>
+<span class="grow"></span><span id="pulse" class="dim"></span><span id="msg"></span></header>
+<section id="runway" aria-label="Shipping Runway" hidden></section>
 <main id="main" data-tab="review">
-<section id="queue" class="pane">
-<div class="panehd"><button data-pill="visual" class="on">Visual</button><button data-pill="all">All</button><button data-pill="backend">Backend</button><span class="grow"></span><button id="view-story">Story</button><button id="view-visual" class="on">Visuals</button><span id="qcount" class="dim"></span></div>
-<div id="rail"></div>
+<section id="territory" class="pane">
+<div class="panehd"><span>Territory Map</span><span class="grow"></span><button id="map-all" class="on">All ground</button><span id="mapcount" class="dim"></span></div>
+<div id="mapbox"><svg id="map" role="img" aria-label="Territory map: projects, subsystems, fog of war and live scouts"></svg></div>
 </section>
-<section id="stage">
-<div id="stagebar"><span id="fname"></span><span class="grow"></span><button id="zoomb" class="on">Fit</button></div>
-<div id="viewport"><div id="empty">No image for this item</div></div>
-<div id="film"></div>
+<section id="board" class="pane">
+<div class="panehd"><span id="boardhd">Front page</span><span class="grow"></span><span id="boardcount" class="dim"></span></div>
+<div id="front"></div>
 <div id="storyview"></div>
 </section>
-<section id="insp">
-<h2 id="ititle"></h2><div class="meta" id="imeta"></div>
-<div><label id="ilabel">Note for this image</label><textarea id="inote"></textarea></div>
-<div class="row"><button id="send">Save image feedback</button></div>
-<div><label>Overall note to the swarm</label><textarea id="onote"></textarea></div>
-<div class="row"><button id="accept" class="ok grow">Accept (A)</button><button id="reject" class="bad grow">Reject (R)</button></div>
-<div id="hint">↑/↓ queue · ←/→ image · Z zoom · A accept · R reject</div>
+<section id="obstacles" class="pane">
+<div class="panehd"><span>Testing Obstacles &amp; Blind Spots</span></div>
+<div id="blind"></div>
 </section>
-<section id="mission-runs" class="pane"><div class="panehd"><span>Recent runs</span></div><div id="runs"></div></section>
-<section id="mission-feed" class="pane"><div class="panehd"><span id="feedhd">Live trace</span></div><div id="feed"></div></section>
-<section id="mission-decisions" class="pane"><div class="panehd"><span>Decisions</span></div><div id="decisions"></div></section>
 <section id="vaulttab"><div class="panehd"><span>HTSM Vault</span><span class="grow"></span><span id="vaultcount" class="dim"></span></div><div id="vaultbody"></div></section>
 <section id="pacetab"><div class="panehd"><span>Pace & Wave</span><span class="grow"></span><button id="pace-refresh">Refresh</button></div><div id="pacebody"></div></section>
 </main></div>
 <script>
 var state={queue:[],runs:[],decisions:[],trace:{events:[]}};
+var territory={projects:[],scouts:[]};
 var vault={projects:[],notes:[],coachingCount:0,toolBacklog:[],recentObstacles:[]};
 var pace={plan:null,brief:""};
 var SFDPOT=["Structure","Function","Data","Interfaces","Platform","Operations","Time"];
-var tab="review",pill="visual",sel=0,img=0,zoom="fit",storyOpen=false,vaultProj="all",vaultSel=null;
-var drafts={};
+var FRAMES=["Realization","Discipline","Intention","Testability"];
+var tab="review",focus=null,open=null,knotted={},vaultProj="all",vaultSel=null;
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
-function draftsOf(it){if(!drafts[it.id])drafts[it.id]={overall:"",images:{}};return drafts[it.id]}
-function filtered(){return state.queue.filter(function(it){return pill==="all"||(pill==="visual"?it.images.length>0:it.images.length===0)})}
-function current(){return filtered()[sel]}
 function msg(t){document.getElementById("msg").textContent=t}
 function refresh(){return fetch("/api/state").then(function(r){return r.json()}).then(function(s){state=s;render()}).catch(function(e){msg("offline: "+e.message)})}
-function render(){renderTabs();renderRail();renderStage();renderInspector();renderMission();
+function fetchMap(){return fetch("/api/territory-map").then(function(r){return r.json()}).then(function(g){territory=g;renderMap();renderRunway();renderPulse()}).catch(function(e){msg("map offline: "+e.message)})}
+
+function render(){renderTabs();renderBoard();renderBlindSpots();
 if(tab==="vault")renderVault();if(tab==="pace")renderPace()}
 function setDisp(id,on){var el=document.getElementById(id);if(!el)return;
 if(!on){el.style.display="none";return}
 el.style.display=(id==="vaulttab"||id==="pacetab")?"grid":""}
 function renderTabs(){document.getElementById("main").dataset.tab=tab;
 document.getElementById("tab-review").className=tab==="review"?"on":"";
-document.getElementById("tab-mission").className=tab==="mission"?"on":"";
 document.getElementById("tab-vault").className=tab==="vault"?"on":"";
 document.getElementById("tab-pace").className=tab==="pace"?"on":"";
-setDisp("queue",tab==="review");setDisp("stage",tab==="review");setDisp("insp",tab==="review");
-setDisp("mission-runs",tab==="mission");setDisp("mission-feed",tab==="mission");setDisp("mission-decisions",tab==="mission");
+setDisp("territory",tab==="review");setDisp("board",tab==="review");setDisp("obstacles",tab==="review");
 setDisp("vaulttab",tab==="vault");setDisp("pacetab",tab==="pace")}
-function renderModeButtons(){
-document.getElementById("view-story").className=storyOpen?"on":"";
-document.getElementById("view-visual").className=storyOpen?"":"on"}
-function renderRail(){var list=filtered();if(sel>=list.length)sel=Math.max(0,list.length-1);
-document.getElementById("qcount").textContent=list.length+" items";
-var rail=document.getElementById("rail");rail.innerHTML="";
-list.forEach(function(it,i){
-var d=document.createElement("div");d.className="item"+(i===sel?" sel":"");
-var badge=it.state==="pending"?"pending":it.state;
-d.innerHTML='<div class="t">'+esc(it.title)+'</div><div class="m"><span>'+esc(it.spec)+'</span>'+
-'<span class="badge'+(it.state==="accepted"?" ok":it.state==="rejected"?" bad":"")+'">'+badge+'</span>'+
-'<span class="badge">'+it.images.length+' img</span><span>'+esc(it.runId.slice(0,19))+'</span></div>';
-d.onclick=function(){sel=i;img=0;render()};rail.appendChild(d)})}
+function onNode(d){focus=focus===d?null:d;renderMap();renderBoard();renderBlindSpots()}
+function renderRunway(){
+var el=document.getElementById("runway");
+var runway=[];
+(territory.projects||[]).forEach(function(p){(p.runway||[]).forEach(function(t){runway.push(t)})});
+if(!runway.length){el.hidden=true;el.innerHTML="";return}
+el.hidden=false;
+el.innerHTML='<span class="t">Shipping Runway</span>'+runway.map(function(t){
+return '<span class="tk">'+esc(t.branch)+' @ '+esc(t.sha||"?")+' <span class="pill">'+esc(t.state)+'</span>'+
+'<button class="ship" data-ship="'+esc(t.id)+'">Ship '+esc(t.branch)+' @ '+esc(t.sha||"?")+' &rarr;</button></span>'}).join("");
+queryAll("[data-ship]").forEach(function(b){b.onclick=function(){decide("accepted")}})}
+function renderPulse(){var el=document.getElementById("pulse");
+var live=(territory.scouts||[]);
+el.textContent=live.length?live.length+" scout(s) in the field":""}
+function ntick(ms){var m=Math.round(ms/1000);return m<60?m+"s":Math.round(m/60)+"m"}
+function renderMap(){
+var svg=document.getElementById("map");if(!svg)return;
+var projects=territory.projects||[];
+var rows=0,parts=[];
+projects.forEach(function(p){rows+=Math.max(1,(p.nodes||[]).length)});
+var H=Math.max(220,60+rows*92);
+svg.setAttribute("viewBox","0 0 360 "+H);
+parts.push('<defs><pattern id="hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'+
+'<line x1="0" y1="0" x2="0" y2="6" stroke="#991b1b" stroke-width="2"/></pattern></defs>');
+var y=10;
+projects.forEach(function(p){
+parts.push('<text x="0" y="'+(y+12)+'" font-weight="700">'+esc(p.name)+'</text>');
+if(p.kind==="runway")parts.push('<text class="sub" x="80" y="'+(y+12)+'">verified branches on the runway edge</text>');
+y+=20;
+(p.nodes||[]).forEach(function(n){
+var key=p.name+"/"+n.id;
+parts.push('<g class="node'+(focus===key?" sel":"")+'" data-node="'+esc(key)+'" data-project="'+esc(p.name)+'" data-subsystem="'+esc(n.id)+'">'+
+'<rect class="box fog-'+esc(n.depth)+'" x="10" y="'+y+'" width="250" height="46" rx="8"></rect>'+
+'<text x="22" y="'+(y+19)+'">'+esc(n.title)+'</text>'+
+'<text class="sub" x="22" y="'+(y+37)+'">'+esc(n.depth)+(n.scouts.length?" · "+n.scouts.length+" scouting":"")+'</text>');
+(n.beacons||[]).forEach(function(b,i){
+parts.push('<circle class="beacon-'+esc(b.kind)+'" cx="'+(272+i*16)+'" cy="'+(y+23)+'" r="6"><title>'+esc(b.kind+": "+b.label)+'</title></circle>')});
+(n.scouts||[]).forEach(function(s,i){
+parts.push('<circle class="scout" cx="'+(286+i*16)+'" cy="'+(y+23)+'" r="4"><title>'+esc(s.worker+" · "+ntick(s.elapsedMs))+'</title></circle>')});
+parts.push('</g>');
+y+=60});
+y+=6});
+if(!projects.length)parts.push('<text x="0" y="30" class="sub">No territory mapped yet — run the RST gardener after an explore session.</text>');
+svg.innerHTML=parts.join("");
+queryAll("[data-node]").forEach(function(g){g.onclick=function(){onNode(g.getAttribute("data-node"))}})}
+
 function srcOf(it,im){var x=it.images[im];return x?"/evidence/"+encodeURIComponent(it.runId)+"/"+encodeURIComponent(x.agent)+"/"+encodeURIComponent(x.file):""}
-function renderStage(){renderModeButtons();var it=current(),sv=document.getElementById("storyview");
-var story=storyOpen&&!!it;
-sv.style.display=story||(storyOpen&&!it)?"block":"none";
-document.getElementById("stagebar").style.display=story||(storyOpen&&!it)?"none":"";
-document.getElementById("viewport").style.display=story||(storyOpen&&!it)?"none":"";
-document.getElementById("film").style.display=story||(storyOpen&&!it)?"none":"";
-if(storyOpen&&!it){sv.innerHTML='<div class="muted">Nothing to review</div>';return}
-if(story){sv.innerHTML=storyHtml(it);wireThumbs();return}
-var vp=document.getElementById("viewport"),film=document.getElementById("film");
-vp.className=zoom==="fit"?"":"zoom";document.getElementById("zoomb").className=zoom==="fit"?"on":"";
-document.getElementById("zoomb").textContent=zoom==="fit"?"Fit":"100%";
-if(!it||!it.images.length){vp.innerHTML='<div id="empty">No image for this item</div>';film.innerHTML="";document.getElementById("fname").textContent="";return}
-if(img>=it.images.length)img=0;
-var im=it.images[img];document.getElementById("fname").textContent=im.agent+"/"+im.file;
-vp.innerHTML='<img alt="'+esc(im.file)+'" src="'+srcOf(it,img)+'">';film.innerHTML="";
-it.images.forEach(function(x,j){var t=document.createElement("img");t.src=srcOf(it,j);t.alt=x.file;if(j===img)t.className="sel";
-t.onclick=function(){img=j;renderStage();renderInspector()};film.appendChild(t)})}
-function renderInspector(){var it=current();
-document.getElementById("ititle").textContent=it?it.title:"Nothing to review";
-document.getElementById("imeta").textContent=it?[it.runId,it.spec,it.sha||"",it.mode||"",it.state].filter(Boolean).join(" · "):"";
-var d=it?draftsOf(it):{overall:"",images:{}};
-document.getElementById("inote").value=it&&it.images[img]?(d.images[it.images[img].file]||""):"";
-document.getElementById("inote").disabled=!it||!it.images.length;
-document.getElementById("ilabel").textContent=it&&it.images[img]?"Note for "+it.images[img].file:"Note for this image";
-document.getElementById("onote").value=d.overall;
-document.getElementById("send").disabled=!it||!it.images.length}
-function renderMission(){var runs=document.getElementById("runs");runs.innerHTML=state.runs.map(function(r){
-return '<div class="row"><div>'+esc(r.runId)+'</div><div class="dim">'+esc((r.mode||"?")+" · "+esc(r.reason)+" · $"+(r.costUsd||0).toFixed(3)+" · "+Math.round((r.durationMs||0)/1000)+"s · "+r.specs.length+" specs")+'</div></div>'}).join("")||'<div class="row dim">No runs yet</div>';
-document.getElementById("decisions").innerHTML=state.decisions.slice(-40).reverse().map(function(d){
-return '<div class="row"><div>'+esc(d.runId)+" : "+esc(d.spec||"(all)")+' <span class="badge '+(d.verdict==="accepted"?"ok":"bad")+'">'+esc(d.verdict)+'</span></div><div class="dim">'+esc(d.note||"")+'</div></div>'}).join("")||'<div class="row dim">No decisions yet</div>';
-document.getElementById("feedhd").textContent="Live trace · "+esc(state.trace.runId||"no run");
-document.getElementById("feed").innerHTML=state.trace.events.slice().reverse().map(function(e){
-var parts=[];Object.keys(e).forEach(function(k){if(k!=="kind"&&k!=="t")parts.push(k+"="+e[k])});
-return '<div class="ev"><span class="k">'+esc(e.kind)+'</span> '+esc(parts.join(" "))+'</div>'}).join("")||'<div class="ev">No trace events</div>'}
+function queryAll(sel){var out=[];document.querySelectorAll(sel).forEach(function(el){out.push(el)});return out}
+function slug(text){return String(text||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,48)||"general"}
+/** Which project/subsystem a run belongs to, folded the way the map folds it. */
+/** A headline lands on the node a reader would click: the server owns the folding rules. */
+function areaOf(it){var a=it.area||{project:"general",id:"general",title:"General"};
+return {project:a.project,subsystem:a.id,key:a.project+"/"+a.id,title:a.title}}
+/** The frame tag a finding carries, from its oracle or the story's dark lenses. */
+function frameOf(f){for(var i=0;i<FRAMES.length;i++){
+if(String(f.oracle||"").toLowerCase().indexOf(FRAMES[i].toLowerCase())>=0)return FRAMES[i]}
+return "Realization"}
+/** Bad news first: open risks, then findings, then the shipped ground. */
+function headlines(){
+var out=[];
+state.queue.forEach(function(it){
+var area=areaOf(it);
+if(it.state==="pending")(it.findings||[]).forEach(function(f){out.push({it:it,area:area,frame:frameOf(f),title:f.problem,
+problem:f.problem,example:f.example,oracle:f.oracle,weight:1})});
+((it.story&&it.story.story&&it.story.story.howIsTheProduct&&it.story.story.howIsTheProduct.openRisks)||[]).forEach(function(r){
+out.push({it:it,area:area,frame:"Realization",title:r,problem:r,example:"",oracle:"",weight:2})})});
+out=out.filter(function(h){return !knotted[h.it.id+"|"+h.title]});
+out.sort(function(a,b){return a.weight-b.weight||Date.parse(b.it.createdAt)-Date.parse(a.it.createdAt)});
+return out.slice(0,5)}
+function boardHead(h){
+return '<div class="headline"><h3><span class="frame '+h.frame.toLowerCase()+'">'+esc(h.frame)+'</span>'+esc(h.title)+'</h3>'+
+'<div class="muted">'+esc(h.area.project+" · "+h.area.title+" · "+h.it.runId.slice(0,19))+'</div>'+
+(h.problem&&h.problem!==h.title?'<div><b>Problem:</b> '+esc(h.problem)+'</div>':"")+
+(h.example?'<div><b>Example:</b> '+esc(h.example)+'</div>':"")+
+(h.oracle?'<div><b>Oracle:</b> '+esc(h.oracle)+'</div>':"")+
+thumbsHtml(h.it)+
+'<div class="ctl">'+
+'<button data-act="fix" data-run="'+esc(h.it.id)+'">Fix before ship</button>'+
+'<button data-act="spec" data-run="'+esc(h.it.id)+'">Spec conference</button>'+
+'<button data-act="probe" data-run="'+esc(h.it.id)+'">Probe deeper</button>'+
+'<button data-act="knot" data-run="'+esc(h.it.id)+'" data-claim="'+esc(h.title)+'">Knot / Defer&hellip;</button>'+
+'<button data-act="refute" data-run="'+esc(h.it.id)+'" data-claim="'+esc(h.title)+'">Refute oracle&hellip;</button>'+
+'<button data-act="depth" data-run="'+esc(h.it.id)+'">Depth on demand</button>'+
+'</div></div>'}
+function renderBoard(){
+var hs=headlines().filter(function(h){return !focus||h.area.key===focus});
+var head=document.getElementById("boardhd");
+var host=document.getElementById("front"),sv=document.getElementById("storyview");
+head.textContent=focus?"Notice Board · "+focus.split("/")[1]:"Front page";
+document.getElementById("boardcount").textContent=hs.length?"":"no headline";
+host.innerHTML=hs.length?hs.map(boardHead).join(""):'<div class="muted" style="padding:10px">No headline here. Quiet ground is not safe ground — check the fog on the map.</div>';
+if(open){sv.style.display="block";sv.innerHTML=storyHtml(open)+'<div class="ctl"><button data-act="close">Close depth</button></div>'}
+else{sv.style.display="none";sv.innerHTML=""}
+queryAll("[data-act]").forEach(function(b){b.onclick=function(){act(b)}});
+wireThumbs()}
+function renderBlindSpots(){
+var host=document.getElementById("blind");
+var byArea={};
+(territory.projects||[]).forEach(function(p){(p.nodes||[]).forEach(function(n){
+if(n.depth!=="blocked")return;
+var key=p.name+"/"+n.id;if(focus&&focus!==key)return;
+byArea[key]=byArea[key]||{key:key,title:n.title,items:[]};
+(n.beacons||[]).forEach(function(b){if(b.kind==="discipline"||b.kind==="knot")byArea[key].items.push(b.label)})})});
+(vault.recentObstacles||[]).forEach(function(o){
+if(!focus)return;byArea[focus]=byArea[focus]||{key:focus,title:focus.split("/")[1],items:[]};
+if(byArea[focus])byArea[focus].items.push("["+o.kind+"] "+o.obstacle)});
+var rows=Object.keys(byArea).map(function(k){return byArea[k]});
+host.innerHTML=rows.length?rows.map(function(r){
+return '<div class="bs"><b>'+esc(r.title)+'</b><div class="muted">'+esc(r.items.join(" · ")||"cannot observe this ground yet")+'</div>'+
+'<div class="ctl"><button data-seam="'+esc(r.key)+'">Build seam &rarr;</button></div></div>'}).join(""):
+'<div class="muted" style="padding:10px">No testability wall recorded here.</div>';
+queryAll("[data-seam]").forEach(function(b){b.onclick=function(){msg("seam queued for "+b.getAttribute("data-seam"))}})}
+/** One note, one act. Every write is append-only; nothing needs a multi-field form. */
+function act(b){
+var kind=b.getAttribute("data-act");
+if(kind==="depth"){open=state.queue.filter(function(it){return it.id===b.getAttribute("data-run")})[0]||null;renderBoard();return}
+if(kind==="close"){open=null;renderBoard();return}
+if(kind==="knot"){var runId=b.getAttribute("data-run"),claim=b.getAttribute("data-claim");
+var h=headlines().filter(function(x){return x.it.id===runId})[0];
+var rationale=prompt("Why defer this?","not the top blocker");if(rationale===null)return;
+var wake=prompt("Wake on which paths or milestone?","src/","");
+if(wake===null)return;
+post("/api/decision/knot",{project:(h&&h.area.project)||"harness",subsystem:(h&&h.area.subsystem)||"general",
+findingTitle:claim,rationale:rationale,wakeTrigger:wake})
+.then(function(j){knotted[runId+"|"+claim]=true;msg("knotted "+j.note.id);renderBoard()}).catch(function(e){msg("error: "+e.message)});return}
+if(kind==="refute"){var rid=b.getAttribute("data-run"),rclaim=b.getAttribute("data-claim");
+var rh=headlines().filter(function(x){return x.it.id===rid})[0];
+var correction=prompt("One-line correction to the oracle","ADR 00xx allows this");if(correction===null)return;
+post("/api/decision/refute",{project:(rh&&rh.area.project)||"harness",subsystem:(rh&&rh.area.subsystem)||"general",
+refutedClaim:rclaim,correction:correction})
+.then(function(j){msg("calibrated "+j.note.id);knotted[rid+"|"+rclaim]=true;renderBoard();fetchMap()}).catch(function(e){msg("error: "+e.message)});return}
+msg(kind+" queued");fetchMap()}
 function listHtml(items){if(!items||!items.length)return '<div class="muted">none recorded</div>';
 return '<ul>'+items.map(function(x){return '<li>'+esc(x)+'</li>'}).join("")+'</ul>'}
 function pills(items,cls){if(!items||!items.length)return '<span class="muted">none</span>';
@@ -871,43 +1107,20 @@ h+='<h3>Brief</h3><pre class="brief">'+esc(pace.brief||"")+'</pre>';
 body.innerHTML=h}
 function post(path,body){
 return fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j})})}
-function decide(verdict){var it=current();if(!it)return;var d=draftsOf(it);
-post("/api/decision",{runId:it.runId,spec:it.spec,sha:it.sha,worktree:it.worktree,title:it.title,verdict:verdict,note:d.overall,imageNotes:d.images})
-.then(function(){msg(verdict+" "+it.spec);delete drafts[it.id];return refresh()}).catch(function(e){msg("error: "+e.message)})}
-function sendFeedback(){var it=current();if(!it||!it.images[img])return;var im=it.images[img];
-post("/api/image-feedback",{runId:it.runId,spec:it.spec,agent:im.agent,file:im.file,note:draftsOf(it).images[im.file]||""})
-.then(function(){msg("feedback saved for "+im.file)}).catch(function(e){msg("error: "+e.message)})}
-function move(d){var n=filtered().length;if(!n)return;sel=(sel+d+n)%n;img=0;render()}
-document.getElementById("inote").oninput=function(e){var it=current();if(it&&it.images[img])draftsOf(it).images[it.images[img].file]=e.target.value};
-document.getElementById("onote").oninput=function(e){var it=current();if(it)draftsOf(it).overall=e.target.value};
-document.getElementById("send").onclick=sendFeedback;
-document.getElementById("accept").onclick=function(){decide("accepted")};
-document.getElementById("reject").onclick=function(){decide("rejected")};
-document.getElementById("zoomb").onclick=function(){zoom=zoom==="fit"?"100":"fit";renderStage()};
-document.querySelectorAll("[data-pill]").forEach(function(b){b.onclick=function(){pill=b.dataset.pill;sel=0;img=0;
-document.querySelectorAll("[data-pill]").forEach(function(x){x.className=x.dataset.pill===pill?"on":""});render()}});
+function decide(verdict){var it=state.queue.filter(function(x){return x.state==="pending"&&x.sha})[0];if(!it)return;
+post("/api/decision",{runId:it.runId,spec:it.spec,sha:it.sha,worktree:it.worktree,title:it.title,verdict:verdict,note:""})
+.then(function(){msg("shipped "+it.spec);return refresh()}).catch(function(e){msg("error: "+e.message)})}
 document.getElementById("tab-review").onclick=function(){tab="review";render()};
-document.getElementById("tab-mission").onclick=function(){tab="mission";render()};
 document.getElementById("tab-vault").onclick=function(){tab="vault";render();fetchVault()};
 document.getElementById("tab-pace").onclick=function(){tab="pace";render();fetchPace()};
-document.getElementById("view-story").onclick=function(){storyOpen=true;renderStage()};
-document.getElementById("view-visual").onclick=function(){storyOpen=false;renderStage()};
+document.getElementById("map-all").onclick=function(){focus=null;open=null;renderMap();renderBoard();renderBlindSpots()};
 document.getElementById("pace-refresh").onclick=function(){fetchPace()};
-document.addEventListener("keydown",function(e){
-if(/input|textarea/i.test(e.target.tagName))return;
-if(e.key==="ArrowUp"){move(-1);e.preventDefault()}
-else if(e.key==="ArrowDown"){move(1);e.preventDefault()}
-else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){var it=current();if(!it||!it.images.length)return;
-img=(img+(e.key==="ArrowLeft"?-1:1)+it.images.length)%it.images.length;renderStage();renderInspector();e.preventDefault()}
-else if(e.key==="z"||e.key==="Z"){zoom=zoom==="fit"?"100":"fit";renderStage()}
-else if(e.key==="s"||e.key==="S"){storyOpen=!storyOpen;renderStage()}
-else if(e.key==="a"||e.key==="A"){decide("accepted")}
-else if(e.key==="r"||e.key==="R"){decide("rejected")}});
 refresh();
+fetchMap();
 fetchVault();
 fetchPace();
 setInterval(function(){var a=document.activeElement;
-if(a&&/input|textarea/i.test(a.tagName))return;refresh()},4000);
+if(a&&/input|textarea/i.test(a.tagName))return;refresh();fetchMap()},4000);
 </script></body></html>`;
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
