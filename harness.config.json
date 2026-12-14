@@ -7,6 +7,7 @@
     "projectWeights": {
       "ttech": 3,
       "harness": 1,
+      "house": 0.8,
       "jobfind": 0.5
     }
   },
@@ -262,6 +263,48 @@
           "oracles": [
             "Existing test suite",
             "Data integrity"
+          ],
+          "repeatable": true
+        }
+      ]
+    },
+    {
+      "id": "house-platform",
+      "title": "House: Serverless Household Assistant & house-edge MQTT Agent",
+      "project": "house",
+      "planRef": "CLAUDE.md",
+      "scope": "Hexagonal cloud/edge state machine (transition()), MQTT 202 polling, OpenAPI/wire contract parity, and Dolby Vision/playback filtering.",
+      "weight": 6,
+      "activities": [
+        {
+          "id": "house-cloud-edge-explore",
+          "size": "large",
+          "title": "RST exploration: house cloud/edge transition() invariants, 202 polling & wire contract drift",
+          "estCostEur": 1.2,
+          "kind": "explore",
+          "frame": "realization",
+          "sphere": "subterranean",
+          "scope": "Probe state-machine races, Reject vs Fatal vs transient retry semantics, MQTT reply timeouts, and fake-vs-contract drift.",
+          "oracles": [
+            "CLAUDE.md transition() & error semantics",
+            "test/contracts/* parity",
+            "test/fixtures/wire/* golden shapes",
+            "SFDIPOT Time & Operations"
+          ],
+          "repeatable": false
+        },
+        {
+          "id": "house-hardening-build",
+          "size": "small",
+          "title": "Targeted house TDD fix or contract testability seam",
+          "estCostEur": 0.6,
+          "kind": "build",
+          "frame": "discipline",
+          "sphere": "subterranean",
+          "scope": "TDD failing test first, erasable TypeScript only, hermetic npm run check passes.",
+          "oracles": [
+            "npm run check",
+            "Frozen seams rule"
           ],
           "repeatable": true
         }

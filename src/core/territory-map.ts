@@ -141,6 +141,15 @@ const AREAS: Record<string, { id: string; title: string; match: RegExp }[]> = {
 		{ id: "pace-and-vault", title: "Pace & Vault", match: /pace|budget|vault|garden|htsm/i },
 		{ id: "shipport", title: "ShipPort", match: /ship|lane|merge|runway/i },
 	],
+	house: [
+		{
+			id: "cloud-and-api",
+			title: "Cloud & API",
+			match: /cloud|api|lambda|openapi|release|media|search|poll|transition/i,
+		},
+		{ id: "edge-and-mqtt", title: "Edge & MQTT", match: /edge|mqtt|wire|contract|dolby|playback|filter/i },
+		{ id: "cli-and-ops", title: "CLI & Ops", match: /cli|smoke|infra|deploy|script|ops/i },
+	],
 	jobfind: [{ id: "pipeline-and-ui", title: "Pipeline & UI", match: /pipeline|sync|scor|ui|adapter|ats/i }],
 };
 
@@ -280,7 +289,7 @@ export function buildTerritoryGraph(input: TerritoryInput): TerritoryGraph {
 	}
 
 	const projectRank = (p: string): number => {
-		const idx = ["ttech", "harness", "jobfind"].indexOf(p);
+		const idx = ["ttech", "harness", "house", "jobfind"].indexOf(p);
 		return idx === -1 ? 99 : idx;
 	};
 	const projects: TerritoryProject[] = [...nodes.keys()]

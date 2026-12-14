@@ -31,6 +31,10 @@ function resolvePort(proj: string): ShipPort {
 		const repoRoot = process.env.HARNESS_REPO_ROOT ?? join(homedir(), "projects", "harness");
 		return new GitMergeShipAdapter({ repoRoot, targetBranch: "main" });
 	}
+	if (proj === "house") {
+		const repoRoot = process.env.HOUSE_REPO_ROOT ?? join(homedir(), "dev", "house");
+		return new GitMergeShipAdapter({ repoRoot, targetBranch: "main" });
+	}
 	if (proj === "jobfind") {
 		const repoRoot = process.env.JOBFIND_REPO_ROOT ?? join(homedir(), "projects", "jobfind");
 		return new GitMergeShipAdapter({ repoRoot, targetBranch: "main" });
