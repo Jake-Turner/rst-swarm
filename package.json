@@ -10,6 +10,7 @@
     "check": "vendor/pi/node_modules/.bin/biome format src test && node --test --test-timeout=15000 \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "ui": "node src/swarms/ui.ts",
+    "mcp": "node src/adapters/mcp/server.ts",
     "pace": "node src/swarms/pace.ts",
     "format": "vendor/pi/node_modules/.bin/biome format --write src test"
   },
