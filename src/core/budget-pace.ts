@@ -357,3 +357,117 @@ export function formatPaceBrief(plan: PacePlan): string {
 	);
 	return lines.join("\n");
 }
+
+export interface FeedbackVaultRisk {
+	project: string;
+	subsystemId: string;
+	subsystemTitle: string;
+	riskId: string;
+	risk: string;
+	oracle: string;
+}
+
+export interface FeedbackOutlookCharter {
+	project: string;
+	runId: string;
+	title: string;
+	charter: string;
+	sfdpotDimension: string;
+	hiccupsLens: string;
+}
+
+const slug = (s: string) =>
+	s
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 36) || "item";
+
+/**
+ * Turns live HTSM Vault open risks and PROOF Debrief outlook charters into concrete PaceGoals
+ * so exploration results automatically feed forward into Today's Wave.
+ */
+export function deriveFeedbackGoals(input: {
+	vaultRisks: FeedbackVaultRisk[];
+	outlookCharters: FeedbackOutlookCharter[];
+}): PaceGoal[] {
+	const goals: PaceGoal[] = [];
+
+	const risksByProj = new Map<string, FeedbackVaultRisk[]>();
+	for (const r of input.vaultRisks) {
+		const list = risksByProj.get(r.project) ?? [];
+		list.push(r);
+		risksByProj.set(r.project, list);
+	}
+	for (const [project, risks] of risksByProj) {
+		goals.push({
+			id: `vault-risks-${project}`,
+			title: `Fix Open HTSM Vault Risks (${project})`,
+			project,
+			planRef: `vault/${project}/INDEX.md`,
+			scope: "Targeted fixes with regression tests for open risks discovered by RST exploration",
+			weight: 1.6,
+			activities: risks.slice(0, 8).map((r) => ({
+				id: `vault-fix-${slug(r.subsystemId).slice(0, 16)}-${slug(r.riskId).slice(0, 20)}`,
+				size: "large" as const,
+				kind: "build" as const,
+				frame: "realization" as const,
+				sphere: "surface" as const,
+				title: `Fix [${r.subsystemTitle}]: ${r.riskId}`,
+				estCostEur: 1.4,
+				planRef: `vault/${r.project}/product-elements/${r.subsystemId}.md`,
+				scope: r.risk.slice(0, 260),
+				oracles: r.oracle ? [r.oracle] : [],
+				repeatable: false,
+			})),
+		});
+	}
+
+	const outByProj = new Map<string, FeedbackOutlookCharter[]>();
+	for (const o of input.outlookCharters) {
+		const list = outByProj.get(o.project) ?? [];
+		list.push(o);
+		outByProj.set(o.project, list);
+	}
+	for (const [project, charters] of outByProj) {
+		goals.push({
+			id: `debrief-outlook-${project}`,
+			title: `PROOF Debrief Next Charters (${project})`,
+			project,
+			planRef: "runs/coaching-log.jsonl",
+			scope: "Follow-up charters targeting SFDPOT dark areas and FEW HICCUPS blind spots",
+			weight: 1.5,
+			activities: charters.slice(0, 8).map((c) => ({
+				id: `outlook-${slug(c.title)}`,
+				size: "small" as const,
+				kind: "explore" as const,
+				frame: "discipline" as const,
+				sphere: /time|platform|sandbox|clock/i.test(c.sfdpotDimension)
+					? ("platform" as const)
+					: ("surface" as const),
+				title: `Explore [${c.sfdpotDimension}]: ${c.title}`,
+				estCostEur: 0.75,
+				planRef: `runs/${c.runId}/debrief.md`,
+				scope: c.charter.slice(0, 260),
+				oracles: [c.sfdpotDimension, c.hiccupsLens].filter(Boolean),
+				repeatable: false,
+			})),
+		});
+	}
+
+	return goals;
+}
+
+/**
+ * Filters out activities already queued, running, or recently completed so Today's Wave
+ * continuously advances rather than re-suggesting the same static items.
+ */
+export function filterCompletedGoals(goals: PaceGoal[], seenActivityIds: Set<string>): PaceGoal[] {
+	if (seenActivityIds.size === 0) return goals;
+	return goals
+		.map((g) => ({
+			...g,
+			activities: g.activities.filter((a) => !seenActivityIds.has(a.id)),
+		}))
+		.filter((g) => g.activities.length > 0);
+}
