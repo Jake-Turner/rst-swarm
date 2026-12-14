@@ -196,6 +196,16 @@ export function gateVerifier(
 	};
 }
 
+/**
+ * A pre-warmed build of HEAD: a cold Astro build costs 90-280s per worktree, and a worktree of a
+ * SHA serves the same dist/ every time. Returns the cached build for the repo's HEAD, if there is one.
+ */
+export function distCacheFor(repoDir: string): string | null {
+	const head = git(repoDir, "rev-parse", "HEAD");
+	const cached = `${dirname(repoDir)}/.dist-cache/${head}/dist`;
+	return existsSync(join(cached, "index.html")) ? cached : null;
+}
+
 export function makeWorktree(name: string, root = TTECH_ROOT): string {
 	const hasCloneDir = gitDirFor(root) === `${root}/clone/.git`;
 	const repoDir = hasCloneDir ? `${root}/clone` : root;
@@ -207,5 +217,8 @@ export function makeWorktree(name: string, root = TTECH_ROOT): string {
 	// TTech's astro-check installs a pinned checker at gate time; the sandbox has no network.
 	if (existsSync(`${repoDir}/tools/astro-check/node_modules`))
 		execFileSync("ln", ["-s", `${repoDir}/tools/astro-check/node_modules`, `${wt}/tools/astro-check/node_modules`]);
+	// A cached build of HEAD is what a fresh worktree would build anyway: skip the cold build.
+	const dist = distCacheFor(repoDir);
+	if (dist) execFileSync("ln", ["-s", dist, `${wt}/dist`]);
 	return wt;
 }

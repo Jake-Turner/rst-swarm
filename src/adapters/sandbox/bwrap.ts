@@ -3,7 +3,7 @@
  * (only the node install, cached Playwright/agent-browser binaries, and the run directory are
  * visible), /run/user hidden (no ssh-agent), and write access only to the given paths.
  */
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -24,6 +24,9 @@ export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export function nodeInstallDir(): string {
 	return dirname(dirname(realpathSync(process.execPath)));
 }
+
+/** The one-shot static server copied to /tmp/bin/serve-dist: it must run inside the sandbox, bare `node`. */
+const STATIC_SERVE = new URL("./static-serve.ts", import.meta.url);
 
 function findAgentBrowser(): { root: string; bin: string } | null {
 	const npxDir = join(homedir(), ".npm", "_npx");
@@ -102,6 +105,14 @@ export function sandboxCommand(spec: SandboxSpec, command: string): string {
 	const ab = findAgentBrowser();
 	const pw = findPlaywrightChrome();
 	const setup: string[] = ["mkdir -p /tmp/home /tmp/bin"];
+	// A tester serves built output without hand-rolling a background server: serve-dist <dir> -- <cmd>.
+	// Node resolves the copy's .ts import extensions, so it runs the harness source unchanged.
+	if (existsSync(STATIC_SERVE)) {
+		const shim = '#!/bin/sh\nexec node /tmp/bin/serve-dist.ts "$@"\n';
+		setup.push(`printf %s ${q(shim)} > /tmp/bin/serve-dist`);
+		setup.push(`printf %s ${q(readFileSync(STATIC_SERVE, "utf8"))} > /tmp/bin/serve-dist.ts`);
+		setup.push("chmod +x /tmp/bin/serve-dist");
+	}
 	if (ab && pw) {
 		// Provide a zero-boilerplate `agent-browser` wrapper pre-configured for headless bwrap Chromium.
 		const wrapper = `#!/bin/sh\nexec ${q(ab.bin)} --executable-path ${q(pw.chromeBin)} --args "--no-sandbox,--disable-dev-shm-usage" "$@"\n`;
