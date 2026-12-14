@@ -120,12 +120,20 @@ export interface TerritoryInput {
  */
 const AREAS: Record<string, { id: string; title: string; match: RegExp }[]> = {
 	ttech: [
-		{ id: "portal-and-editor", title: "Portal & Editor", match: /portal|edit|act-as|role|auth|hero/i },
-		{ id: "public-sites-and-demos", title: "Public Sites & Demos", match: /site|demo|dental|church|tenant|landing/i },
+		{
+			id: "portal-and-editor",
+			title: "Portal & Editor",
+			match: /portal|edit|act-as|role|auth|hero|colour|color|palette|photo|dock|sheet|publish|reload|claim|live-region|screen-reader|conflict|limiter|rate-limit|countdown|stale|composition|vitest|probe|testab|integrate/i,
+		},
+		{
+			id: "public-sites-and-demos",
+			title: "Public Sites & Demos",
+			match: /site|demo|dental|church|tenant|landing|locale|copy|ark|donate|roof/i,
+		},
 		{
 			id: "outreach-and-billing",
 			title: "Outreach & Billing",
-			match: /outreach|billing|invoice|pricing|prospect|crm/i,
+			match: /outreach|billing|invoice|pricing|prospect|crm|booking|pecr|audit|funnel|lead/i,
 		},
 	],
 	harness: [
@@ -271,15 +279,21 @@ export function buildTerritoryGraph(input: TerritoryInput): TerritoryGraph {
 		pushBeacon(node.beacons, { kind: "calibration", label: calibration.refutedClaim ?? "" });
 	}
 
-	const projects: TerritoryProject[] = [...nodes.keys()].sort().map((name) => {
-		const map = nodes.get(name) as Map<string, TerritoryNode>;
-		return {
-			name,
-			kind: "territory",
-			nodes: [...map.values()].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id)),
-			runway: [],
-		};
-	});
+	const projectRank = (p: string): number => {
+		const idx = ["ttech", "harness", "jobfind"].indexOf(p);
+		return idx === -1 ? 99 : idx;
+	};
+	const projects: TerritoryProject[] = [...nodes.keys()]
+		.sort((a, b) => projectRank(a) - projectRank(b) || a.localeCompare(b))
+		.map((name) => {
+			const map = nodes.get(name) as Map<string, TerritoryNode>;
+			return {
+				name,
+				kind: "territory",
+				nodes: [...map.values()].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id)),
+				runway: [],
+			};
+		});
 
 	const runway = [...(input.runway ?? [])]
 		.filter((t) => t.state !== "rejected")

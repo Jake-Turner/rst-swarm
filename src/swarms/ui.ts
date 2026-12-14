@@ -860,8 +860,8 @@ var rows=0,parts=[];
 projects.forEach(function(p){rows+=Math.max(1,(p.nodes||[]).length)});
 var H=Math.max(220,60+rows*92);
 svg.setAttribute("viewBox","0 0 360 "+H);
-parts.push('<defs><pattern id="hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'+
-'<line x1="0" y1="0" x2="0" y2="6" stroke="#991b1b" stroke-width="2"/></pattern></defs>');
+parts.push('<defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'+
+'<rect width="8" height="8" fill="#fef2f2"/><line x1="0" y1="0" x2="0" y2="8" stroke="#fecaca" stroke-width="2"/></pattern></defs>');
 var y=10;
 projects.forEach(function(p){
 parts.push('<text x="0" y="'+(y+12)+'" font-weight="700">'+esc(p.name)+'</text>');
@@ -869,9 +869,11 @@ if(p.kind==="runway")parts.push('<text class="sub" x="80" y="'+(y+12)+'">verifie
 y+=20;
 (p.nodes||[]).forEach(function(n){
 var key=p.name+"/"+n.id;
+var label=n.title.length>28?n.title.slice(0,27)+"…":n.title;
 parts.push('<g class="node'+(focus===key?" sel":"")+'" data-node="'+esc(key)+'" data-project="'+esc(p.name)+'" data-subsystem="'+esc(n.id)+'">'+
 '<rect class="box fog-'+esc(n.depth)+'" x="10" y="'+y+'" width="250" height="46" rx="8"></rect>'+
-'<text x="22" y="'+(y+19)+'">'+esc(n.title)+'</text>'+
+(n.depth==="blocked"?'<rect x="10" y="'+y+'" width="5" height="46" rx="2" fill="#991b1b"></rect>':"")+
+'<text x="22" y="'+(y+19)+'">'+esc(label)+'</text>'+
 '<text class="sub" x="22" y="'+(y+37)+'">'+esc(n.depth)+(n.scouts.length?" · "+n.scouts.length+" scouting":"")+'</text>');
 (n.beacons||[]).forEach(function(b,i){
 parts.push('<circle class="beacon-'+esc(b.kind)+'" cx="'+(272+i*16)+'" cy="'+(y+23)+'" r="6"><title>'+esc(b.kind+": "+b.label)+'</title></circle>')});
