@@ -1,5 +1,11 @@
-/** One tester prompt for both RST testers: they differ only in their opening line and role rules, and the shared
- * rules live here once (the two swarms' copies had drifted apart: oracle lists, "say who it hurts", shared machine). */
+import { formatCalibrationsBlock, type OracleCalibration } from "../core/decision-loop.ts";
+
+/**
+ * One tester prompt for both RST testers: they differ only in their opening line and role rules, and the shared
+ * rules live here once (the two swarms' copies had drifted apart: oracle lists, "say who it hurts", shared machine).
+ * A tester may also be handed the oracle calibrations the founder refuted on its ground (Refute × HTSM Vault):
+ * they are appended only when there are some, so a prompt without history is unchanged.
+ */
 export const SHARED_TESTER_RULES: string[] = [
 	"Do not edit source files; you may write probes ONLY under tests/probes/ (never committed). Run tests with --maxWorkers=1 (the machine is shared).",
 	"Declare what your time is going on with rst_mode (T = test design and execution, B = bug investigation, S = setup) whenever your activity switches. You never record times.",
@@ -11,9 +17,16 @@ export const SHARED_TESTER_RULES: string[] = [
 	"Finish with rst_end: a markdown narrative with '## Charter', a testing story that includes '### How good the testing was', and '## Not covered'. No certainty words ('works', 'verified that'), no severity words, no clock times. If lint problems come back, fix the narrative and call rst_end again until it is accepted.",
 ];
 
-export function testerPrompt(o: { opening: string; rstDir: string; roleRules: string[] }): string {
+export function testerPrompt(o: {
+	opening: string;
+	rstDir: string;
+	roleRules: string[];
+	calibrations?: OracleCalibration[];
+}): string {
 	const [shared, ...rules] = SHARED_TESTER_RULES;
 	// Role rules go after the testing rules and before rst_end, which closes the session.
 	const bullets = [...rules.slice(0, -1), ...o.roleRules, ...rules.slice(-1)].map((r) => `- ${r}`).join("\n");
-	return `${o.opening} ${shared}\n\nYour session is an accountable RST session: the harness records everything in ${o.rstDir}. Work through it, do not summarise it afterwards:\n${bullets}\n- Only then report your explore task, citing the sheet path ${o.rstDir}/sheet.md.`;
+	const calibrations = formatCalibrationsBlock(o.calibrations ?? []);
+	const calibrated = calibrations ? `\n\n${calibrations}` : "";
+	return `${o.opening} ${shared}\n\nYour session is an accountable RST session: the harness records everything in ${o.rstDir}. Work through it, do not summarise it afterwards:\n${bullets}\n- Only then report your explore task, citing the sheet path ${o.rstDir}/sheet.md.${calibrated}`;
 }
