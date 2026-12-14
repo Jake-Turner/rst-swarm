@@ -5,8 +5,8 @@
     "maxBigBuilds": 1,
     "maxRiskFixes": 5,
     "projectWeights": {
-      "ttech": 3.0,
-      "harness": 1.0,
+      "ttech": 3,
+      "harness": 1,
       "jobfind": 0.5
     }
   },
@@ -17,10 +17,10 @@
       "backend": "vibe",
       "billing": "subscription",
       "model": "deepseek-v4-1-flash-1017",
-      "allowanceEur": 255.0,
-      "spentEur": 2.31,
+      "allowanceEur": 255,
+      "spentEur": 14.44,
       "resetsOn": "2027-01-01",
-      "dailyCapEur": 14.0,
+      "dailyCapEur": 40,
       "enabled": true
     },
     {
@@ -32,7 +32,7 @@
       "allowanceEur": 25.5,
       "spentEur": 16.36,
       "resetsOn": "2027-01-01",
-      "dailyCapEur": 1.0,
+      "dailyCapEur": 1,
       "enabled": true
     }
   ],
@@ -49,12 +49,17 @@
           "id": "dental-surface-swarm",
           "size": "large",
           "title": "Multi-persona RST exploration on /demos/dental, 3-point audit report & /onboard?plan=dental",
-          "estCostEur": 2.0,
+          "estCostEur": 2,
           "kind": "explore",
           "frame": "realization",
           "sphere": "surface",
           "scope": "Mobile 390px + Desktop 1440px; dental principal, practice manager & keyboard-only user.",
-          "oracles": ["FEW HICCUPPS", "WCAG 2.1 AA/AAA contrast", "£349/mo £0 setup claim", "no fake £ demo prices"],
+          "oracles": [
+            "FEW HICCUPPS",
+            "WCAG 2.1 AA/AAA contrast",
+            "£349/mo £0 setup claim",
+            "no fake £ demo prices"
+          ],
           "repeatable": false
         },
         {
@@ -66,7 +71,12 @@
           "frame": "realization",
           "sphere": "surface",
           "scope": "Next East Midlands dental prospect batch; evidence pack only, never auto-email.",
-          "oracles": ["UK PECR corporate-subscriber rule", "mobile tap-to-call", "Core Web Vitals", "comparable local dental sites"],
+          "oracles": [
+            "UK PECR corporate-subscriber rule",
+            "mobile tap-to-call",
+            "Core Web Vitals",
+            "comparable local dental sites"
+          ],
           "repeatable": true
         },
         {
@@ -77,7 +87,10 @@
           "kind": "polish",
           "frame": "discipline",
           "sphere": "surface",
-          "oracles": ["confirmed PEO bug report", "design-system lint"],
+          "oracles": [
+            "confirmed PEO bug report",
+            "design-system lint"
+          ],
           "repeatable": true
         }
       ]
@@ -100,7 +113,11 @@
           "sphere": "subterranean",
           "planRef": "docs/plans/2026-12-13-adr-0089-site-photo-library.md",
           "scope": "Clean feature branch off origin/main; no new media route/storage; full unit + visual screenshot proof.",
-          "oracles": ["ADR 0089 D3a/D9", "UK GDPR Art 5(2) audit record", "hexagonal core purity"],
+          "oracles": [
+            "ADR 0089 D3a/D9",
+            "UK GDPR Art 5(2) audit record",
+            "hexagonal core purity"
+          ],
           "repeatable": false
         },
         {
@@ -113,7 +130,11 @@
           "sphere": "surface",
           "planRef": "docs/plans/2026-11-ark-cutover-runbook.md",
           "scope": "Experiential browser exploration including act-as provenance, /cn routes, photo upload consent, and mobile layout.",
-          "oracles": ["FEW HICCUPPS", "Rapid Edge act-as provenance", "SFDIPOT Time & Operations"],
+          "oracles": [
+            "FEW HICCUPPS",
+            "Rapid Edge act-as provenance",
+            "SFDIPOT Time & Operations"
+          ],
           "repeatable": false
         },
         {
@@ -126,7 +147,11 @@
           "sphere": "platform",
           "planRef": "docs/adr/0089-customer-palettes-from-a-photo.md",
           "scope": "Interrogate assumptions, silent failure modes, filename telemetry leaks, and missing testability hooks.",
-          "oracles": ["UK GDPR filename privacy", "Fail-closed auth", "Testability heuristics"],
+          "oracles": [
+            "UK GDPR filename privacy",
+            "Fail-closed auth",
+            "Testability heuristics"
+          ],
           "repeatable": false
         }
       ]
@@ -148,7 +173,11 @@
           "frame": "testability",
           "sphere": "subterranean",
           "scope": "CLI/port-level adversarial probing of concurrency, mid-lease aborts, and observability gaps.",
-          "oracles": ["SFDIPOT Time & Concurrency", "HB-4 clock monotonicity", "Observability/Explainability"],
+          "oracles": [
+            "SFDIPOT Time & Concurrency",
+            "HB-4 clock monotonicity",
+            "Observability/Explainability"
+          ],
           "repeatable": false
         },
         {
@@ -160,7 +189,11 @@
           "frame": "discipline",
           "sphere": "subterranean",
           "scope": "Pure core + adapter + unit tests; must pass tsc, biome, core-purity, and node:test.",
-          "oracles": ["Resource-aware orchestrator spec", "Hexagonal core purity", "Zero test regressions"],
+          "oracles": [
+            "Resource-aware orchestrator spec",
+            "Hexagonal core purity",
+            "Zero test regressions"
+          ],
           "repeatable": false
         },
         {
@@ -171,7 +204,10 @@
           "kind": "polish",
           "frame": "testability",
           "sphere": "subterranean",
-          "oracles": ["Intrinsic testability heuristics", "node:test"],
+          "oracles": [
+            "Intrinsic testability heuristics",
+            "node:test"
+          ],
           "repeatable": true
         }
       ]
@@ -193,7 +229,11 @@
           "frame": "realization",
           "sphere": "platform",
           "scope": "Probe malformed HTML/feeds, rate limits, date boundaries (aging data), and pipeline idempotency.",
-          "oracles": ["Ellis Island data-conversion oracle", "Idempotency", "SFDIPOT Data & Time"],
+          "oracles": [
+            "Ellis Island data-conversion oracle",
+            "Idempotency",
+            "SFDIPOT Data & Time"
+          ],
           "repeatable": false
         },
         {
@@ -205,7 +245,10 @@
           "frame": "discipline",
           "sphere": "subterranean",
           "scope": "Plan-backed slice with mock adapter parity and unit checks.",
-          "oracles": ["2026-12-13-hexagonal-pipeline.md", "Hexagonal boundary"],
+          "oracles": [
+            "2026-12-13-hexagonal-pipeline.md",
+            "Hexagonal boundary"
+          ],
           "repeatable": false
         },
         {
@@ -216,7 +259,10 @@
           "kind": "polish",
           "frame": "testability",
           "sphere": "subterranean",
-          "oracles": ["Existing test suite", "Data integrity"],
+          "oracles": [
+            "Existing test suite",
+            "Data integrity"
+          ],
           "repeatable": true
         }
       ]
