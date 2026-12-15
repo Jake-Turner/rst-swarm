@@ -32,9 +32,10 @@ test("mcp-protocol: initialize answers the 2024-11-05 handshake with the rst-swa
 	assert.equal(PROTOCOL_VERSION, "2024-11-05");
 });
 
-test("mcp-protocol: tools/list carries exactly the six tools, each with a closed object schema", () => {
+test("mcp-protocol: tools/list carries exactly the seven tools, each with a closed object schema", () => {
 	const { tools } = toolsListResult() as { tools: { name: string; inputSchema: Record<string, unknown> }[] };
 	assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+		"next_moves",
 		"render_view",
 		"ship_lane",
 		"steer_decision",
@@ -51,7 +52,9 @@ test("mcp-protocol: tools/list carries exactly the six tools, each with a closed
 	assert.deepEqual(named("steer_decision").required, ["act", "project", "subsystem", "findingTitle", "rationale"]);
 	assert.deepEqual(named("render_view").required, ["target"]);
 	assert.deepEqual(Object.keys(named("swarm_pulse").properties as object), [], "the pulse takes no arguments");
-	assert.equal(MCP_TOOLS.length, 6);
+	assert.deepEqual(Object.keys(named("next_moves").properties as object).sort(), ["limit", "project"]);
+	assert.deepEqual(named("next_moves").required, undefined, "next_moves ranks everything when told nothing");
+	assert.equal(MCP_TOOLS.length, 7);
 });
 
 test("mcp-protocol: parseRequest separates requests, notifications and malformed lines", () => {

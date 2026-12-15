@@ -17,6 +17,7 @@ import { buildNote, type KnotNote, type NoteKind, type RefuteNote, validateNote 
 import {
 	initializeResult,
 	McpArgError,
+	parseNextMovesArgs,
 	parseNoticeBoardArgs,
 	parseRenderViewArgs,
 	parseRequest,
@@ -31,6 +32,7 @@ import {
 	type JsonRpcFailure,
 	type JsonRpcReply,
 	type JsonRpcRequest,
+	type NextMovesArgs,
 	type NoticeBoardArgs,
 	type RenderViewArgs,
 	type ShipLaneArgs,
@@ -41,7 +43,13 @@ import type { ProcessHealthReport } from "../../core/process-health.ts";
 import { classifyShipOutcome, type ShipPort, type ShipRequest } from "../../core/ship-port.ts";
 import { canonicalSubsystemId, type Scout, type TerritoryGraph } from "../../core/territory-map.ts";
 import { readPace, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
+import { selectActiveBucket } from "../../core/budget-pace.ts";
+import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
+import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
+import { loadBillingConfig, loadPortfolio } from "../fs/billing-config.ts";
+import { readWorkLedger } from "../engine/read-work-ledger.ts";
+import type { NodeInput } from "../../core/territory-map.ts";
 import { staleWhileRevalidate } from "../../core/stale-while-revalidate.ts";
 import { collectProcessHealthOffThread } from "../health/health-worker.ts";
 import { defaultEngineStateFile, readLiveWork } from "../live-work/read-live-work.ts";
@@ -77,6 +85,18 @@ export interface McpDeps {
 	/** A local page read as data: what the probe reports about it. */
 	probeUrl: (url: string, viewport?: string) => Promise<string>;
 	now: () => Date;
+	/**
+	 * The already-ranked moves with the figures they were ranked against, so the tool only prints.
+	 * Optional, like readHealth: absent, the tool says it has nothing to rank.
+	 */
+	readNextMoves?: () => Promise<NextMovesView>;
+}
+
+/** The ranked moves plus what the reader spent and the cap it spent against, per share key. */
+export interface NextMovesView {
+	moves: NextMove[];
+	spentTodayByKey: Record<string, number>;
+	dailyCapEur: number;
 }
 
 const textResult = (value: unknown): McpToolResult => ({
@@ -321,6 +341,43 @@ export function steerDecision(deps: McpDeps, args: SteerDecisionArgs): string {
 	return "Refuted " + calibration.subsystem + ": " + calibration.note;
 }
 
+/** One move as a Commander reads it: its rank, what it is, its score and why, and what blocks it. */
+export function renderNextMoves(view: NextMovesView, project?: string, limit = 8): string {
+	const wanted = project?.toLowerCase();
+	const spend = Object.entries(view.spentTodayByKey)
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([key, spent]) => key + " €" + spent.toFixed(2))
+		.join(", ");
+	const head = "spend today: " + (spend || "nothing") + " of €" + view.dailyCapEur.toFixed(2) + " cap";
+	const moves = view.moves.filter((move) => !wanted || move.project.toLowerCase() === wanted).slice(0, limit);
+	if (moves.length === 0) return head + "\nno next moves: nothing held, queued or unexplored";
+	return [
+		head,
+		...moves.map((move, i) => {
+			const score = move.score;
+			return (
+				"#" +
+				(i + 1) +
+				" [" +
+				move.kind +
+				"] " +
+				move.project +
+				" " +
+				move.title +
+				" | score " +
+				score.total +
+				" (" +
+				[score.weight, score.value, score.risk, score.unlock].join("·") +
+				" / " +
+				score.cost +
+				") | " +
+				move.why +
+				(move.blockedBy === undefined ? "" : " | BLOCKED: " + move.blockedBy)
+			);
+		}),
+	].join("\n");
+}
+
 /** Health for the pulse: the report, "scanning" when a cold scan outlasts the wait, or undefined when absent or broken. */
 async function readHealthSafely(deps: McpDeps): Promise<ProcessHealthReport | "scanning" | undefined> {
 	if (!deps.readHealth) return undefined;
@@ -434,6 +491,11 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 		if (name === "render_view") return textResult(await renderView(deps, parseRenderViewArgs(args)));
 		if (name === "steer_decision") return textResult(steerDecision(deps, parseSteerDecisionArgs(args)));
 		if (name === "ship_lane") return textResult(await callShipLane(deps, parseShipLaneArgs(args)));
+		if (name === "next_moves") {
+			const moves = parseNextMovesArgs(args);
+			if (!deps.readNextMoves) return textResult("no next moves: this server has no engine ledger to rank");
+			return textResult(renderNextMoves(await deps.readNextMoves(), moves.project, moves.limit));
+		}
 		if (name === "swarm_pulse")
 			return textResult(
 				renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps), readLiveSafely(deps)),
@@ -537,6 +599,41 @@ async function probeSummary(url: string, viewport?: string): Promise<string> {
 	].join("\n");
 }
 
+/** The vetoes the Cockpit recorded: one JSONL row per vetoed move. A torn line is skipped. */
+export function readVetoes(runsDir: string): Set<string> {
+	return new Set(readJsonl(join(runsDir, "next-moves-vetoes.jsonl")).map((row) => str((row as { id?: unknown }).id)));
+}
+
+/** Today's cap for the ranking: the active bucket's daily cap, or nothing when no bucket is active. */
+function dailyCapOf(configPath?: string): number {
+	const bucket = selectActiveBucket(loadBillingConfig(configPath).buckets, Date.now());
+	return bucket?.bucket.dailyCapEur ?? 0;
+}
+
+/**
+ * The live ranked moves: the ledger, the coverage view and the portfolio over the engine's inbox,
+ * today's spend and today's cap. Spend is not per share key in the engine yet, so the ranking starts
+ * from an empty ledger of spend; the vetoes the Cockpit recorded are honoured.
+ */
+async function liveNextMoves(runsDir: string): Promise<NextMovesView> {
+	const ledger = readWorkLedger({ runsDir });
+	const vaultDir = resolveVaultDir(runsDir);
+	const portfolio = loadPortfolio();
+	const graph = await readTerritoryMap(runsDir);
+	const coverage = areaCoverage({
+		graph,
+		notes: readVault(runsDir, vaultDir).notes as unknown as NodeInput[],
+		ledger,
+	});
+	const dailyCapEur = dailyCapOf();
+	const spentTodayByKey: Record<string, number> = {};
+	return {
+		moves: rankNextMoves({ ledger, coverage, portfolio, spentTodayByKey, dailyCapEur, vetoed: readVetoes(runsDir) }),
+		spentTodayByKey,
+		dailyCapEur,
+	};
+}
+
 /** The live dependencies: runs/, the Vault, the ShipPorts and today's pace. */
 export function liveDeps(env: Record<string, string | undefined> = process.env): McpDeps {
 	const runsDir = resolve(env.RUNS_DIR ?? join(import.meta.dirname, "..", "..", "..", "runs"));
@@ -556,6 +653,7 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		readLive: () => readLiveWork({ runsDir, engineStateFile: defaultEngineStateFile(env) }),
 		probeUrl: probeSummary,
 		now: () => new Date(),
+		readNextMoves: () => liveNextMoves(runsDir),
 	};
 }
 

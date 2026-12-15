@@ -422,6 +422,11 @@ test("ui: / serves the Vault Memory and Pace & Wave tabs with valid inline JavaS
 		for (const text of [
 			"Vault Memory",
 			"Pace &amp; Wave",
+			"Next moves",
+			"fetchNextMoves",
+			"/api/next-moves/veto",
+			'data-act="move-approve"',
+			'data-act="move-veto"',
 			"Knotted Deferrals",
 			"Oracle Calibrations",
 			"Testability Seam Backlog",
@@ -434,6 +439,111 @@ test("ui: / serves the Vault Memory and Pace & Wave tabs with valid inline JavaS
 		assert.ok(script, "inline script is present");
 		assert.doesNotThrow(() => new Function(script[1]!), "inline script parses");
 	});
+});
+
+test("ui: /api/next-moves ranks the open work and the vacant areas the founder's portfolio weighs", async () => {
+	const root = fixture();
+	// The engine's inbox holds one held TTech build and one held JobFind build; the Vault knows one
+	// TTech area (deep) and nothing of JobFind.
+	const engine = join(root, "engine");
+	mkdirSync(engine, { recursive: true });
+	writeFileSync(
+		join(engine, "inbox.jsonl"),
+		[
+			{
+				id: "wave-ttech-portal-outlook-1",
+				project: "ttech",
+				kind: "build",
+				title: "Wave the portal",
+				estCostEur: 2,
+			},
+			{ id: "jobfind-ats-adapters-1", project: "jobfind", kind: "build", title: "Wire the ATS", estCostEur: 2 },
+		]
+			.map((row) => JSON.stringify(row))
+			.join("\n") + "\n",
+	);
+	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
+	const previous = { ...process.env };
+	process.env.ENGINE_DIR = engine;
+	try {
+		await withRoot(root, async (base) => {
+			const view = (await (await fetch(`${base}api/next-moves`)).json()) as {
+				moves: { id: string; project: string; score: { weight: number; total: number }; why: string }[];
+				dailyCapEur: number;
+			};
+			const ids = view.moves.map((m) => m.id);
+			assert.ok(
+				ids.indexOf("wave-ttech-portal-outlook-1") < ids.indexOf("jobfind-ats-adapters-1"),
+				"TTech outranks JobFind",
+			);
+			assert.equal(view.moves[0]!.score.weight, 3);
+			assert.match(view.moves[0]!.why, /ttech ×3/);
+			assert.ok(
+				ids.some((id) => id.startsWith("gap:jobfind:")),
+				"an area the map never explored is offered as a gap",
+			);
+			assert.equal(typeof view.dailyCapEur, "number");
+		});
+	} finally {
+		process.env = previous;
+	}
+});
+
+test("ui: POST /api/next-moves/veto appends one row and the ranking sorts that move last", async () => {
+	const root = fixture();
+	const engine = join(root, "engine");
+	mkdirSync(engine, { recursive: true });
+	writeFileSync(
+		join(engine, "inbox.jsonl"),
+		JSON.stringify({
+			id: "wave-ttech-portal-outlook-1",
+			project: "ttech",
+			kind: "build",
+			title: "Wave the portal",
+			estCostEur: 2,
+		}) + "\n",
+	);
+	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
+	const previous = { ...process.env };
+	process.env.ENGINE_DIR = engine;
+	try {
+		await withRoot(root, async (base) => {
+			const before = (await (await fetch(`${base}api/next-moves`)).json()) as {
+				moves: { id: string; blockedBy?: string }[];
+			};
+			assert.equal(before.moves.find((m) => m.id === "wave-ttech-portal-outlook-1")?.blockedBy, undefined);
+			const res = await fetch(`${base}api/next-moves/veto`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "wave-ttech-portal-outlook-1", by: "cockpit reviewer", reason: "not now" }),
+			});
+			assert.equal(res.status, 200);
+			const file = join(root, "next-moves-vetoes.jsonl");
+			assert.deepEqual(
+				readFileSync(file, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line)),
+				[
+					{
+						ts: JSON.parse(readFileSync(file, "utf8").trim()).ts,
+						id: "wave-ttech-portal-outlook-1",
+						by: "cockpit reviewer",
+						reason: "not now",
+					},
+				],
+			);
+			const after = (await (await fetch(`${base}api/next-moves`)).json()) as {
+				moves: { id: string; blockedBy?: string }[];
+			};
+			const vetoed = after.moves.find((m) => m.id === "wave-ttech-portal-outlook-1")!;
+			assert.equal(vetoed.blockedBy, "vetoed");
+			assert.equal(after.moves[after.moves.length - 1]!.id, "wave-ttech-portal-outlook-1", "a veto sorts last");
+			assert.equal((await fetch(`${base}api/next-moves/veto`, { method: "POST", body: "{}" })).status, 400);
+		});
+	} finally {
+		process.env = previous;
+	}
 });
 
 test("ui: / serves the two-pane Territory & Attention tab beside the map, with no verdict buttons", async () => {

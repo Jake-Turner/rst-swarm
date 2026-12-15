@@ -16,6 +16,8 @@
  *  POST /api/finding/retract       append a finding_retracted event to runs/<runId>/trace.jsonl (core/findings.ts)
  *  POST /api/decision/knot         append a knotted deferral to vault/<project>/decisions.jsonl
  *  POST /api/decision/refute       append an oracle calibration to vault/<project>/calibrations.jsonl
+ *  GET  /api/next-moves            the ranked, explained moves (core/next-moves.ts) over the ledger and coverage
+ *  POST /api/next-moves/veto       append {ts, id, by, reason} to runs/next-moves-vetoes.jsonl (P8: the founder says no)
  *
  * The map and queue logic are pure core; this file only reads runs/, vault/, queue-state.json and appends rows.
  */
@@ -24,7 +26,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadBillingConfig } from "../adapters/fs/billing-config.ts";
+import { loadBillingConfig, loadPortfolio } from "../adapters/fs/billing-config.ts";
 import {
 	bedrockLabel,
 	buildRoundEarthModel,
@@ -41,7 +43,11 @@ import {
 	summarizeHeadline,
 	translatePaceValue,
 } from "../core/cockpit-viewmodel.ts";
-import { formatPaceBrief, type PacePlan, planPace } from "../core/budget-pace.ts";
+import { formatPaceBrief, type PacePlan, planPace, selectActiveBucket } from "../core/budget-pace.ts";
+import { areaCoverage } from "../core/coverage.ts";
+import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
+import type { Portfolio } from "../core/portfolio.ts";
+import { readWorkLedger } from "../adapters/engine/read-work-ledger.ts";
 import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
 import { inferProjectFromText, type ProductElementNote } from "../core/htsm-vault.ts";
 import {
@@ -68,6 +74,7 @@ import {
 	canonicalSubsystemId,
 	canonicalSubsystemTitle,
 	isOnRunway,
+	type NodeInput,
 	type ScoutInput,
 	type SpecFold,
 	type TerritoryGraph,
@@ -794,6 +801,18 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 		});
 		return sendJson(res, 200, { ok: true, id });
 	}
+	if (pathname === "/api/next-moves/veto") {
+		const id = str(row.id).trim();
+		if (!id) return sendJson(res, 400, { error: "id required" });
+		const veto = {
+			ts: new Date().toISOString(),
+			id,
+			by: str(row.by).trim() || "cockpit reviewer",
+			reason: str(row.reason).trim().slice(0, NOTE_LIMIT),
+		};
+		appendRow(join(runsDir, "next-moves-vetoes.jsonl"), veto);
+		return sendJson(res, 200, { ok: true, veto });
+	}
 	if (pathname === "/api/health/ack") {
 		const id = str(row.id);
 		if (!id) return sendJson(res, 400, { error: "id required" });
@@ -888,6 +907,53 @@ function cachedProcessHealth(runsDir: string, forceRefresh = false): Promise<Pro
 	return healthReader(runsDir).get({ force: forceRefresh });
 }
 
+/** The ranked moves plus what they were ranked against, so the panel can show the cap. */
+export interface NextMovesState {
+	moves: NextMove[];
+	spentTodayByKey: Record<string, number>;
+	dailyCapEur: number;
+}
+
+/** The vetoes the Cockpit recorded: one JSONL row per vetoed move. */
+export function readNextMoveVetoes(runsDir: string): Set<string> {
+	return new Set(readJsonl<{ id?: string }>(join(runsDir, "next-moves-vetoes.jsonl")).map((row) => row.id ?? ""));
+}
+
+/**
+ * next_moves for the Cockpit: the ledger, the coverage view and the founder's portfolio, ranked
+ * against today's cap. Read-only, and it starts from no spend per share key because the engine does
+ * not report spend that way yet; the vetoes on disk are honoured.
+ */
+export async function readNextMoves(
+	runsDir: string,
+	readRunway?: RunwayReader,
+	nowMs = Date.now(),
+): Promise<NextMovesState> {
+	const vaultDir = resolveVaultDir(runsDir);
+	const ledger = readWorkLedger({ runsDir });
+	const graph = await readTerritoryMap(runsDir, readRunway, vaultDir, nowMs);
+	const coverage = areaCoverage({
+		graph,
+		notes: readVault(runsDir, vaultDir).notes as unknown as NodeInput[],
+		ledger,
+	});
+	const portfolio: Portfolio = loadPortfolio();
+	const dailyCapEur = selectActiveBucket(loadBillingConfig().buckets, nowMs)?.bucket.dailyCapEur ?? 0;
+	const spentTodayByKey: Record<string, number> = {};
+	return {
+		moves: rankNextMoves({
+			ledger,
+			coverage,
+			portfolio,
+			spentTodayByKey,
+			dailyCapEur,
+			vetoed: readNextMoveVetoes(runsDir),
+		}),
+		spentTodayByKey,
+		dailyCapEur,
+	};
+}
+
 export interface UiOptions {
 	/** Injected ShipPort reader; defaults to none, so the stock UI shows a runway only for local tickets. */
 	readRunway?: RunwayReader;
@@ -937,6 +1003,8 @@ export async function handle(
 		const report = options.readHealth ? await options.readHealth() : await cachedProcessHealth(runsDir, force);
 		return sendJson(res, 200, report);
 	}
+	if (req.method === "GET" && url.pathname === "/api/next-moves")
+		return sendJson(res, 200, await readNextMoves(runsDir, options.readRunway));
 	if (req.method === "GET" && url.pathname === "/api/live") {
 		const live = options.readLive
 			? options.readLive()
@@ -954,6 +1022,7 @@ export async function handle(
 			"/api/decision/undo",
 			"/api/finding/retract",
 			"/api/health/ack",
+			"/api/next-moves/veto",
 		].includes(url.pathname)
 	) {
 		try {
@@ -1073,6 +1142,12 @@ h3{font-size:13px;margin:0}
 .empty{padding:14px;border:1px dashed var(--fog);border-radius:8px;color:var(--dim);background:var(--fog-t)}
 .sect{margin-bottom:22px}
 .sect h2 small{font-weight:400;color:var(--dim);margin-left:6px}
+.nm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.nm.blocked{border-left-color:var(--wall)}
+.nm .nmhead{display:flex;gap:8px;align-items:baseline;min-width:0}
+.nm .nmhead h3{flex:1;min-width:0;margin:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm .nmscore{font:12px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
+.nm .nmwhy{grid-column:1/-1;color:var(--dim);overflow-wrap:anywhere}
 .wake{display:inline-block;margin-top:4px;background:var(--wall-t);border:1px solid #fde68a;border-radius:4px;padding:1px 7px;font:12px ui-monospace,monospace;overflow-wrap:anywhere}
 .strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:20px}
 @media (max-width:1023px){.strip{grid-template-columns:minmax(0,1fr)}}
@@ -1122,6 +1197,7 @@ details[open] summary{margin-bottom:6px}
 <button id="tab-review" class="on" data-act="tab" data-tab="review">Territory &amp; Attention</button>
 <button id="tab-vault" data-act="tab" data-tab="vault">Vault Memory</button>
 <button id="tab-pace" data-act="tab" data-tab="pace">Pace &amp; Wave</button>
+<button id="tab-next-moves" data-act="tab" data-tab="next-moves">Next moves</button>
 </nav>
 <span class="grow"></span>
 <span id="msg"></span>
@@ -1148,6 +1224,7 @@ details[open] summary{margin-bottom:6px}
 </section>
 <section id="vault" class="tab" hidden><div class="page" id="vaultbody"></div></section>
 <section id="pace" class="tab" hidden><div class="page" id="pacebody"></div></section>
+<section id="next-moves" class="tab" hidden><div class="page" id="movesbody"></div></section>
 </main>
 </div>
 <div id="backdrop" hidden data-act="close-drawer"></div>
@@ -1180,7 +1257,7 @@ function fetchCockpit(){return getJson("/api/cockpit").then(function(c){cockpit=
 function renderAll(){renderTabs();renderProjects();renderMap();renderBoard();renderRunway();
 if(tab==="vault")renderVault();if(tab==="pace")renderPace()}
 function renderTabs(){
-["review","vault","pace"].forEach(function(t){
+["review","vault","pace","next-moves"].forEach(function(t){
 document.getElementById("tab-"+t).className=tab===t?"on":"";
 document.getElementById(t).hidden=tab!==t})}
 var liveWork=null;
@@ -1197,6 +1274,24 @@ var head='<div><b>Dispatcher: '+esc(d.state)+'</b>'+(d.heartbeatAgeS==null?"":' 
 var rows=items.map(function(i){return '<div class="hrow"><b>'+esc(i.state)+'</b> '+esc(i.title)+'<div>'+i.activeMin+(i.deadlineMin==null?"":" of "+i.deadlineMin)+' active min ('+i.wallMin+' wall)'+(i.budgetUsd==null?"":' · budget $'+i.budgetUsd)+(i.lastEventMin==null?"":' · last event '+i.lastEventMin+' min ago')+'</div><div class="muted">'+esc(i.runId||i.id)+'</div></div>'});
 document.getElementById("live-pop").innerHTML=head+(rows.join("")||'<div class="empty">Nothing in flight.</div>')}
 var health=null;
+var nextMoves=null;
+function fetchNextMoves(){return getJson("/api/next-moves").then(function(n){nextMoves=n;if(tab==="next-moves")renderNextMoves()}).catch(function(){})}
+/** The Next moves panel: one row per ranked move, with the score, the why, and Approve and Veto. */
+function renderNextMoves(){
+var body=document.getElementById("movesbody");if(!body)return;
+var view=nextMoves;
+if(!view){body.innerHTML='<div class="sect"><h2>Next moves</h2><div class="empty">Loading the ranking.</div></div>';return}
+var moves=view.moves||[];
+var spend=Object.keys(view.spentTodayByKey||{}).sort().map(function(k){return k+" "+money(view.spentTodayByKey[k])}).join(", ");
+var h='<div class="sect"><h2>Next moves<small>'+moves.length+'</small></h2>'+
+'<div class="muted">Spent today: '+(spend?esc(spend):"nothing")+' of '+esc(money(view.dailyCapEur))+' cap. Ranked by weight × value × risk × unlock / cost.</div>'+
+(moves.length?moves.map(function(m){
+var s=m.score||{};
+var blocked=m.blockedBy?'<span class="badge blocker">BLOCKED: '+esc(m.blockedBy)+'</span>':'';
+return '<article class="nm'+(m.blockedBy?" blocked":"")+'"><div class="nmhead"><span class="badge '+(m.kind==="explore"?"explore":"build")+'">'+esc(m.kind)+'</span><h3 title="'+esc(m.title)+'">'+esc(m.project)+" · "+esc(m.title)+'</h3>'+blocked+'<span class="nmscore">'+esc([s.weight,s.value,s.risk,s.unlock].join("·")+" / "+s.cost)+'</span></div>'+
+'<div class="l3"><span class="nmscore">score '+esc(s.total)+'</span><button class="primary" data-act="move-approve" data-id="'+esc(m.id)+'">Approve</button><button data-act="move-veto" data-id="'+esc(m.id)+'">Veto</button></div>'+
+'<div class="nmwhy">'+esc(m.why)+'</div></article>'}).join(""):'<div class="empty">Nothing held, queued or unexplored. Quiet ground is not safe ground.</div>')+'</div>';
+body.innerHTML=h}
 function fetchHealth(){return getJson("/api/health").then(function(h){health=h;renderHealth()}).catch(function(){})}
 function renderHealth(){
 var p=document.getElementById("health-pill"),o=health?health.overall:"healthy",n=health?health.anomalies.length:0;
@@ -1361,10 +1456,14 @@ function cardOf(b){return lastCards[Number(b.getAttribute("data-card"))]}
 /** One note, one act. Every write is append-only; nothing needs a multi-field form. */
 function act(b){
 var kind=b.getAttribute("data-act"),c;
-if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();return}
+if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();if(tab==="next-moves"){renderNextMoves();fetchNextMoves()}return}
 if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();fetchLive();return}
 if(kind==="live"){var lp=document.getElementById("live-pop");lp.hidden=!lp.hidden;return}
 if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.hidden;return}
+if(kind==="move-approve"){msg("approval lands with queue_work (Task 6): "+b.getAttribute("data-id"));return}
+if(kind==="move-veto"){var why=prompt("Why veto this move? It stays on the record; the ranking sorts it last.","");if(why===null)return;
+post("/api/next-moves/veto",{id:b.getAttribute("data-id"),by:"cockpit reviewer",reason:why})
+.then(function(){msg("vetoed "+b.getAttribute("data-id"));return fetchNextMoves()}).catch(function(e){msg("veto failed: "+e.message)});return}
 if(kind==="health-ack"){post("/api/health/ack",{id:b.getAttribute("data-id"),by:"cockpit reviewer"}).then(fetchHealth).catch(function(e){msg("ack failed: "+e.message)});return}
 if(kind==="project"){project=b.getAttribute("data-project");areaFilter=null;filter="all";popKey=null;drawerKey=null;renderProjects();renderMap();renderBoard();return}
 if(kind==="filter"){filter=b.getAttribute("data-filter");renderBoard();return}
@@ -1500,9 +1599,10 @@ fetchMap();
 fetchCockpit();
 fetchHealth();
 fetchLive();
+fetchNextMoves();
 setInterval(fetchHealth,60000);
 setInterval(function(){var a=document.activeElement;
-if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit();fetchLive()},5000);
+if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit();fetchLive();fetchNextMoves()},5000);
 </script></body></html>`;
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
