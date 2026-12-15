@@ -14,10 +14,13 @@ import {
 	handleLine,
 	liveScouts,
 	type McpDeps,
+	type NextMovesView,
+	renderNextMoves,
 	renderNoticeBoard,
 	resolveShipPort,
 } from "../../../src/adapters/mcp/server.ts";
 import { MockShipAdapter } from "../../../src/adapters/ship/mock-ship.ts";
+import type { NextMove } from "../../../src/core/next-moves.ts";
 import type { TerritoryGraph } from "../../../src/core/territory-map.ts";
 
 const RUN = "2026-12-13T12-00-56-explore-solo";
@@ -137,7 +140,7 @@ test("mcp server: initialize and tools/list answer over the line protocol", asyn
 		serverInfo: { name: "rst-swarm", version: "0.1.0" },
 	});
 	const list = await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
-	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 6);
+	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 7);
 	assert.equal(await handleLine(d, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);
 	assert.equal(((await handleLine(d, "{oops")) as { error: { code: number } }).error.code, -32700);
 	const unknown = (await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }))) as {
@@ -432,6 +435,70 @@ test("mcp server: swarm_pulse names the dispatcher and each in-flight run with i
 		/- \[active\] tt-fix-x: Fix consent \| 39\.5 of 45 active min \(240 wall\) \| budget \$3 \| last event 0\.5 min ago \| run r1/,
 	);
 	assert.ok(text.indexOf("in flight:") < text.indexOf("live scouts:"));
+});
+
+/** Two moves, one of them over its share, so the renderer has both shapes to print. */
+function moveView(): NextMovesView {
+	const move = (over: Partial<NextMove> & Pick<NextMove, "id" | "project" | "title">): NextMove => ({
+		source: "ledger",
+		kind: "build",
+		estCostEur: 1.5,
+		score: { weight: 3, value: 1, risk: 1.5, unlock: 1, cost: 1.5, total: 4.5 },
+		why: "ttech ×3 · untouched fog · €1.5",
+		...over,
+	});
+	return {
+		moves: [
+			move({ id: "wave-portal", project: "ttech", title: "Wave the portal" }),
+			move({
+				id: "gap:jobfind:ats-adapters",
+				source: "gap",
+				kind: "explore",
+				project: "jobfind",
+				title: "Explore ATS adapters",
+				blockedBy: "share",
+				why: "jobfind ×0.3 · untouched fog · €1.5",
+			}),
+		],
+		spentTodayByKey: { ttech: 2.5, other: 0.5 },
+		dailyCapEur: 40,
+	};
+}
+
+test("mcp server: renderNextMoves prints the spend against the cap, then rank, score, why and the block", () => {
+	const text = renderNextMoves(moveView());
+	assert.deepEqual(text.split("\n"), [
+		"spend today: other €0.50, ttech €2.50 of €40.00 cap",
+		"#1 [build] ttech Wave the portal | score 4.5 (3·1·1.5·1 / 1.5) | ttech ×3 · untouched fog · €1.5",
+		"#2 [explore] jobfind Explore ATS adapters | score 4.5 (3·1·1.5·1 / 1.5) | jobfind ×0.3 · untouched fog · €1.5 | BLOCKED: share",
+	]);
+	assert.equal(
+		renderNextMoves(moveView(), "jobfind").split("\n").length,
+		2,
+		"a project filter keeps the header and that project's move",
+	);
+	assert.equal(renderNextMoves(moveView(), undefined, 1).split("\n").length, 2, "the limit cuts the list");
+	assert.match(
+		renderNextMoves({ ...moveView(), moves: [] }),
+		/\nno next moves: nothing held, queued or unexplored$/,
+		"the header still carries today's spend when there is nothing to rank",
+	);
+});
+
+test("mcp server: next_moves answers over tools/call, filters by project and refuses a bad limit", async () => {
+	const d = deps({ readNextMoves: async () => moveView() });
+	const all = await call(d, "next_moves");
+	assert.equal(all.isError, false);
+	assert.match(all.content[0]!.text, /^spend today: other €0.50, ttech €2.50 of €40.00 cap\n#1 \[build\] ttech/);
+	const only = await call(d, "next_moves", { project: "jobfind" });
+	assert.match(only.content[0]!.text, /#1 \[explore\] jobfind Explore ATS adapters/);
+	assert.ok(!only.content[0]!.text.includes("Wave the portal"), "the project filter drops the TTech move");
+	assert.equal((await call(d, "next_moves", { limit: 0 })).isError, true);
+	assert.equal((await call(d, "next_moves", { limit: 51 })).isError, true);
+	assert.match(
+		(await call(deps(), "next_moves")).content[0]!.text,
+		/no next moves: this server has no engine ledger to rank/,
+	);
 });
 
 test("mcp server: a cold health scan does not hold the pulse past its wait", async () => {

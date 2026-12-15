@@ -98,7 +98,8 @@ export type McpToolName =
 	| "render_view"
 	| "steer_decision"
 	| "ship_lane"
-	| "swarm_pulse";
+	| "swarm_pulse"
+	| "next_moves";
 
 export interface McpObjectSchema {
 	type: "object";
@@ -210,6 +211,19 @@ export const MCP_TOOLS: readonly McpToolSchema[] = [
 		description:
 			"The swarm's live pulse: live scouts, unread mail, open and claimed board tasks, today's pace, stage and the last trace events. Read-only.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "next_moves",
+		description:
+			"What the factory should do next, ranked and explained: each move's score, the factors behind it and whether a spend share or the daily cap blocks it. Read-only.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: PROJECT,
+				limit: { type: "integer", minimum: 1, maximum: 50, description: "Moves to return; 8 by default." },
+			},
+			additionalProperties: false,
+		},
 	},
 ];
 
@@ -323,6 +337,23 @@ export function parseSteerDecisionArgs(args: Record<string, unknown>): SteerDeci
 		...(correction ? { correction } : {}),
 		frame: frame as SteerFrame,
 	};
+}
+
+export interface NextMovesArgs {
+	project?: string;
+	limit: number;
+}
+
+/** `next_moves`: an optional project filter, and at most 50 moves. */
+export function parseNextMovesArgs(args: Record<string, unknown>): NextMovesArgs {
+	const project = text(args, "project");
+	const raw = args.limit;
+	if (raw !== undefined && raw !== null) {
+		const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
+		if (!Number.isInteger(value) || value < 1 || value > 50)
+			throw new McpArgError("limit must be an integer between 1 and 50");
+	}
+	return { ...(project ? { project } : {}), limit: limitOf(args, 8) };
 }
 
 export type ShipLaneAction = "list" | "status" | "submit";
