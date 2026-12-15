@@ -562,3 +562,126 @@ test("ui: / serves the two-pane Territory & Attention tab beside the map, with n
 		assert.match(html, /html,body\{height:100%;margin:0;overflow:hidden\}/);
 	});
 });
+
+test("ui: POST /api/next-moves/approve queues the move into the engine inbox within the caps", async () => {
+	const root = fixture();
+	const engine = join(root, "engine");
+	mkdirSync(engine, { recursive: true });
+	writeFileSync(
+		join(engine, "inbox.jsonl"),
+		JSON.stringify({
+			id: "wave-ttech-portal-outlook-1",
+			project: "ttech",
+			kind: "build",
+			title: "Wave the portal",
+			estCostEur: 2,
+		}) + "\n",
+	);
+	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
+	const previous = { ...process.env };
+	process.env.ENGINE_DIR = engine;
+	try {
+		await withRoot(root, async (base) => {
+			const res = await fetch(`${base}api/next-moves/approve`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "wave-ttech-portal-outlook-1", by: "cockpit reviewer" }),
+			});
+			assert.equal(res.status, 200);
+			const answer = (await res.json()) as { ok: boolean; answer: string };
+			assert.equal(answer.ok, true);
+			assert.match(
+				answer.answer,
+				/^queued wave-ttech-portal-outlook-1 \(€2, ttech share left €[0-9]+\.[0-9]{2}\)$/,
+				"the answer names the row, its cost and the share left",
+			);
+			const rows = readFileSync(join(engine, "inbox.jsonl"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			assert.equal(rows.length, 2, "the approved row is appended, nothing is rewritten");
+			assert.deepEqual(rows[0], {
+				id: "wave-ttech-portal-outlook-1",
+				project: "ttech",
+				kind: "build",
+				title: "Wave the portal",
+				estCostEur: 2,
+			});
+			const queued = rows[1] as Record<string, unknown>;
+			assert.equal(queued.id, "wave-ttech-portal-outlook-1");
+			assert.equal(queued.status, "open");
+			assert.equal(queued.source, "pace-wave");
+			assert.equal(queued.approvedBy, "cockpit reviewer");
+			assert.equal(queued.planRef, "next_moves");
+			assert.equal(typeof queued.approvedAt, "string");
+
+			// A second approval is refused: the engine already holds the row.
+			const again = (await (
+				await fetch(`${base}api/next-moves/approve`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ id: "wave-ttech-portal-outlook-1", by: "cockpit reviewer" }),
+				})
+			).json()) as { ok: boolean; answer: string };
+			assert.equal(again.ok, false);
+			assert.match(again.answer, /^refused: (already-open|unknown-move)$/);
+			assert.equal(
+				readFileSync(join(engine, "inbox.jsonl"), "utf8").trim().split("\n").length,
+				2,
+				"a refusal appends nothing",
+			);
+			assert.equal((await fetch(`${base}api/next-moves/approve`, { method: "POST", body: "{}" })).status, 400);
+		});
+	} finally {
+		process.env = previous;
+	}
+});
+
+test("ui: POST /api/next-moves/approve turns a gap move into one explore row", async () => {
+	// The UI reads `runs/`, and the Vault sits beside it: an area the map names but never explored is a gap.
+	const root = join(mkdtempSync(join(tmpdir(), "command-center-")), "runs");
+	mkdirSync(root, { recursive: true });
+	const elements = join(root, "..", "vault", "ttech", "product-elements");
+	mkdirSync(elements, { recursive: true });
+	writeFileSync(
+		join(elements, "billing.json"),
+		JSON.stringify({ id: "wave-ttech-billing-1", project: "ttech", title: "Billing", status: "open", openRisks: [] }),
+	);
+	const engine = join(root, "engine");
+	mkdirSync(engine, { recursive: true });
+	writeFileSync(join(engine, "inbox.jsonl"), "");
+	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
+	const previous = { ...process.env };
+	process.env.ENGINE_DIR = engine;
+	try {
+		await withRoot(root, async (base) => {
+			const view = (await (await fetch(`${base}api/next-moves`)).json()) as { moves: { id: string }[] };
+			const gap = view.moves.find((m) => m.id === "gap:ttech:outreach-and-billing");
+			assert.ok(gap, "an unexplored area is offered: " + view.moves.map((m) => m.id).join(","));
+			const res = await fetch(`${base}api/next-moves/approve`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: gap.id }),
+			});
+			const answer = (await res.json()) as { ok: boolean; answer: string };
+			assert.equal(answer.ok, true, answer.answer);
+			assert.match(
+				answer.answer,
+				/^queued nm-ttech-outreach-and-billing-[0-9a-z]+ \(€1.5, ttech share left €[0-9]+\.[0-9]{2}\)$/,
+			);
+			const lines = readFileSync(join(engine, "inbox.jsonl"), "utf8").trim().split("\n");
+			assert.equal(lines.length, 1, "one row, appended to an empty inbox");
+			const queued = JSON.parse(lines[0]!) as Record<string, unknown>;
+			assert.match(String(queued.id), /^nm-ttech-outreach-and-billing-[0-9a-z]+$/);
+			assert.equal(queued.project, "ttech");
+			assert.equal(queued.kind, "explore");
+			assert.equal(queued.title, "Explore Outreach & Billing");
+			assert.equal(queued.estCostEur, 1.5);
+			assert.equal(queued.source, "pace-wave");
+			assert.deepEqual(queued.unlocks, []);
+			assert.equal(queued.planRef, "next_moves");
+		});
+	} finally {
+		process.env = previous;
+	}
+});

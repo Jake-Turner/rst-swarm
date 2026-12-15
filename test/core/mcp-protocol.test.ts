@@ -9,6 +9,7 @@ import {
 	McpArgError,
 	MCP_TOOLS,
 	parseNoticeBoardArgs,
+	parseQueueWorkArgs,
 	parseRenderViewArgs,
 	parseRequest,
 	parseShipLaneArgs,
@@ -36,6 +37,7 @@ test("mcp-protocol: tools/list carries exactly the seven tools, each with a clos
 	const { tools } = toolsListResult() as { tools: { name: string; inputSchema: Record<string, unknown> }[] };
 	assert.deepEqual(tools.map((tool) => tool.name).sort(), [
 		"next_moves",
+		"queue_work",
 		"render_view",
 		"ship_lane",
 		"steer_decision",
@@ -54,7 +56,18 @@ test("mcp-protocol: tools/list carries exactly the seven tools, each with a clos
 	assert.deepEqual(Object.keys(named("swarm_pulse").properties as object), [], "the pulse takes no arguments");
 	assert.deepEqual(Object.keys(named("next_moves").properties as object).sort(), ["limit", "project"]);
 	assert.deepEqual(named("next_moves").required, undefined, "next_moves ranks everything when told nothing");
-	assert.equal(MCP_TOOLS.length, 7);
+	assert.deepEqual(named("queue_work").required, ["id", "approvedBy"], "an approval names the move and the human");
+	assert.equal(MCP_TOOLS.length, 8);
+});
+
+test("mcp-protocol: parseQueueWorkArgs needs the move and a name, and trims both", () => {
+	assert.deepEqual(parseQueueWorkArgs({ id: " wave-portal ", approvedBy: " founder " }), {
+		id: "wave-portal",
+		approvedBy: "founder",
+	});
+	for (const bad of [{}, { id: "wave-portal" }, { approvedBy: "founder" }, { id: "wave-portal", approvedBy: "  " }])
+		assert.throws(() => parseQueueWorkArgs(bad), McpArgError, JSON.stringify(bad));
+	assert.throws(() => parseQueueWorkArgs({}), /missing required argument\(s\): id, approvedBy/);
 });
 
 test("mcp-protocol: parseRequest separates requests, notifications and malformed lines", () => {

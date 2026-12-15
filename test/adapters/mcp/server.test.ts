@@ -15,11 +15,14 @@ import {
 	liveScouts,
 	type McpDeps,
 	type NextMovesView,
+	liveQueueWork,
 	renderNextMoves,
 	renderNoticeBoard,
 	resolveShipPort,
 } from "../../../src/adapters/mcp/server.ts";
 import { MockShipAdapter } from "../../../src/adapters/ship/mock-ship.ts";
+import type { QueuedRow } from "../../../src/core/engine-inbox-port.ts";
+import { FakeEngineInbox } from "../engine/fake-engine-inbox.ts";
 import type { NextMove } from "../../../src/core/next-moves.ts";
 import type { TerritoryGraph } from "../../../src/core/territory-map.ts";
 
@@ -140,7 +143,7 @@ test("mcp server: initialize and tools/list answer over the line protocol", asyn
 		serverInfo: { name: "rst-swarm", version: "0.1.0" },
 	});
 	const list = await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
-	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 7);
+	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 8);
 	assert.equal(await handleLine(d, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);
 	assert.equal(((await handleLine(d, "{oops")) as { error: { code: number } }).error.code, -32700);
 	const unknown = (await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }))) as {
@@ -507,4 +510,61 @@ test("mcp server: a cold health scan does not hold the pulse past its wait", asy
 		.content[0]!.text;
 	assert.ok(Date.now() - started < 1_000);
 	assert.match(text, /^Process health: still scanning/);
+});
+
+/** queue_work over the wire: the line a Commander reads, the row that lands, and every refusal. */
+function queueWorkDeps(): { d: McpDeps; inbox: FakeEngineInbox; root: string } {
+	const root = mkdtempSync(join(tmpdir(), "mcp-queue-"));
+	const inbox = new FakeEngineInbox();
+	const ledger = [
+		{ id: "wave-portal", state: "held", project: "ttech", kind: "build", title: "Wave the portal", estCostEur: 1.5 },
+	];
+	const d = deps({
+		queueWork: (id, by) =>
+			liveQueueWork(root, id, by, { inbox, readMoves: async () => moveView(), readLedger: () => ledger }),
+	});
+	return { d, inbox, root };
+}
+
+test("mcp server: queue_work queues an approved move and prints the row, its cost and the share left", async () => {
+	const { d, inbox } = queueWorkDeps();
+	const result = await call(d, "queue_work", { id: "wave-portal", approvedBy: " founder " });
+	assert.equal(result.isError, false);
+	// The ttech share is 70% of the €40 cap, less the €2.50 the fixture says is already spent.
+	assert.equal(result.content[0]!.text, "queued wave-portal (€1.5, ttech share left €25.50)");
+	const [row] = inbox.read();
+	assert.equal(row?.id, "wave-portal");
+	assert.equal((row as unknown as QueuedRow).status, "open");
+	assert.equal((row as unknown as QueuedRow).source, "pace-wave");
+	assert.equal((row as unknown as QueuedRow).approvedBy, "founder");
+	assert.equal((row as unknown as QueuedRow).planRef, "next_moves");
+	assert.equal(row?.title, "Wave the portal");
+});
+
+test("mcp server: queue_work refuses a blocked move by name, and appends nothing", async () => {
+	const { d, inbox } = queueWorkDeps();
+	const blocked = await call(d, "queue_work", { id: "gap:jobfind:ats-adapters", approvedBy: "founder" });
+	assert.equal(blocked.isError, false);
+	assert.equal(blocked.content[0]!.text, "refused: blocked", "a move over its share is never queued");
+	assert.deepEqual(inbox.read(), [], "a refusal writes nothing");
+});
+
+test("mcp server: queue_work refuses an unnamed approver and an unknown move, and appends nothing", async () => {
+	const { d, inbox } = queueWorkDeps();
+	assert.match((await call(d, "queue_work", { id: "wave-portal" })).content[0]!.text, /missing required argument/);
+	assert.match(
+		(await call(d, "queue_work", { id: "wave-portal", approvedBy: "   " })).content[0]!.text,
+		/missing required argument\(s\): approvedBy/,
+		"a blank approver is not an approver",
+	);
+	assert.equal(
+		(await call(d, "queue_work", { id: "no-such-move", approvedBy: "founder" })).content[0]!.text,
+		"refused: unknown-move",
+	);
+	assert.deepEqual(inbox.read(), [], "nothing is queued from a refused call");
+});
+
+test("mcp server: queue_work with no engine inbox says so instead of throwing", async () => {
+	const text = (await call(deps(), "queue_work", { id: "wave-portal", approvedBy: "founder" })).content[0]!.text;
+	assert.equal(text, "refused: no-approver (this server has no engine inbox)");
 });
