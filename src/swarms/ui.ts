@@ -870,7 +870,7 @@ button:focus-visible{outline:2px solid var(--spec);outline-offset:2px}
 button.primary{background:var(--ink);border-color:var(--ink);color:#fff}
 button.primary:hover{background:#1e293b}
 button.on{background:var(--ink);border-color:var(--ink);color:#fff}
-#app{height:100%;display:grid;grid-template-rows:52px minmax(0,1fr)}
+#app{height:100%;display:grid;grid-template-rows:minmax(52px,auto) minmax(0,1fr)}
 header{display:flex;align-items:center;gap:12px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line);min-width:0}
 header h1{font-size:14px;margin:0 8px 0 0;letter-spacing:.3px;white-space:nowrap}
 header nav{display:flex;gap:4px}
@@ -890,7 +890,8 @@ main{min-height:0;min-width:0;overflow:hidden}
 .pane{min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto}
 .page{height:100%;overflow-x:hidden;overflow-y:auto;padding:20px}
 .page>*{max-width:1100px;margin-left:auto;margin-right:auto}
-@media (max-width:1023px){.split{grid-template-columns:minmax(0,1fr);overflow-y:auto;align-content:start}.pane{overflow:visible}}
+@media (max-width:1023px){.split{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overflow-y:auto;align-content:start}.pane{overflow:visible;min-height:auto}}
+@media (max-width:639px){header{flex-wrap:wrap;row-gap:6px;padding:8px 12px}header nav{order:3;flex-basis:100%;flex-wrap:wrap}header nav button{padding:6px 8px}#msg{order:4;flex-basis:100%;max-width:none;white-space:normal}#msg:empty{display:none}}
 h2{font-size:15px;margin:0 0 10px}
 h3{font-size:13px;margin:0}
 .muted{color:var(--dim)}
@@ -1277,6 +1278,29 @@ document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;
 var lb=document.getElementById("lightbox");
 if(!lb.hidden){lb.hidden=true;return}
 if(drawerKey){drawerKey=null;renderDrawer()}});
+var LAYOUT_CONTAINERS="#app,header,header nav,main,.split,.pane,#mapwrap,#runway,#projects,.legend,.filters,#front,.card,.l1,.l2,.l3,.page,.pills,.strip,.panel,.sect,.mix,.wavehd,.top,.foot,.acts,.thumbs";
+function layoutName(el){if(el.id)return "#"+el.id;var p=el.parentElement,c=(el.getAttribute("class")||"").trim().split(/\\s+/)[0];
+return (p?layoutName(p)+" > ":"")+el.tagName.toLowerCase()+(c?"."+c:"")+":nth-child("+((p?Array.prototype.indexOf.call(p.children,el):0)+1)+")"}
+function inFlow(el){var s=getComputedStyle(el);if(s.display==="none"||s.display==="contents"||s.visibility==="hidden"||s.position==="absolute"||s.position==="fixed")return false;
+var r=el.getBoundingClientRect();return r.width>0&&r.height>0}
+function layoutViolations(){var out=[],T=0.5;
+queryAll(LAYOUT_CONTAINERS).forEach(function(c){if(!inFlow(c))return;
+var s=getComputedStyle(c),cr=c.getBoundingClientRect(),clipX=s.overflowX!=="visible",clipY=s.overflowY!=="visible";
+var kids=Array.prototype.filter.call(c.children,inFlow),rects=kids.map(function(k){return k.getBoundingClientRect()});
+for(var i=0;i<kids.length;i++){var a=rects[i];
+for(var j=i+1;j<kids.length;j++){var b=rects[j];
+if(a.left<b.right-T&&b.left<a.right-T&&a.top<b.bottom-T&&b.top<a.bottom-T)out.push(layoutName(kids[i])+" overlaps "+layoutName(kids[j]))}
+if((!clipX&&(a.left<cr.left-T||a.right>cr.right+T))||(!clipY&&(a.top<cr.top-T||a.bottom>cr.bottom+T)))out.push(layoutName(kids[i])+" spills out of "+layoutName(c))}});
+return out}
+var layoutPending=false;
+function checkLayout(){layoutPending=false;var v=layoutViolations();
+document.documentElement.setAttribute("data-layout",v.length?"broken":"ok");
+if(!v.length)return;console.error("layout guard: "+v.length+" violation(s)\\n"+v.join("\\n"));
+var t="layout: "+v.length+" overlap/spill, see console";if(document.getElementById("msg").textContent!==t)msg(t)}
+function scheduleLayout(){if(layoutPending)return;layoutPending=true;requestAnimationFrame(checkLayout)}
+if(typeof MutationObserver==="function"&&typeof window!=="undefined"){
+new MutationObserver(scheduleLayout).observe(document.getElementById("main"),{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","class","style"]});
+window.addEventListener("resize",scheduleLayout)}
 refresh();
 fetchMap();
 fetchCockpit();
