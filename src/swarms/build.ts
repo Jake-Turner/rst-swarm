@@ -257,7 +257,9 @@ const billing = { backend: factory.backend, billing: factory.billing };
 writeOutcome(
 	dir,
 	outcome,
-	winner === undefined ? { mode, summary, ...billing } : { mode, summary, winner, ...billing },
+	winner === undefined
+		? { mode, repo: clone, summary, ...billing }
+		: { mode, repo: clone, summary, winner, ...billing },
 );
 try {
 	await gardenRun(dir);
