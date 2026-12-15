@@ -207,3 +207,47 @@ test("next moves: the score is weight × value × risk × unlock / cost, rounded
 	assert.equal(s.total, Math.round(((3 * 1 * 1.8 * 1) / 2) * 100) / 100);
 	assert.equal(move!.why.split(" · ").at(-1), "€2");
 });
+
+test("rankNextMoves: an unlock naming a vault note id is read through the map's canonical fold", async () => {
+	const { canonicalSubsystemId } = await import("../../src/core/territory-map.ts");
+	const { parsePortfolio } = await import("../../src/core/portfolio.ts");
+	const areaId = canonicalSubsystemId("ttech", "portal-editing-and-auth");
+	assert.notEqual(areaId, "portal-editing-and-auth");
+	const [move] = rankNextMoves({
+		ledger: [
+			{
+				id: "t1",
+				project: "ttech",
+				kind: "build",
+				title: "Testability [Portal]: seams",
+				state: "queued",
+				estCostEur: 1,
+				unlocks: ["portal-editing-and-auth"],
+			},
+		],
+		coverage: [
+			{
+				project: "ttech",
+				areaId,
+				title: "Portal",
+				depth: "skimmed",
+				explores: 1,
+				openRisks: 3,
+				obstacles: [],
+				unlockedBy: [],
+				pendingWork: 1,
+			},
+		],
+		portfolio: parsePortfolio({
+			weights: { ttech: 3 },
+			defaultWeight: 0.3,
+			spendShare: { ttech: 1 },
+			mission: { title: "m", steps: [] },
+		}),
+		spentTodayByKey: {},
+		dailyCapEur: 40,
+		vetoed: new Set(),
+	});
+	assert.match(move.why, /\(skimmed\)/);
+	assert.equal(move.score.unlock, 4);
+});

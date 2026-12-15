@@ -87,12 +87,18 @@ const finite = (n: number | undefined, fallback: number): number =>
 export const gapMoveId = (project: string, areaId: string): string => `gap:${project}:${areaId}`;
 
 /** How well we know an area; fog we never modelled is untouched. */
+function areaOf(coverage: AreaCoverage[], project: string, areaId: string): AreaCoverage | undefined {
+	const here = (id: string) => coverage.find((area) => area.project === project && area.areaId === id);
+	// An unlock may name a vault note id rather than the canonical area the map folds it into.
+	return here(areaId) ?? here(canonicalSubsystemId(project, areaId));
+}
+
 function depthOf(coverage: AreaCoverage[], project: string, areaId: string): string {
-	return coverage.find((area) => area.project === project && area.areaId === areaId)?.depth ?? "untouched";
+	return areaOf(coverage, project, areaId)?.depth ?? "untouched";
 }
 
 function areaTitleOf(coverage: AreaCoverage[], project: string, areaId: string): string {
-	return coverage.find((area) => area.project === project && area.areaId === areaId)?.title ?? areaId;
+	return areaOf(coverage, project, areaId)?.title ?? areaId;
 }
 
 function riskOf(depth: string, title: string): number {

@@ -134,3 +134,40 @@ export function spendHeadroomEur(
 	const spentEur = typeof spent === "number" && Number.isFinite(spent) ? spent : 0;
 	return Math.max(0, cap * share - spentEur);
 }
+
+/** Ledger states whose spend has happened (or is happening) today. */
+const SPENDING = new Set(["running", "exited", "failed", "accepted", "rejected"]);
+
+/** The key that holds spend the ledger cannot attribute to a project (manual runs, engine overhead). */
+export const UNATTRIBUTED = "unattributed";
+
+/**
+ * Today's spend per share key, in EUR, from the ledger: every item that ran since `dayStartMs` adds
+ * its run cost. Costs are recorded in USD and counted 1:1 as EUR, which overstates spend and so errs
+ * towards blocking. When the engine reports a larger total for today, the difference is kept under
+ * UNATTRIBUTED so the daily cap still sees it, without charging it to any project's share.
+ */
+export function spendTodayByShareKey(
+	portfolio: Portfolio,
+	ledger: readonly { project: string; state: string; costUsd?: number; finishedAt?: string }[],
+	dayStartMs: number,
+	engineTodayUsd?: number,
+): Record<string, number> {
+	const out: Record<string, number> = {};
+	let total = 0;
+	for (const item of ledger) {
+		if (!SPENDING.has(item.state) || !(item.costUsd && item.costUsd > 0)) continue;
+		const at = item.finishedAt === undefined ? Number.NaN : Date.parse(item.finishedAt);
+		if (item.state !== "running" && !(at >= dayStartMs)) continue;
+		const key = shareKey(portfolio, item.project);
+		out[key] = (out[key] ?? 0) + item.costUsd;
+		total += item.costUsd;
+	}
+	if (engineTodayUsd !== undefined && Number.isFinite(engineTodayUsd) && engineTodayUsd > total)
+		out[UNATTRIBUTED] = engineTodayUsd - total;
+	for (const key of Object.keys(out)) out[key] = Math.round(out[key] * 100) / 100;
+	return out;
+}
+
+/** Midnight UTC of the day `nowMs` falls in: the engine's day for its today-spend counter. */
+export const utcDayStart = (nowMs: number): number => nowMs - (nowMs % 86_400_000);

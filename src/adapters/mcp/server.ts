@@ -49,12 +49,12 @@ import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
-import { type Portfolio, spendHeadroomEur } from "../../core/portfolio.ts";
+import { type Portfolio, spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../../core/portfolio.ts";
 import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
 import type { EngineInbox } from "../../core/engine-inbox-port.ts";
 import { defaultEngineInbox } from "../engine/fs-engine-inbox.ts";
 import { loadBillingConfig, loadPortfolio } from "../fs/billing-config.ts";
-import { readWorkLedger } from "../engine/read-work-ledger.ts";
+import { readWorkLedger, readEngineTodaySpendUsd } from "../engine/read-work-ledger.ts";
 import type { NodeInput } from "../../core/territory-map.ts";
 import { staleWhileRevalidate } from "../../core/stale-while-revalidate.ts";
 import { collectProcessHealthOffThread } from "../health/health-worker.ts";
@@ -644,7 +644,7 @@ async function liveNextMoves(runsDir: string): Promise<NextMovesView> {
 		ledger,
 	});
 	const dailyCapEur = dailyCapOf();
-	const spentTodayByKey: Record<string, number> = {};
+	const spentTodayByKey = spendTodayByShareKey(portfolio, ledger, utcDayStart(Date.now()), readEngineTodaySpendUsd());
 	return {
 		moves: rankNextMoves({ ledger, coverage, portfolio, spentTodayByKey, dailyCapEur, vetoed: readVetoes(runsDir) }),
 		spentTodayByKey,

@@ -149,8 +149,9 @@ export function areaCoverage(input: {
 		if (FINISHED.has(item.state)) continue;
 		for (const areaId of item.unlocks ?? []) {
 			for (const cell of cells.values()) {
-				if (cell.areaId !== areaId) continue;
 				if (cell.project !== projectOf(item.project)) continue;
+				// Unlocks may name a vault note id; the map folds those into canonical areas.
+				if (cell.areaId !== areaId && cell.areaId !== canonicalSubsystemId(cell.project, areaId)) continue;
 				if (!cell.unlockedBy.includes(item.id)) cell.unlockedBy.push(item.id);
 			}
 		}

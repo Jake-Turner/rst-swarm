@@ -171,3 +171,14 @@ export function readWorkLedger(deps: WorkLedgerDeps): LedgerItem[] {
 		runs: readRunRows(deps.runsDir),
 	});
 }
+
+/** The engine dispatcher's own count of today's spend in USD, or undefined when it is not readable. */
+export function readEngineTodaySpendUsd(env: Record<string, string | undefined> = process.env): number | undefined {
+	const file = env.ENGINE_QUEUE_STATE_FILE ?? join(defaultEngineDir(env), "queue-state.json");
+	try {
+		const v = (JSON.parse(readFileSync(file, "utf8")) as { todaySpendUsd?: unknown }).todaySpendUsd;
+		return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+	} catch {
+		return undefined;
+	}
+}

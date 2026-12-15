@@ -48,10 +48,10 @@ import { formatPaceBrief, type PacePlan, planPace, selectActiveBucket } from "..
 import { areaCoverage } from "../core/coverage.ts";
 import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
 import { planQueueWork, queueWorkLine, refusalLine } from "../core/queue-work.ts";
-import { spendHeadroomEur } from "../core/portfolio.ts";
+import { spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../core/portfolio.ts";
 import { defaultEngineInbox } from "../adapters/engine/fs-engine-inbox.ts";
 import type { Portfolio } from "../core/portfolio.ts";
-import { readWorkLedger } from "../adapters/engine/read-work-ledger.ts";
+import { readWorkLedger, readEngineTodaySpendUsd } from "../adapters/engine/read-work-ledger.ts";
 import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
 import { inferProjectFromText, type ProductElementNote } from "../core/htsm-vault.ts";
 import {
@@ -950,7 +950,7 @@ export async function readNextMoves(
 	});
 	const portfolio: Portfolio = loadPortfolio();
 	const dailyCapEur = selectActiveBucket(loadBillingConfig().buckets, nowMs)?.bucket.dailyCapEur ?? 0;
-	const spentTodayByKey: Record<string, number> = {};
+	const spentTodayByKey = spendTodayByShareKey(portfolio, ledger, utcDayStart(nowMs), readEngineTodaySpendUsd());
 	return {
 		moves: rankNextMoves({
 			ledger,
