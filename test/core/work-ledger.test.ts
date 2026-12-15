@@ -179,6 +179,70 @@ describe("foldWorkLedger verdicts and runs", () => {
 	});
 });
 
+describe("foldWorkLedger verdict precision", () => {
+	it("settles only the item a spec-named decision names when two items share a run", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" }), row({ id: "b" })],
+				queue: { a: done(T0), b: done(T0) },
+				runs: [
+					{ runId: "run-a", startedMs: T0 },
+					{ runId: "run-b", startedMs: T0 },
+				],
+				decisions: [{ ts: iso(T0 + 60_000), spec: engineSafeId("a"), runId: "run-b", verdict: "rejected" }],
+			}),
+		);
+		const a = items.find((i) => i.id === "a");
+		const b = items.find((i) => i.id === "b");
+		assert.equal(a?.runId, "run-a");
+		assert.equal(b?.runId, "run-b");
+		assert.equal(a?.state, "rejected");
+		assert.equal(a?.verdictAt, iso(T0 + 60_000));
+		assert.equal(b?.state, "exited");
+		assert.equal(b?.verdictAt, undefined);
+	});
+
+	it("settles by runId when the decision names no spec", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" }), row({ id: "b" })],
+				queue: { a: done(T0), b: done(T0) },
+				runs: [
+					{ runId: "run-a", startedMs: T0 },
+					{ runId: "run-b", startedMs: T0 },
+				],
+				decisions: [{ ts: iso(T0 + 60_000), runId: "run-b", verdict: "accepted" }],
+			}),
+		);
+		assert.equal(items.find((i) => i.id === "a")?.state, "exited");
+		assert.equal(items.find((i) => i.id === "b")?.state, "accepted");
+	});
+
+	it("lets the latest of several decisions for the named spec win", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" }), row({ id: "b" })],
+				queue: { a: done(T0), b: done(T0) },
+				runs: [
+					{ runId: "run-a", startedMs: T0 },
+					{ runId: "run-b", startedMs: T0 },
+				],
+				decisions: [
+					{ ts: iso(T0 + 60_000), spec: engineSafeId("a"), runId: "run-b", verdict: "rejected" },
+					{ ts: iso(T0 + 90_000), spec: engineSafeId("b"), runId: "run-a", verdict: "rejected" },
+					{ ts: iso(T0 + 120_000), spec: engineSafeId("a"), runId: "run-b", verdict: "accepted" },
+				],
+			}),
+		);
+		const a = items.find((i) => i.id === "a");
+		const b = items.find((i) => i.id === "b");
+		assert.equal(a?.state, "accepted");
+		assert.equal(a?.verdictAt, iso(T0 + 120_000));
+		assert.equal(b?.state, "rejected");
+		assert.equal(b?.verdictAt, iso(T0 + 90_000));
+	});
+});
+
 describe("ledgerTotals", () => {
 	it("counts per project and state, and the accept rate per project/kind/frame", () => {
 		const items = foldWorkLedger(

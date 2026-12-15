@@ -213,8 +213,12 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 				case "done": {
 					item.state = "exited";
 					const spec = engineSafeId(id);
+					// A decision that names a spec settles only that item: one run can carry several specs, so
+					// runId alone must never settle a spec-named decision. A spec-less (legacy) row still does.
 					const matching = input.decisions
-						.filter((d) => d.spec === spec || (item.runId !== undefined && d.runId === item.runId))
+						.filter((d) =>
+							d.spec === undefined ? item.runId !== undefined && d.runId === item.runId : d.spec === spec,
+						)
 						.sort(byTs);
 					const latest = matching[matching.length - 1];
 					if (latest) {
