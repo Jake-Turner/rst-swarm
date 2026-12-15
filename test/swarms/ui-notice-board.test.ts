@@ -408,9 +408,12 @@ test("ui: only a verified ticket draws a Ship button on the runway", async () =>
 			const el = runPage(html.match(/<script>([\s\S]*?)<\/script>/)![1]!, base);
 			await new Promise((r) => setTimeout(r, 400));
 			const strip = el("runway").innerHTML as string;
-			assert.ok(strip.includes("SHIP-0047") && strip.includes("SHIP-0049"), "in-flight and verified tickets both show");
-			assert.ok(!strip.includes("data-act=\"ship\" data-id=\"SHIP-0047\""), "a queued ticket offers no Ship button");
-			assert.ok(strip.includes("data-act=\"ship\" data-id=\"SHIP-0049\""), "the verified ticket can be shipped");
+			assert.ok(
+				strip.includes("SHIP-0047") && strip.includes("SHIP-0049"),
+				"in-flight and verified tickets both show",
+			);
+			assert.ok(!strip.includes('data-act="ship" data-id="SHIP-0047"'), "a queued ticket offers no Ship button");
+			assert.ok(strip.includes('data-act="ship" data-id="SHIP-0049"'), "the verified ticket can be shipped");
 		},
 		{
 			readRunway: async () => [

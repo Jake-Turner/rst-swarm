@@ -214,6 +214,9 @@ export function makeWorktree(name: string, root = TTECH_ROOT): string {
 	git(repoDir, "worktree", "add", "-q", "-b", name, wt, "HEAD");
 	if (existsSync(`${repoDir}/node_modules`))
 		execFileSync("ln", ["-s", `${repoDir}/node_modules`, `${wt}/node_modules`]);
+	// Harness keeps vendored packages (pi, rst) gitignored under vendor/; symlink so worktree gates can read them.
+	if (existsSync(`${repoDir}/vendor`) && !existsSync(`${wt}/vendor`))
+		execFileSync("ln", ["-s", `${repoDir}/vendor`, `${wt}/vendor`]);
 	// TTech's astro-check installs a pinned checker at gate time; the sandbox has no network.
 	if (existsSync(`${repoDir}/tools/astro-check/node_modules`))
 		execFileSync("ln", ["-s", `${repoDir}/tools/astro-check/node_modules`, `${wt}/tools/astro-check/node_modules`]);

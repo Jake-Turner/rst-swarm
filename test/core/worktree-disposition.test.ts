@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
 	type CaptureManifest,
 	captureDirName,
+	capturedWorktreePaths,
 	closeRunWorktrees,
 	closeWorktree,
 	staleWorktrees,
@@ -11,6 +12,30 @@ import {
 	type WorktreeFacts,
 } from "../../src/core/worktree-disposition.ts";
 import { MemoryTrace } from "./memory-trace.ts";
+
+test("capturedWorktreePaths: only a removal or a keep with nothing to capture counts as captured", () => {
+	const ev = (path: string, action: string, reason: string) => ({
+		kind: "worktree_disposition",
+		path,
+		action,
+		reason,
+	});
+	const captured = capturedWorktreePaths([
+		ev("/wt/pruned", "kept", "removal not requested (--prune)"),
+		ev("/wt/clean", "kept", "HEAD is on no branch; removing would orphan it"),
+		ev("/wt/dirty", "kept", "removal not requested (--prune)"),
+		ev("/wt/dirty", "kept", "capture failed its check: patch does not apply"),
+		ev("/wt/error", "kept", "error, kept: spawnSync git ENOENT"),
+		ev("/wt/gone", "removed", "clean; the branch holds all work"),
+		{ kind: "lab_preflight", path: "/wt/x", action: "kept", reason: "removal not requested (--prune)" },
+	]);
+	assert.deepEqual([...captured].sort(), ["/wt/gone", "/wt/pruned"]);
+	assert.ok(!captured.has("/wt/clean"), "kept for a capture it never checked is not a verified capture");
+	assert.ok(!captured.has("/wt/dirty"));
+	assert.ok(!captured.has("/wt/error"));
+	assert.ok(captured.has("/wt/gone"), "a removal means the work is on the branch or in a checked capture");
+	assert.ok(!captured.has("/wt/x"), "only worktree_disposition events speak for worktrees");
+});
 
 function stub(facts: Partial<WorktreeFacts> = {}, manifest: Partial<CaptureManifest> = {}) {
 	const calls: string[] = [];

@@ -326,6 +326,43 @@ export function stripPaths(text: string): string {
 		.trim();
 }
 
+/** Drop markdown backticks (surrounding or inline) so display titles read as plain prose. */
+export function stripBackticks(text: string): string {
+	return text
+		.replace(/`{1,3}/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+/** Groups findings that say the same thing across runs, keeping the newest of each and its seen count. */
+export function deduplicateCards<
+	T extends { project: string; areaId: string; kind: string; problem: string; ts?: string },
+>(cards: T[]): (T & { seenCount: number })[] {
+	const groups = new Map<string, T[]>();
+	for (const card of cards) {
+		const key = [
+			card.project.toLowerCase(),
+			card.areaId.toLowerCase(),
+			card.kind.toLowerCase(),
+			card.problem
+				.replace(/^\s*try\s+[ab]\s*:\s*/i, "")
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, " ")
+				.trim(),
+		].join("|");
+		const group = groups.get(key);
+		if (group) group.push(card);
+		else groups.set(key, [card]);
+	}
+	const out: (T & { seenCount: number })[] = [];
+	for (const group of groups.values()) {
+		let newest = group[0]!;
+		for (const card of group) if ((card.ts ?? "") > (newest.ts ?? "")) newest = card;
+		out.push({ ...newest, seenCount: group.length });
+	}
+	return out;
+}
+
 const VALUE_LEAD: Record<string, string> = {
 	explore: "Retires customer risk:",
 	build: "Unlocks:",

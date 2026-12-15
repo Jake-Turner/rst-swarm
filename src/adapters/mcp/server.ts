@@ -416,6 +416,11 @@ export function resolveShipPort(project: string): ShipPort {
 			repoRoot: process.env.JOBFIND_REPO_ROOT ?? join(homedir(), "projects", "jobfind"),
 			targetBranch: "main",
 		});
+	if (p === "house")
+		return new GitMergeShipAdapter({
+			repoRoot: process.env.HOUSE_REPO_ROOT ?? join(homedir(), "dev", "house"),
+			targetBranch: "main",
+		});
 	throw new McpArgError("unknown ship project: " + project);
 }
 

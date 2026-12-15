@@ -168,6 +168,10 @@ describe("htsm-vault core", () => {
 		assert.equal(renderVaultBrief(undefined, []), "");
 		assert.equal(inferProjectFromText("/home/esp/projects/harness/runs/ttech/wt/foo", "bar"), "ttech");
 		assert.equal(inferProjectFromText("/home/esp/projects/harness/runs/jobfind/wt/foo", "bar"), "jobfind");
+		assert.equal(inferProjectFromText("/home/esp/dev/house", "wave-house-cloud-edge-explore"), "house");
+		assert.equal(inferProjectFromText("/home/esp/dev/house", "anything"), "house");
+		assert.equal(inferProjectFromText(undefined, "wave-house-cloud-edge-explore"), "house");
+		assert.equal(inferProjectFromText(undefined, "Explore [Edge]: house-mqtt wire contract"), "house");
 
 		const sampleRaw = JSON.stringify({
 			status: "risks-open",

@@ -634,6 +634,7 @@ export interface FounderOracle {
 
 export function inferProjectFromText(root: string | undefined, spec: string): string {
 	const r = `${root ?? ""} ${spec}`.toLowerCase();
+	if (/\/dev\/house|\/house\/|\bhouse-|\bwave-house-/.test(r)) return "house";
 	if (r.includes("jobfind")) return "jobfind";
 	if (r.includes("ttech") || r.includes("waas")) return "ttech";
 	if (r.includes("/projects/harness") || r.includes("harness-")) return "harness";

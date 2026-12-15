@@ -362,6 +362,7 @@ test("mcp server: an unknown Shipping Lane project is refused rather than guesse
 	assert.throws(() => resolveShipPort("nope"), /unknown ship project/);
 	assert.equal(resolveShipPort("harness").adapter, "git-merge");
 	assert.equal(resolveShipPort("ttech").adapter, "ttech-ship");
+	assert.equal(resolveShipPort("house").adapter, "git-merge", "house routes like the ship-lane CLI does");
 });
 
 test("mcp server: swarm_pulse leads with process health and lists each anomaly before the live scouts", async () => {

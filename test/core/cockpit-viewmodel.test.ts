@@ -4,10 +4,12 @@ import {
 	buildRoundEarthModel,
 	canonicalAreas,
 	computeDisciplineMixDonut,
+	deduplicateCards,
 	factorFromName,
 	foldToCanonicalArea,
 	inferFactor,
 	SFDIPOT_FACTORS,
+	stripBackticks,
 	stripPaths,
 	summarizeHeadline,
 	translatePaceValue,
@@ -194,6 +196,59 @@ test("pace value: no raw paths on the card surface; plan, scope and oracles ride
 	assert.deepEqual(bare.details, { planRef: "", scope: "", oracles: [] });
 	assert.equal(stripPaths("see /home/esp/x/y.md and docs/plans/a.md now"), "see and now");
 	assert.equal(stripPaths("mobile/PECR stays"), "mobile/PECR stays");
+});
+
+test("backticks: markdown code ticks never reach a display title", () => {
+	assert.equal(stripBackticks("`Hero` photo missing"), "Hero photo missing");
+	assert.equal(stripBackticks("```wave-house-edge```"), "wave-house-edge");
+	assert.equal(stripBackticks("no ticks here"), "no ticks here");
+});
+
+test("dedupe: the same finding across runs collapses to the newest card with its seen count", () => {
+	const cards = deduplicateCards([
+		{
+			project: "ttech",
+			areaId: "portal-and-editor",
+			kind: "risk",
+			problem: "Try A: Publish loses the hero image.",
+			ts: "2026-12-15T10:00:00Z",
+		},
+		{
+			project: "ttech",
+			areaId: "portal-and-editor",
+			kind: "risk",
+			problem: "Try B: publish loses the hero image",
+			ts: "2026-12-15T12:00:00Z",
+		},
+		{
+			project: "ttech",
+			areaId: "portal-and-editor",
+			kind: "risk",
+			problem: "publish LOSES the hero image!",
+			ts: "2026-12-15T09:00:00Z",
+		},
+		{
+			project: "ttech",
+			areaId: "portal-and-editor",
+			kind: "risk",
+			problem: "Dental demo copy overpromises",
+			ts: "2026-12-15T11:00:00Z",
+		},
+		{
+			project: "harness",
+			areaId: "sandbox-and-probes",
+			kind: "risk",
+			problem: "Publish loses the hero image.",
+			ts: "2026-12-15T13:00:00Z",
+		},
+	]);
+	assert.equal(cards.length, 3, "same (project, area, kind, headline) collapses; other keys stay");
+	const dup = cards.find((c) => c.project === "ttech" && /hero image/.test(c.problem))!;
+	assert.equal(dup.seenCount, 3);
+	assert.equal(dup.ts, "2026-12-15T12:00:00Z", "newest card survives");
+	assert.equal(cards.find((c) => c.problem.includes("Dental"))!.seenCount, 1);
+	assert.equal(cards.find((c) => c.project === "harness")!.seenCount, 1);
+	assert.equal(deduplicateCards([]).length, 0);
 });
 
 test("donut: slices sum to the total, percentages to exactly 100, arcs tile the circle", () => {

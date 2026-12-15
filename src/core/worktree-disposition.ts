@@ -57,6 +57,22 @@ export function captureProblems(facts: WorktreeFacts, m: CaptureManifest): strin
 	return problems;
 }
 
+/**
+ * P9 capture verdict for one worktree path, from the run trace events in order (last one wins):
+ * `kept` with nothing to capture (clean, or no removal requested) or `removed` means its work is
+ * on its branch or in a checked capture; anything else, including a failed capture check, is
+ * uncaptured.
+ */
+export function capturedWorktreePaths(events: ReadonlyArray<Record<string, unknown>>): Set<string> {
+	const verdict = new Map<string, boolean>();
+	for (const ev of events) {
+		if (ev.kind !== "worktree_disposition" || typeof ev.path !== "string") continue;
+		const reason = String(ev.reason ?? "");
+		verdict.set(ev.path, ev.action === "removed" || (ev.action === "kept" && /not requested|--prune/i.test(reason)));
+	}
+	return new Set([...verdict].filter(([, safe]) => safe).map(([path]) => path));
+}
+
 export function closeWorktree(
 	port: WorktreeArchive,
 	path: string,
