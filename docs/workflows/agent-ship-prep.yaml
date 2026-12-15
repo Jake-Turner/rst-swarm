@@ -1,0 +1,22 @@
+id: agent-ship-prep
+owner: agent
+authority: autonomous
+undo: "git revert <commit> on integration/next (each task is one clean commit; never touches origin/main)"
+trigger: "One or more verified worker branches are ready to combine for release"
+goal: "Keep a green, always-releasable integration/next branch with full test + visual proof so the PM approves one cohesive batch instead of N serial ships"
+steps:
+  - look_for: "Latest origin/main tip and current integration/next batch size (cap ~5-8 items)"
+    surface: "git + MCP -> ship_lane(list)"
+    decision: "Rebase integration/next onto origin/main; bypass integration/next for urgent P0 hotfixes"
+  - look_for: "Clean merge of each verified worker branch (one commit per task, zero unverified/red code)"
+    surface: "Local worktree + full repo gate (typecheck, lint, unit, integration, e2e)"
+    decision: "Keep green commits; drop or bounce red branches back to agent-triage-and-queue"
+  - look_for: "Visual & layout proof across viewports (1440x900, 1024x768, mobile)"
+    surface: "agent-browser screenshots + layout/overflow assertions"
+    decision: "Attach before/after evidence and batch manifest (what changed, why, risk) to Runway card"
+watch_outs:
+  - "Merging an unverified branch onto integration/next and poisoning the whole batch"
+  - "Letting integration/next grow unbounded into an un-reviewable big-bang release"
+  - "Submitting to ShipPort without explicit PM SHA approval"
+handoffs_to: [pm-risk-and-evidence-review]
+done_when: "integration/next is pushed, 100% green with visual proof, and staged as a single Human Gate card."

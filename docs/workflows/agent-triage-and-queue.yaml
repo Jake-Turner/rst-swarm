@@ -1,0 +1,25 @@
+id: agent-triage-and-queue
+owner: agent
+authority: act-then-ratify
+undo: "PM clicks Undo / Calibrate on the logged agent decision (reverts queue/knot and writes oracle calibration)"
+trigger: "After any explore or build wave completes"
+goal: "Turn fresh testing evidence into prioritized fixes, deeper probes, seams, or knotted deferrals without blocking on the PM"
+steps:
+  - look_for: "Where risk is concentrated and where Fog (unexplored ground) remains across TTech, House, Jobfind, Harness"
+    surface: "MCP -> view_territory_map"
+    decision: "Pick highest-impact project & area (business priority: TTech > Jobfind/House > Harness)"
+  - look_for: "Deduplicated blockers, testability walls, and spec questions with SHA/evidence"
+    surface: "MCP -> view_notice_board"
+    decision: "Classify each top finding: Fix before ship | Probe deeper | Build seam | Knot paper-cut | Escalate spec question"
+  - look_for: "Whether a finding is already fixed on origin/main or integration/next"
+    surface: "git log + finding run SHA"
+    decision: "Skip/retract stale pre-fix findings instead of re-queuing"
+  - look_for: "Durable rationale & wake-up trigger for every call"
+    surface: "MCP -> steer_decision"
+    decision: "Record act with explicit risk factors weighed so PM can audit or undo later"
+watch_outs:
+  - "Re-queuing stale findings already fixed on main or integration/next"
+  - "Silently knotting a customer-facing ship-blocker instead of surfacing it to the PM"
+  - "Dropping a project's findings into the wrong repo (e.g. house -> ttech)"
+handoffs_to: [agent-wave-steward, pm-risk-and-evidence-review]
+done_when: "Top findings have typed, logged, reversible decisions and the next wave queue reflects them."

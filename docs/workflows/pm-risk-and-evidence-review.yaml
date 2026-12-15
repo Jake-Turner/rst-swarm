@@ -1,0 +1,26 @@
+id: pm-risk-and-evidence-review
+owner: pm
+authority: human-gate
+undo: "n/a for approvals (irreversible prod/external gates); 1-click Undo / Calibrate for any agent act-then-ratify decision"
+trigger: "PM drops into the Cockpit (async, 2-5 min) to review risk, evidence, and pending approvals"
+goal: "As Product Manager and risk owner, see clearly what we're exploring, where, why, what we found (bugs & evidence), what plans are active, judge/undo agent calls, and approve ready ships"
+steps:
+  - look_for: "1. Pending Human Gates (0-3 items): integration/next batch manifest + proof, spec/claim questions, outreach drafts"
+    surface: "Cockpit -> Runway / Decision Queue"
+    decision: "Approve exact SHA to ship | Undo one item from batch | Answer spec question"
+  - look_for: "2. What we're exploring, where, why & what we found: Territory Map (risk vs fog), top deduplicated bugs with screenshots/oracle/SHA, active plans"
+    surface: "Cockpit -> Territory & Attention + Detail Drawer + Vault Memory"
+    decision: "Assess release risk; flag blind spots; redirect focus if needed"
+  - look_for: "3. What the agent decided while I was away (act-then-ratify log: queued fixes, knots, wave weights, seam picks)"
+    surface: "Cockpit -> Agent Activity & Undo Log"
+    decision: "Keep | 1-click Undo | Calibrate oracle (teach agent PM's risk bias)"
+  - look_for: "4. Factory status (only if degraded/blocked)"
+    surface: "Cockpit -> Top bar Factory pill"
+    decision: "Acknowledge or let agent resolve"
+watch_outs:
+  - "Cognitive overload: dumping 500+ ungrouped findings or raw file paths instead of top evidence-backed stories"
+  - "No visibility into what the agent decided autonomously or how to undo it"
+  - "Missing 'why' & 'plan' context: seeing a bug or wave item without knowing which plan/goal it serves"
+  - "Stale evidence: unable to tell whether a bug screenshot was taken before or after the latest ship"
+handoffs_to: [agent-triage-and-queue, agent-ship-prep]
+done_when: "PM has full confidence in current product risk, approved/vetoed pending gates, and undone/calibrated any agent call they disagree with."

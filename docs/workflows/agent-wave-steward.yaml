@@ -1,0 +1,22 @@
+id: agent-wave-steward
+owner: agent
+authority: act-then-ratify
+undo: "PM overrides wave mix or cancels queued items; unspent Vibe allowance carries forward"
+trigger: "Daily pace window or when queue has ready high-priority items under daily Vibe target"
+goal: "Spend the monthly Vibe allowance steadily on the highest-leverage mix of exploration, builds, and testability seams"
+steps:
+  - look_for: "Remaining monthly allowance, days left, daily target, and Explore/Build/Audit/Polish mix"
+    surface: "MCP -> render_view(target='pace')"
+    decision: "Confirm budget headroom and discipline balance"
+  - look_for: "Whether planned wave items actually match the top triaged blockers, Fog areas, and seams across all 4 repos"
+    surface: "MCP -> view_territory_map + render_view(target='vault')"
+    decision: "Dispatch disjoint parallel waves (--backend vibe --lab labs/<repo>.json) with zero file overlap"
+  - look_for: "Worker completion, cost, and P11 lab gate results"
+    surface: "runs/<runId>/outcome.json + trace.jsonl"
+    decision: "Hand verified branches to agent-ship-prep; capture & diagnose failures"
+watch_outs:
+  - "Wave plan drifting stale (re-running old plans while active blockers or new repos like house get 0% budget)"
+  - "Launching overlapping tasks in the same wave that collide on the same files"
+  - "Workers spinning in a wake loop against a broken lab gate"
+handoffs_to: [agent-ship-prep, agent-triage-and-queue]
+done_when: "Wave finished within daily cap, outputs captured, and verified branches handed to agent-ship-prep."

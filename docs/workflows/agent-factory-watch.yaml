@@ -1,0 +1,22 @@
+id: agent-factory-watch
+owner: agent
+authority: autonomous
+undo: "Re-run lab-check or revert worktree capture (captures are append-only under runs/)"
+trigger: "Start of any agent cycle, before dispatching a wave, or on schedule"
+goal: "Ensure labs, worktrees, and ship lanes are healthy before spending model tokens on product work"
+steps:
+  - look_for: "Factory anomalies: rejected ships, broken lab preflights, uncaptured dirty worktrees, +10/day worktree growth"
+    surface: "MCP -> swarm_pulse (backed by GET /api/health)"
+    decision: "Fix factory blocker first OR proceed to product workflows"
+  - look_for: "Exact failure cause on any rejected ShipPort ticket"
+    surface: "MCP -> ship_lane(status)"
+    decision: "Fix & re-submit on branch, or escalate to PM if spec/claim changed"
+  - look_for: "Dirty uncaptured worktrees across active repos"
+    surface: "CLI -> sweep.ts --repo <dir> (capture without --prune)"
+    decision: "Capture safely into runs/; queue --prune for act-then-ratify"
+watch_outs:
+  - "Slow /api/health (>10s) blocking the UI or MCP pulse"
+  - "Permanent red alarms (e.g. superseded rejected ship) causing alarm fatigue"
+  - "Worktree missing gitignored toolchain dirs (e.g. vendor/, .venv) passing host probe but failing bwrap gate"
+handoffs_to: [agent-triage-and-queue, pm-risk-and-evidence-review]
+done_when: "Factory health is OK (or every remaining anomaly has an active fix/escalation logged)."
