@@ -64,6 +64,8 @@ export interface LedgerItem {
 	runId?: string;
 	costUsd?: number;
 	verdictAt?: string;
+	/** When the queue marked the item done, failed or dismissed (queue-state.json). */
+	finishedAt?: string;
 	value?: ItemValue;
 	unlocks?: string[];
 }
@@ -195,6 +197,8 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 					if (nearest.costUsd !== undefined) item.costUsd = nearest.costUsd;
 				}
 			}
+
+			if (entry.finishedAt !== undefined) item.finishedAt = entry.finishedAt;
 
 			switch (entry.status) {
 				case "running":
