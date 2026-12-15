@@ -1,6 +1,6 @@
 # Agent guide: swarm-harness
 
-Read [`README.md`](README.md) for what this is and how to run it, and [`docs/design.md`](docs/design.md) before changing behaviour. This file holds the rules.
+Read [`README.md`](README.md) for what this is and how to run it, [`docs/design.md`](docs/design.md) (P1–P8), and [`docs/harness-design-principles.md`](docs/harness-design-principles.md) (P9–P14) before changing behaviour. This file holds the rules.
 
 ## Before you change anything
 

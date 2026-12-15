@@ -21,6 +21,7 @@ When asked to find risks associated with my approach to utilising MSW to explore
 An experimental **Rapid Software Testing (RST)** multi-agent harness on the [pi](https://github.com/earendil-works/pi) SDK. A small team of LLM testers works through charter-driven exploration, a pull-only mailbox, and a shared task board: an orchestrator on an expensive model, and two to four workers—either pi workers on DeepSeek V4.1 Flash (metered API) or Mistral `vibe-acp` workers (Vibe subscription). The spike asks one question: **does a prompted RST swarm find higher-value defects and beat cheaper, simpler alternatives (one worker alone, or best-of-N) on the same budget?**
 
 - Design: [`docs/design.md`](docs/design.md) (principles P1–P8, the experiment, the build limits in §7a)
+- Organisational & UI principles: [`docs/harness-design-principles.md`](docs/harness-design-principles.md) (P9–P14: closed-loop value stream, persistent office memory, lab-as-code preflight, WIP backpressure, factory observability, and every-tab visual gates)
 - Research behind it: [`research/`](research/) (`01`–`08`, cited in the design as [01]…)
 - Ideas not yet scheduled: [`docs/ideas.md`](docs/ideas.md)
 - The build/test loop: [`docs/loop/`](docs/loop/) (`backlog.md`, `journal.md`, day reports, the M3 orchestrator trial)
@@ -50,7 +51,8 @@ Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Explore
 | `node src/swarms/harness-task.ts [--backend pi\|vibe] [--base <ref>] <task.json> [budgetUsd]` | Self-hosts changes to this harness on `loop/<id>-<stamp>` (from `main`, or `--base` to stack on an unmerged branch); only the sandboxed self-gate (typecheck + full `node:test` suite) can close it |
 | `npm run pace -- [--spent <eur>] [--min-explore <0..1>]` | **Hexagonal Budget & RST Pace Planner:** turns monthly subscription/API budgets (`harness.config.json`) into a daily wave tilted toward RST discipline (Bolton's Four Frames + Bach's Round-Earth spheres) across multiple projects |
 | `node src/swarms/repeat.ts <tasks.json> <swarm\|solo> <N> <budgetPerRun> <label>` | Repetitions, one at a time; `--report` writes `runs/comparisons/<label>/` |
-| `npm run ui [port]` | **Command Center:** a zero-scroll review queue (default port 4710) over `runs/`: purposeful screenshots from `runs/<runId>/evidence/<agent>/`, a `Visual`/`All`/`Backend` filter, per-image feedback and accept/reject decisions appended to `runs/image-feedback.jsonl` and `runs/decisions.jsonl`, plus a Mission Control tab with live trace and FEW HICCUPS coverage |
+| `npm run ui [port]` | **Cockpit UI:** three-tab operational cockpit (default port 4710) — **Territory & Attention** (Round Earth Mind Map with SFDIPOT fog petals + 3-line colour-coded Attention Cards + slide-over Detail Drawer), **Vault Memory** (Knotted Deferrals, Oracle Calibrations, Testability Seam Backlog), and **Pace & Wave** (Budget Burn Bar, Discipline Mix SVG donut, value-first wave cards) |
+| `npm run mcp` | **Hexagonal Stdio MCP Server (`rst-swarm`):** exposes `view_territory_map`, `view_notice_board`, `render_view`, `steer_decision`, `ship_lane`, and `swarm_pulse` over JSON-RPC 2.0 stdio |
 
 Live runs spend real money. Every run takes a budget cap; keep it.
 
