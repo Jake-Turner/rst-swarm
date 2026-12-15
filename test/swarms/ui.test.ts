@@ -425,18 +425,18 @@ test("ui: /api/pace returns the pace plan and the formatted brief from the billi
 	}
 });
 
-test("ui: / serves the HTSM Vault and Pace & Wave tabs with valid inline JavaScript", async () => {
+test("ui: / serves the Vault Memory and Pace & Wave tabs with valid inline JavaScript", async () => {
 	await withUi(async (base) => {
 		const html = await (await fetch(base)).text();
 		for (const text of [
-			"HTSM Vault",
-			"Pace & Wave",
-			"1. How's the product?",
-			"2. How's the testing?",
-			"3. How do we know?",
-			"SFDPOT Coverage Heatmap",
-			"PROOF Debrief",
-			"Today's Wave",
+			"Vault Memory",
+			"Pace &amp; Wave",
+			"Knotted Deferrals",
+			"Oracle Calibrations",
+			"Testability Seam Backlog",
+			"Budget Burn",
+			"Discipline Mix",
+			"Details &#9656;",
 		])
 			assert.ok(html.includes(text), `missing ${text}`);
 		const script = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -445,19 +445,19 @@ test("ui: / serves the HTSM Vault and Pace & Wave tabs with valid inline JavaScr
 	});
 });
 
-test("ui: / serves the zero-scroll Notice Board beside the map, with no verdict buttons", async () => {
+test("ui: / serves the two-pane Territory & Attention tab beside the map, with no verdict buttons", async () => {
 	await withUi(async (base) => {
 		const html = await (await fetch(base)).text();
 		for (const text of [
 			"Notice Board",
 			"Territory Map",
-			"Front page",
-			"Testing Obstacles &amp; Blind Spots",
-			"All ground",
+			"Territory &amp; Attention",
+			"Ship-Blockers",
+			"Testability Walls",
 		])
 			assert.ok(html.includes(text), `missing ${text}`);
-		for (const gone of ["Review Queue", "Mission Control", "Accept (A)", "Reject (R)", "Z zoom"])
-			assert.ok(!html.includes(gone), `${gone} belongs to the retired review queue`);
+		for (const gone of ["Review Queue", "Mission Control", "Accept (A)", "Reject (R)", "Z zoom", "Testing Obstacles"])
+			assert.ok(!html.includes(gone), `${gone} belongs to the retired layout`);
 		assert.match(html, /html,body\{height:100%;margin:0;overflow:hidden\}/);
 	});
 });
