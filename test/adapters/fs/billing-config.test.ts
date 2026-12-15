@@ -3,7 +3,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadBillingConfig, resolveConfiguredBackend } from "../../../src/adapters/fs/billing-config.ts";
+import { loadBillingConfig, loadPortfolio, resolveConfiguredBackend } from "../../../src/adapters/fs/billing-config.ts";
+import { projectWeight, shareKey, spendHeadroomEur } from "../../../src/core/portfolio.ts";
 
 const NOW_MS = Date.parse("2026-12-13T00:00:00Z");
 
@@ -85,4 +86,57 @@ test("billing-config: an exhausted subscription bucket falls through to the mete
 		goals: [],
 	});
 	assert.equal(resolveConfiguredBackend({}, path, NOW_MS), "pi");
+});
+
+test("billing-config: loadPortfolio reads the portfolio block", () => {
+	const path = configFile({
+		policy: { projectWeights: { ttech: 3, harness: 1 } },
+		portfolio: {
+			weights: { ttech: 3, harness: 1.5 },
+			defaultWeight: 0.3,
+			spendShare: { ttech: 0.7, harness: 0.25, other: 0.05 },
+			mission: { title: "Batch 1", steps: [{ id: "factory", title: "Harness reliability" }] },
+		},
+		buckets: [],
+		goals: [],
+	});
+	const p = loadPortfolio(path);
+	assert.deepEqual(p.weights, { ttech: 3, harness: 1.5 });
+	assert.equal(p.defaultWeight, 0.3);
+	assert.deepEqual(p.spendShare, { ttech: 0.7, harness: 0.25, other: 0.05 });
+	assert.deepEqual(p.mission, { title: "Batch 1", steps: [{ id: "factory", title: "Harness reliability" }] });
+	assert.equal(loadBillingConfig(path).portfolio?.weights.ttech, 3);
+});
+
+test("billing-config: loadPortfolio falls back to policy.projectWeights when the block is absent", () => {
+	const path = configFile({ policy: { projectWeights: { ttech: 3, harness: 1, house: 0.8, jobfind: 0.5 } } });
+	const p = loadPortfolio(path);
+	assert.deepEqual(p.weights, { ttech: 3, harness: 1, house: 0.8, jobfind: 0.5 });
+	assert.equal(p.defaultWeight, 0.5);
+	assert.equal(projectWeight(p, "ttech"), 3);
+});
+
+test("billing-config: loadPortfolio survives a missing file and unreadable JSON", () => {
+	const missing = loadPortfolio(missingConfigPath());
+	assert.deepEqual(missing.weights, {});
+	assert.equal(missing.defaultWeight, 1);
+	const dir = mkdtempSync(join(tmpdir(), "billing-config-"));
+	const broken = join(dir, "harness.config.json");
+	writeFileSync(broken, "{ not json");
+	const p = loadPortfolio(broken);
+	assert.deepEqual(p.weights, {});
+	assert.equal(projectWeight(p, "ttech"), 1);
+	assert.equal(spendHeadroomEur(p, "ttech", {}, 10), 10);
+});
+
+test("harness.config.json: the committed portfolio block matches the plan", () => {
+	const p = loadPortfolio();
+	assert.equal(projectWeight(p, "ttech"), 3);
+	assert.equal(projectWeight(p, "harness"), 1.5);
+	assert.equal(projectWeight(p, "jobfind"), 0.3, "jobfind is a novelty under the founder's ranking");
+	assert.equal(shareKey(p, "house"), "other");
+	assert.deepEqual(
+		p.mission.steps.map((s) => s.id),
+		["presentation", "outreach", "compliance", "factory"],
+	);
 });

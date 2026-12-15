@@ -6,11 +6,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BillingBucket, type PaceGoal, type PacePolicy, selectActiveBucket } from "../../core/budget-pace.ts";
+import { type Portfolio, parsePortfolio } from "../../core/portfolio.ts";
 import type { Backend } from "../../core/worker-port.ts";
 
 export interface HarnessBillingConfig {
 	defaultBackend?: Backend;
 	policy?: PacePolicy;
+	portfolio?: Portfolio;
 	buckets: BillingBucket[];
 	goals: PaceGoal[];
 }
@@ -32,12 +34,32 @@ export function loadBillingConfig(configPath?: string): HarnessBillingConfig {
 		return {
 			defaultBackend,
 			policy,
+			portfolio: parsePortfolio(raw.portfolio, policy?.projectWeights),
 			buckets: Array.isArray(raw.buckets) ? raw.buckets : [],
 			goals: Array.isArray(raw.goals) ? raw.goals : [],
 		};
 	} catch {
 		return { buckets: [], goals: [] };
 	}
+}
+
+/**
+ * Reads the founder's portfolio from the `portfolio` block in `harness.config.json`.
+ * Absent or unreadable, it degrades to `policy.projectWeights` instead of throwing.
+ */
+export function loadPortfolio(configPath?: string): Portfolio {
+	const p = resolveBillingConfigPath(configPath);
+	let policyWeights: Record<string, number> | undefined;
+	if (existsSync(p)) {
+		try {
+			const raw = JSON.parse(readFileSync(p, "utf8")) as { policy?: PacePolicy; portfolio?: unknown };
+			policyWeights = raw.policy?.projectWeights;
+			return parsePortfolio(raw.portfolio, policyWeights);
+		} catch {
+			// fall through to the defaults below
+		}
+	}
+	return parsePortfolio(undefined, policyWeights);
 }
 
 /**
