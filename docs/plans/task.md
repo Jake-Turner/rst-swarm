@@ -31,7 +31,7 @@ Deviations from the plan:
 | 10 | `--lab`: preflight before spawning, lab runner as gate | done | 578f6e8 | gate-args 8/8, common 2/2 new; `npm run check` 416/416, fail 0 |
 | 11 | jobfind Lab Contract and live $0 checks | done | b050b59 | lab-check ok exit 0; broken lab ok:false exit 2; Step 4 gate failed with the worktree's ImportError (gate tests the worktree, not the editable install) |
 | 12 | Live acceptance on jobfind | partly skipped | n/a | Steps 1-3 skipped: no open jobfind spec (the hexagonal-pipeline plan's Tasks 1-9 are all on jobfind main), no spend. Step 4 sweep dry run done: 97 stale, 0 removed, 6 captures (all `applies: true`), 1 kept on error (`/tmp/base-parity`, missing path) |
-| 13 | Docs: tag what is now enforced | done | a6442de | P9/P11 tags, README rows, journal; typecheck tc=0, `npm run check` 416/416 fail 0 |
+| 13 | Docs: tag what is now enforced | done | "docs(p9,p11): tag enforced parts…" | P9/P11 tags, README rows, journal; typecheck tc=0, `npm run check` 416/416 fail 0 |
 
 Deviations from the plan:
 - Task 3: branch reachability via `for-each-ref --contains <head> refs/heads` (the plan's `git branch --contains` returned `(HEAD detached at ...)`, so a detached orphan commit was treated as on a branch; found by the contract test).
