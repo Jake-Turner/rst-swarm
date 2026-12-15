@@ -29,7 +29,25 @@ function fixture(): { root: string; vaultDir: string } {
 			summary: [{ spec: "wave-ttech-portal-outlook-20261214", title: "Portal outlook", build: { status: "open" } }],
 		}),
 	);
-	writeFileSync(join(runDir, "trace.jsonl"), `${JSON.stringify({ t: 1, kind: "run_start", agent: "solo" })}\n`);
+	writeFileSync(
+		join(runDir, "trace.jsonl"),
+		[
+			{ t: 1, kind: "run_start", agent: "solo" },
+			{
+				t: 2,
+				kind: "tool",
+				tool: "rst_finding",
+				agent: "solo",
+				input: {
+					problem: `Explore [Data]: hero photo shows an archived image after publish. ${"It confuses visitors. ".repeat(12)}`,
+					example: "Publish, reload, see the old hero",
+					oracle: "Realization: Product Consistency",
+				},
+			},
+		]
+			.map((r) => `${JSON.stringify(r)}\n`)
+			.join(""),
+	);
 	const vaultDir = join(root, "vault");
 	const elementsDir = join(vaultDir, "ttech", "product-elements");
 	mkdirSync(elementsDir, { recursive: true });
@@ -93,19 +111,37 @@ async function withUi(fn: (base: string, root: string, vaultDir: string) => Prom
 
 const json = async (res: Response) => (await res.json()) as Record<string, any>;
 
-test("ui: the page renders the SVG territory map and no Accept/Reject control on news", async () => {
+test("ui: the page renders the three-tab cockpit with an SVG Round Earth map and no Accept/Reject on news", async () => {
 	await withUi(async (base) => {
 		const html = await (await fetch(base)).text();
 		assert.match(html, /<svg id="map"/, "the map is a real inline SVG");
-		assert.ok(html.includes("Territory Map"));
-		assert.ok(html.includes("Notice Board"));
-		assert.ok(html.includes("Shipping Runway"));
-		assert.ok(html.includes("Build seam"));
+		for (const label of ["Territory &amp; Attention", "Vault Memory", "Pace &amp; Wave"])
+			assert.ok(html.includes(label), `tab ${label}`);
+		for (const text of [
+			"Territory Map",
+			"Notice Board",
+			"Shipping Runway",
+			"Build seam",
+			"Knot / Defer",
+			"Refute oracle",
+		])
+			assert.ok(html.includes(text), text);
+		for (const token of [
+			"#f4f6f9",
+			"#ffffff",
+			"border-left:4px solid",
+			"min(560px,92vw)",
+			"52fr",
+			"48fr",
+			"max-width:1023px",
+		])
+			assert.ok(html.includes(token), `design token ${token}`);
 		for (const forbidden of ["Accept (A)", "Reject (R)", ">Accept<", ">Reject<", "Pending ("])
 			assert.ok(!html.includes(forbidden), `the board must not offer ${forbidden}`);
 		assert.ok(!/id="accept"|id="reject"/.test(html), "the old verdict controls are gone");
-		assert.ok(html.includes('data-act="knot"') || html.includes("Knot / Defer"), "knotting is offered");
 		assert.ok(html.includes("prefers-reduced-motion"), "the map animation respects reduced motion");
+		assert.ok(html.includes("Approve &amp; Queue Wave") && html.includes("Queue seam"), "pace and vault actions");
+		assert.ok(!html.includes("<table"), "the dot spreadsheet is gone");
 	});
 });
 
@@ -115,8 +151,139 @@ test("ui: the extracted <script> compiles cleanly", async () => {
 		const script = html.match(/<script>([\s\S]*?)<\/script>/);
 		assert.ok(script, "inline script is present");
 		assert.doesNotThrow(() => new Function(script[1]!), "inline script parses");
-		for (const fn of ["renderMap", "renderBoard", "renderRunway", "renderBlindSpots", "act"])
+		for (const fn of ["renderMap", "renderBoard", "renderRunway", "renderDrawer", "renderVault", "renderPace", "act"])
 			assert.ok(script[1]!.includes(`function ${fn}`), `${fn} is wired`);
+	});
+});
+
+/** A just-enough DOM: elements remember innerHTML/hidden/className so the page's render functions can run. */
+function runPage(script: string, base: string) {
+	const els = new Map<string, Record<string, any>>();
+	const el = (id: string) => {
+		let e = els.get(id);
+		if (!e) {
+			e = { id, innerHTML: "", textContent: "", className: "", hidden: false, style: {}, setAttribute() {} };
+			els.set(id, e);
+		}
+		return e;
+	};
+	const doc = {
+		getElementById: el,
+		querySelectorAll: () => [],
+		addEventListener() {},
+	};
+	const fetcher = (path: string, init?: RequestInit) => fetch(new URL(path, base), init);
+	new Function("document", "fetch", "setInterval", "prompt", script)(
+		doc,
+		fetcher,
+		() => 0,
+		() => null,
+	);
+	return el;
+}
+
+test("ui: the script runs against live endpoints and draws the Round Earth map, cards, vault memory and pace donut", async () => {
+	await withUi(async (base, _root, vaultDir) => {
+		mkdirSync(join(vaultDir, "jobfind", "product-elements"), { recursive: true });
+		writeFileSync(
+			join(vaultDir, "jobfind", "product-elements", "x.json"),
+			JSON.stringify({
+				id: "p",
+				project: "jobfind",
+				title: "Portal Editing, Roles & Act-As",
+				openRisks: [],
+				sessions: [],
+			}),
+		);
+		await fetch(`${base}api/decision/knot`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				project: "ttech",
+				subsystem: "portal-and-editor",
+				findingTitle: "hero photo stale",
+				rationale: "not the top blocker",
+				wakeTrigger: "src/portal/**",
+			}),
+		});
+		await fetch(`${base}api/decision/knot`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				project: "jobfind",
+				subsystem: "portal-editing",
+				findingTitle: "leaked from ttech",
+				rationale: "x",
+				wakeTrigger: "src/",
+			}),
+		});
+		const html = await (await fetch(base)).text();
+		const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+		const el = runPage(script, base);
+		await new Promise((r) => setTimeout(r, 400));
+		const map = el("map").innerHTML as string;
+		assert.ok(map.includes("Bedrock") && map.includes("Subterranean") && map.includes("Surface"), "concentric rings");
+		assert.ok(map.includes("Portal &amp; Editor") && map.includes("Core &amp; Platform"), "canonical areas only");
+		assert.ok(!map.includes("wave-ttech"), "no session sprawl on the map");
+		assert.equal((map.match(/data-act="petal"/g) ?? []).length, 4 * 7, "7 SFDIPOT petals on each of 4 areas");
+		for (const f of ["Str", "Fun", "Dat", "Int", "Pla", "Ope", "Tim"])
+			assert.ok(map.includes(`data-factor="${f}"`), f);
+		assert.ok(map.includes('class="leak'), "curved leak arcs");
+		assert.ok(map.includes('class="pulse"'), "the live scout pulses on its node");
+		assert.ok(map.includes('data-state="risk"') && map.includes('data-state="fog"'), "risk and fog petals");
+		const front = el("front").innerHTML as string;
+		assert.ok(
+			front.includes("SHIP-BLOCKER") && front.includes("Fix before ship") && front.includes("Inspect"),
+			"attention card",
+		);
+		assert.ok(front.includes("k-blocker"), "semantic left border class");
+		assert.ok(
+			!front.includes("It confuses visitors. It confuses visitors. It confuses visitors. It confuses visitors."),
+			"no wall of text",
+		);
+		assert.ok(!/\(\d{3}\)/.test(front), "no length suffix artefacts");
+		assert.ok((el("filters").innerHTML as string).includes("Ship-Blockers ("), "filter counts");
+		const vault = await json(await fetch(`${base}api/cockpit`));
+		assert.deepEqual(
+			vault.memory.deferrals.map((d: { project: string }) => d.project),
+			["ttech"],
+			"the knot that leaked into jobfind is dropped",
+		);
+	});
+});
+
+test("ui: /api/cockpit serves the ViewModel: every canonical area, folded risks, value-first wave without raw paths", async () => {
+	await withUi(async (base) => {
+		const cockpit = await json(await fetch(`${base}api/cockpit`));
+		assert.deepEqual(cockpit.projects, ["ttech", "harness", "house", "jobfind"]);
+		const ttech = cockpit.roundEarth.ttech;
+		assert.match(ttech.bedrock, /AWS/);
+		assert.deepEqual(ttech.nodes.map((n: { id: string }) => n.id).sort(), [
+			"core-and-platform",
+			"outreach-and-billing",
+			"portal-and-editor",
+			"public-sites-and-demos",
+		]);
+		const portal = ttech.nodes.find((n: { id: string }) => n.id === "portal-and-editor");
+		assert.ok(portal.riskCount >= 1, "vault risks and the finding land on Portal & Editor");
+		assert.equal(portal.activeScouts[0].worker, "vibe-1");
+		assert.ok(
+			ttech.nodes.find((n: { id: string }) => n.id === "public-sites-and-demos").wallCount >= 1,
+			"the obstacle is a wall",
+		);
+		assert.equal(cockpit.roundEarth.jobfind.nodes.length, 2);
+		const pace = cockpit.pace;
+		assert.equal(pace.donut.slices.length, 4);
+		for (const w of pace.wave) {
+			assert.ok(!/\/home\/|docs\/plans/.test(`${w.headline} ${w.valueLine}`), "no raw paths on the card surface");
+			assert.ok(w.valueLine.length <= 120);
+			assert.ok(w.details && "planRef" in w.details && "oracles" in w.details);
+		}
+		const state = await json(await fetch(`${base}api/state`));
+		const item = state.queue.find((q: { spec: string }) => q.spec.startsWith("wave-ttech"));
+		assert.equal(item.cockpitArea, "Portal & Editor");
+		assert.ok(item.findings[0].headline.length <= 90 && !/\(\d+\)/.test(item.findings[0].headline));
+		assert.ok(!item.findings[0].headline.startsWith("Explore ["));
 	});
 });
 

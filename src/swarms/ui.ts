@@ -6,6 +6,7 @@
  *  GET  /api/state                 runs, the review queue (core/review-queue.ts) + story/debrief/findings/evidenceMeta, decisions, trace tail
  *  GET  /api/vault                 living HTSM Vault notes (vault/<project>/product-elements/*.json) + coaching backlog
  *  GET  /api/territory-map         deterministic TerritoryGraph (core/territory-map.ts) from vault/ + queue-state.json + the runway
+ *  GET  /api/cockpit               presentation model (core/cockpit-viewmodel.ts): Round Earth nodes, vault memory, pace donut + wave cards
  *  GET  /api/pace                  today's pace plan + brief (core/budget-pace.ts over the billing config)
  *  GET  /evidence/<runId>/<agent>/<file>   safe static serving from runs/<runId>/evidence/<agent>/<file>
  *  POST /api/image-feedback        append {ts, runId, spec, agent, file, note} to runs/image-feedback.jsonl
@@ -21,6 +22,20 @@ import type { AddressInfo } from "node:net";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadBillingConfig } from "../adapters/fs/billing-config.ts";
+import {
+	bedrockLabel,
+	buildRoundEarthModel,
+	computeDisciplineMixDonut,
+	factorFromName,
+	foldToCanonicalArea,
+	inferFactor,
+	KNOWN_PROJECTS,
+	type PetalSignal,
+	type RoundEarthNode,
+	type ScoutSignal,
+	summarizeHeadline,
+	translatePaceValue,
+} from "../core/cockpit-viewmodel.ts";
 import { formatPaceBrief, type PacePlan, planPace } from "../core/budget-pace.ts";
 import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
 import { inferProjectFromText, type ProductElementNote } from "../core/htsm-vault.ts";
@@ -73,6 +88,8 @@ interface UiRunRow {
 /** One rst_finding tool call from a run's trace, kept uncut (each field capped at FINDING_LIMIT). */
 export interface Finding {
 	agent: string;
+	/** One-line card headline (<= 90 chars) shaped by core/cockpit-viewmodel.ts. */
+	headline: string;
 	problem: string;
 	example: string;
 	oracle: string;
@@ -102,6 +119,8 @@ export interface UiReviewItem extends ReviewItem {
 	evidenceMeta?: Record<string, EvidenceMeta>;
 	/** Set by readState(); folded with the same rules the Territory Map uses. */
 	area?: AreaRef;
+	/** Canonical Round Earth area title (core/cockpit-viewmodel.ts); absent when the item leaks from another project. */
+	cockpitArea?: string;
 }
 
 interface State {
@@ -166,6 +185,7 @@ function findingsOf(runsDir: string, runId: string): Finding[] {
 		const input = (row.input ?? {}) as Record<string, unknown>;
 		const finding: Finding = {
 			agent: str(row.agent),
+			headline: summarizeHeadline(str(input.problem)),
 			problem: str(input.problem).slice(0, FINDING_LIMIT),
 			example: str(input.example).slice(0, FINDING_LIMIT),
 			oracle: str(input.oracle).slice(0, FINDING_LIMIT),
@@ -229,6 +249,7 @@ function enrichItem(runsDir: string, item: ReviewItem): UiReviewItem {
 	if (Object.keys(evidenceMeta).length) enriched.evidenceMeta = evidenceMeta;
 	const project = (typeof story?.project === "string" && story.project) || inferProjectFromText(undefined, item.spec);
 	const name = (story?.subsystemTitle as string) || item.title || item.spec;
+	enriched.cockpitArea = foldToCanonicalArea(project, name) ?? undefined;
 	enriched.area = { project, id: canonicalSubsystemId(project, name), title: canonicalSubsystemTitle(project, name) };
 	return enriched;
 }
@@ -501,6 +522,145 @@ export async function readTerritoryMap(
 	});
 }
 
+export interface CockpitState {
+	projects: string[];
+	/** Round Earth nodes per project, every canonical area present. */
+	roundEarth: Record<string, { bedrock: string; nodes: RoundEarthNode[] }>;
+	memory: {
+		deferrals: { project: string; area: string; headline: string; rationale: string; wakeTrigger: string }[];
+		calibrations: { project: string; area: string; claim: string; correction: string }[];
+		seams: { tool: string; why: string; payoff?: string; tester: string }[];
+	};
+	pace: ReturnType<typeof readPaceView>;
+}
+
+/** The wave and donut as the Pace tab shows them: plain-English value first, paths folded into details. */
+function readPaceView(minExplore?: number) {
+	const { plan, brief } = readPace(minExplore);
+	const ringOf = (sphere?: string) =>
+		sphere === "subterranean" ? "Subterranean" : sphere === "platform" ? "Bedrock" : "Surface";
+	return {
+		brief,
+		bucket: plan.activeBucket
+			? {
+					label: plan.activeBucket.bucket.label,
+					allowanceEur: plan.activeBucket.bucket.allowanceEur,
+					spentEur: plan.activeBucket.bucket.spentEur,
+					remainingEur: plan.activeBucket.remainingEur,
+					daysLeft: plan.activeBucket.daysLeft,
+					targetDailyEur: plan.activeBucket.targetDailyEur,
+				}
+			: null,
+		dailyBudgetEur: plan.dailyBudgetEur,
+		plannedEur: plan.plannedEur,
+		donut: computeDisciplineMixDonut(plan),
+		wave: plan.picked.map((item) => ({
+			id: `${item.goalId}/${item.activity.id}`,
+			project: item.project,
+			kind: item.activity.kind,
+			ring: ringOf(item.activity.sphere),
+			count: item.count,
+			eur: item.totalEur,
+			...translatePaceValue(item),
+		})),
+	};
+}
+
+/** Findings and vault facts, shaped for the Round Earth map, Vault Memory and Pace tabs. */
+export async function readCockpit(
+	runsDir: string,
+	readRunway: RunwayReader = async () => [],
+	vaultDir = resolveVaultDir(runsDir),
+	nowMs = Date.now(),
+): Promise<CockpitState> {
+	const vault = readVault(runsDir, vaultDir);
+	const graph = await readTerritoryMap(runsDir, readRunway, vaultDir, nowMs);
+	const queue = readState(runsDir).queue;
+	const signals = new Map<string, PetalSignal[]>();
+	const push = (project: string, signal: PetalSignal) => {
+		const list = signals.get(project) ?? [];
+		list.push(signal);
+		signals.set(project, list);
+	};
+	for (const note of vault.notes) {
+		const project = note.project.toLowerCase();
+		const area = note.title || note.id;
+		const testing = note.story?.howIsTheTesting;
+		for (const name of testing?.sfdpotCovered ?? []) {
+			const factor = factorFromName(name);
+			if (factor) push(project, { area, factor, state: "clear" });
+		}
+		for (const risk of note.openRisks ?? []) {
+			if (risk.status !== "resolved")
+				push(project, { area, factor: inferFactor(risk.risk), state: "risk", label: risk.risk });
+		}
+		for (const obstacle of testing?.obstacles ?? [])
+			push(project, {
+				area,
+				factor: inferFactor(obstacle, "Ope"),
+				state: "wall",
+				label: summarizeHeadline(obstacle, 90),
+			});
+	}
+	for (const item of queue) {
+		if (item.state !== "pending" || !item.area) continue;
+		for (const finding of item.findings ?? [])
+			push(item.area.project, {
+				area: item.cockpitArea ?? item.spec,
+				factor: inferFactor(finding.problem),
+				state: "risk",
+				label: finding.problem,
+			});
+	}
+	const roundEarth: CockpitState["roundEarth"] = {};
+	for (const project of KNOWN_PROJECTS) {
+		const scouts: ScoutSignal[] = [];
+		for (const node of graph.projects.find((p) => p.name === project)?.nodes ?? [])
+			for (const scout of node.scouts) scouts.push({ area: node.id, scout });
+		roundEarth[project] = {
+			bedrock: bedrockLabel(project),
+			nodes: buildRoundEarthModel({ project, signals: signals.get(project) ?? [], scouts }),
+		};
+	}
+	const deferrals: CockpitState["memory"]["deferrals"] = [];
+	const calibrations: CockpitState["memory"]["calibrations"] = [];
+	for (const project of KNOWN_PROJECTS) {
+		for (const row of readJsonl<Record<string, unknown>>(join(vaultDir, project, "decisions.jsonl"))) {
+			const area = foldToCanonicalArea(project, str(row.subsystem) || str(row.findingTitle));
+			if (area)
+				deferrals.push({
+					project,
+					area,
+					headline: summarizeHeadline(str(row.findingTitle)),
+					rationale: summarizeHeadline(str(row.rationale), 140),
+					wakeTrigger: str(row.wakeTrigger),
+				});
+		}
+		for (const row of readJsonl<Record<string, unknown>>(join(vaultDir, project, "calibrations.jsonl"))) {
+			const area = foldToCanonicalArea(project, str(row.subsystem) || str(row.refutedClaim));
+			if (area)
+				calibrations.push({
+					project,
+					area,
+					claim: summarizeHeadline(str(row.refutedClaim)),
+					correction: summarizeHeadline(str(row.correction), 140),
+				});
+		}
+	}
+	const seams = vault.toolBacklog.map((t) => ({
+		tool: summarizeHeadline(t.tool, 70),
+		why: summarizeHeadline(t.why, 140),
+		...(t.payoff ? { payoff: summarizeHeadline(t.payoff, 100) } : {}),
+		tester: t.tester,
+	}));
+	return {
+		projects: [...KNOWN_PROJECTS],
+		roundEarth,
+		memory: { deferrals, calibrations, seams },
+		pace: readPaceView(),
+	};
+}
+
 export interface PaceState {
 	plan: PacePlan;
 	brief: string;
@@ -666,6 +826,8 @@ export async function handle(
 	if (req.method === "GET" && url.pathname === "/api/vault") return sendJson(res, 200, readVault(runsDir));
 	if (req.method === "GET" && url.pathname === "/api/territory-map")
 		return sendJson(res, 200, await readTerritoryMap(runsDir, options.readRunway));
+	if (req.method === "GET" && url.pathname === "/api/cockpit")
+		return sendJson(res, 200, await readCockpit(runsDir, options.readRunway));
 	if (req.method === "GET" && url.pathname === "/api/pace") {
 		const raw = url.searchParams.get("minExplore");
 		const minExplore = raw === null ? undefined : Number.parseFloat(raw);
@@ -694,441 +856,430 @@ export async function startUi(runsDir: string, port = 4710, options: UiOptions =
 }
 
 const PAGE = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Command Center</title>
+<html lang="en"><head><meta charset="utf-8"><title>rst-swarm cockpit</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#fbfaf7;--panel:#ffffff;--panel2:#f1efe9;--line:#c9c4b8;--fg:#1a1a1a;--dim:#514d45;--ok:#14532d;--bad:#991b1b;--amber:#8a4b00;--knot:#4b5563;--acc:#1d4ed8;--fog:#e7e4dc}
+:root{--bg:#f4f6f9;--card:#ffffff;--line:#e2e8f0;--ink:#0f172a;--dim:#475569;--risk:#dc2626;--risk-t:#fef2f2;--wall:#d97706;--wall-t:#fffbeb;--spec:#4f46e5;--spec-t:#eef2ff;--ok:#059669;--ok-t:#ecfdf5;--polish:#e11d48;--polish-t:#fff1f2;--fog:#cbd5e1;--fog-t:#f8fafc}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden}
-body{background:var(--bg);color:var(--fg);font:13px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 ui-sans-serif,system-ui,sans-serif}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
-button.on{border-color:var(--acc);color:var(--acc)}
-button.ok{border-color:var(--ok);color:var(--ok)}
-button.bad{border-color:var(--bad);color:var(--bad)}
-#app{height:100%;display:grid;grid-template-rows:auto 1fr}
-header{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-header h1{font-size:14px;margin:0;letter-spacing:.3px}
+button{font:inherit;color:var(--ink);background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:5px 11px;cursor:pointer}
+button:hover{background:#f1f5f9}
+button:focus-visible{outline:2px solid var(--spec);outline-offset:2px}
+button.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+button.primary:hover{background:#1e293b}
+button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+#app{height:100%;display:grid;grid-template-rows:52px minmax(0,1fr)}
+header{display:flex;align-items:center;gap:12px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line);min-width:0}
+header h1{font-size:14px;margin:0 8px 0 0;letter-spacing:.3px;white-space:nowrap}
+header nav{display:flex;gap:4px}
+header nav button{border:0;background:transparent;border-radius:6px;padding:7px 12px;color:var(--dim);font-weight:600}
+header nav button.on{background:var(--spec-t);color:var(--spec)}
 header .grow{flex:1}
-#msg{color:var(--dim)}
-main{min-height:0;overflow:hidden;display:grid}
-main[data-tab=review]{grid-template-columns:minmax(320px,1.1fr) minmax(360px,1.6fr) 280px}
-#runway{display:flex;gap:10px;align-items:center;padding:6px 14px;border-bottom:2px solid var(--ok);background:var(--panel2)}
+#pulse{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--fog-t);border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+#pulse.live{background:var(--spec-t);border-color:#c7d2fe;color:var(--spec)}
+#pulse i{width:8px;height:8px;border-radius:50%;background:var(--fog)}
+#pulse.live i{background:var(--spec);animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
+#msg{color:var(--dim);max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{min-height:0;min-width:0;overflow:hidden}
+.tab[hidden]{display:none}
+.tab{height:100%;min-width:0}
+.split{display:grid;grid-template-columns:minmax(0,52fr) minmax(0,48fr);gap:20px;padding:20px;height:100%;min-height:0}
+.pane{min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto}
+.page{height:100%;overflow-x:hidden;overflow-y:auto;padding:20px}
+.page>*{max-width:1100px;margin-left:auto;margin-right:auto}
+@media (max-width:1023px){.split{grid-template-columns:minmax(0,1fr);overflow-y:auto;align-content:start}.pane{overflow:visible}}
+h2{font-size:15px;margin:0 0 10px}
+h3{font-size:13px;margin:0}
+.muted{color:var(--dim)}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.pills button{border-radius:999px;padding:4px 12px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;color:var(--dim);font-size:12px;margin-bottom:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:1px solid var(--fog)}
+#mapwrap{position:relative;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px}
+#map{width:100%;height:auto;display:block}
+#map text{font-family:inherit;fill:var(--ink)}
+#map .sub{fill:var(--dim);font-size:10px}
+#map [data-act]{cursor:pointer}
+#map .leak{fill:none;stroke:#94a3b8;stroke-width:1.5;stroke-dasharray:4 3}
+#map .leak.hot{stroke:var(--risk)}
+#map .pulse{fill:none;stroke:var(--spec);stroke-width:2;transform-box:fill-box;transform-origin:center;animation:pulse 1.8s ease-out infinite}
+@keyframes pulse{from{transform:scale(1);opacity:.9}to{transform:scale(1.7);opacity:0}}
+#pop{position:absolute;z-index:3;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(15,23,42,.15);padding:8px 10px;max-width:240px;transform:translate(-50%,10px)}
+#pop[hidden]{display:none}
+#pop div{margin-bottom:6px}
+#runway{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px;padding:8px 12px;background:var(--ok-t);border:1px solid #a7f3d0;border-radius:8px}
 #runway[hidden]{display:none}
 #runway .t{font-weight:700;color:var(--ok)}
-#runway .tk{display:flex;gap:6px;align-items:center;font:12px/1.4 ui-monospace,monospace}
-#runway .ship{background:var(--ok);border-color:var(--ok);color:#fff}
-#mapbox{min-height:0;overflow:auto;padding:10px}
-#map{display:block;width:100%;height:auto}
-#map text{font:12px ui-sans-serif,system-ui,sans-serif;fill:var(--fg)}
-#map .sub{fill:var(--dim);font-size:11px}
-#map .node{cursor:pointer}
-#map .node.sel .box{stroke:var(--acc);stroke-width:3}
-#map .fog-untouched{fill:#fbfaf7;stroke:var(--dim);stroke-dasharray:5 4}
-#map .fog-skimmed{fill:var(--fog);stroke:var(--dim)}
-#map .fog-deep{fill:#cbd5c0;stroke:var(--fg)}
-#map .fog-blocked{fill:url(#hatch);stroke:var(--bad);stroke-dasharray:2 3}
-#map .beacon-realization{fill:var(--bad)}
-#map .beacon-intention{fill:var(--amber)}
-#map .beacon-discipline{fill:#92400e}
-#map .beacon-knot{fill:var(--knot)}
-#map .beacon-calibration{fill:var(--acc)}
-#map .scout{fill:var(--acc)}
-@media (prefers-reduced-motion:no-preference){#map .scout{animation:pulse 2.4s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}}
-#front{padding:0 12px}
-.headline{border-bottom:1px solid var(--line);padding:10px 0}
-.headline h3{font-size:15px;margin:0 0 4px;line-height:1.25}
-.headline .frame{text-transform:uppercase;letter-spacing:.5px;font-size:10px;padding:0 6px;border-radius:9px;border:1px solid var(--line);margin-right:6px}
-.headline .frame.realization{color:var(--bad);border-color:var(--bad)}
-.headline .frame.intention{color:var(--amber);border-color:var(--amber)}
-.headline .frame.discipline{color:#92400e;border-color:#92400e}
-.headline .frame.testability{color:var(--knot);border-color:var(--knot)}
-.headline .ctl{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-#blind{padding:0 12px 12px}
-#blind .bs{border-bottom:1px solid var(--line);padding:8px 0}
-.pane{min-height:0;overflow:auto;border-right:1px solid var(--line)}
-.pane:last-child{border-right:0}
-.panehd{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:8px;background:var(--panel);border-bottom:1px solid var(--line)}
-.panehd .grow{flex:1}
-.badge{border:1px solid var(--line);border-radius:10px;padding:0 6px;font-size:10px;color:var(--dim)}
-.badge.ok{color:var(--ok);border-color:var(--ok)}
-.badge.bad{color:var(--bad);border-color:var(--bad)}
-label{display:block;color:var(--dim);font-size:11px;margin-bottom:3px}
-textarea{width:100%;min-height:56px;resize:vertical;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px;font:12px/1.4 ui-monospace,monospace}
-.row{display:flex;gap:6px}
-.row .grow{flex:1}
-main[data-tab=vault],main[data-tab=pace]{grid-template-columns:1fr}
-#vaulttab,#pacetab{display:none;min-height:0;overflow:hidden;grid-template-rows:auto minmax(0,1fr)}
-#vaultbody,#pacebody{min-height:0;overflow:auto;padding:10px 14px}
-#storyview{display:none;overflow:auto;padding:10px 12px;min-height:0;border-top:2px solid var(--line)}
-#storyview h3{font-size:12px;margin:16px 0 6px;color:var(--acc);text-transform:none}
-#storyview h4{font-size:12px;margin:8px 0 4px;color:var(--fg)}
-#storyview ul{margin:4px 0 4px 18px;padding:0}
-#storyview li{margin:1px 0}
-.pill{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:0 7px;margin:0 4px 4px 0;font-size:11px;color:var(--dim)}
-.pill.ok{color:var(--ok);border-color:var(--ok)}
-.pill.bad{color:var(--bad);border-color:var(--bad)}
-.pill.acc{color:var(--acc);border-color:var(--acc)}
-.pill.dark{color:var(--dim);border-style:dashed}
-.card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);margin:8px 0}
-.muted{color:var(--dim);font-size:11px}
-.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
-.thumb{width:160px;border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer;background:var(--panel2)}
-.thumb img{display:block;width:100%;height:90px;object-fit:cover;background:#080a0d}
-.thumb .cap{font-size:10px;color:var(--dim);padding:3px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.thumb .warn{color:var(--bad);padding:0 5px 4px}
-.finding{border-left:3px solid var(--bad);padding:4px 8px;margin:8px 0;background:var(--panel)}
-.finding .k{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.4px}
-#vaultbody h3,#pacebody h3{font-size:12px;margin:14px 0 6px;color:var(--acc)}
-table{border-collapse:collapse;width:100%;font-size:12px}
-th,td{border:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
-th{background:var(--panel2);color:var(--dim);font-weight:600}
-tr.note{cursor:pointer}
-tr.note.sel td{background:var(--panel2);box-shadow:inset 3px 0 0 var(--acc)}
-td.hit{color:var(--ok);text-align:center}
-td.dark{color:var(--dim);text-align:center}
-.vcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
-.vcard{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);min-height:56px}
-.vcard h4{margin:0 0 4px;font-size:12px;color:var(--acc)}
-pre.brief{white-space:pre-wrap;font:11px/1.5 ui-monospace,monospace;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
-</style></head>
-<body><div id="app">
-<header><h1>Notice Board</h1>
-<button id="tab-review" class="on">Notice Board</button><button id="tab-vault">HTSM Vault</button><button id="tab-pace">Pace & Wave</button>
-<span class="grow"></span><span id="pulse" class="dim"></span><span id="msg"></span></header>
-<section id="runway" aria-label="Shipping Runway" hidden></section>
-<main id="main" data-tab="review">
-<section id="territory" class="pane">
-<div class="panehd"><span>Territory Map</span><span class="grow"></span><button id="map-all" class="on">All ground</button><span id="mapcount" class="dim"></span></div>
-<div id="mapbox"><svg id="map" role="img" aria-label="Territory map: projects, subsystems, fog of war and live scouts"></svg></div>
-</section>
-<section id="board" class="pane">
-<div class="panehd"><span id="boardhd">Front page</span><span class="grow"></span><span id="boardcount" class="dim"></span></div>
+#runway .tk{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font:12px/1.4 ui-monospace,monospace;min-width:0;overflow-wrap:anywhere}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;align-items:center}
+.filters button{border-radius:999px;padding:4px 12px}
+.chip{display:inline-flex;align-items:center;gap:4px;background:var(--fog-t);border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;color:var(--dim);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--fog);border-radius:8px;box-shadow:0 1px 2px rgba(15,23,42,.05);padding:10px 12px;margin-bottom:10px;min-width:0}
+.card.k-blocker{border-left-color:var(--risk)}
+.card.k-wall{border-left-color:var(--wall)}
+.card.k-spec{border-left-color:var(--spec)}
+.card.k-runway,.card.k-build{border-left-color:var(--ok)}
+.card.k-explore{border-left-color:var(--spec)}
+.card.k-audit{border-left-color:var(--wall)}
+.card.k-polish{border-left-color:var(--polish)}
+.l1{display:flex;gap:8px;align-items:baseline;min-width:0}
+.l1 h3{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.l2{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;max-height:26px;overflow:hidden}
+.l3{display:flex;gap:8px;align-items:center}
+.badge{display:inline-block;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;letter-spacing:.4px;white-space:nowrap}
+.badge.blocker{background:var(--risk-t);color:var(--risk)}
+.badge.wall{background:var(--wall-t);color:#92400e}
+.badge.spec,.badge.explore{background:var(--spec-t);color:var(--spec)}
+.badge.runway,.badge.build{background:var(--ok-t);color:var(--ok)}
+.badge.audit{background:var(--wall-t);color:#92400e}
+.badge.polish{background:var(--polish-t);color:var(--polish)}
+.badge.plain{background:var(--fog-t);color:var(--dim);border:1px solid var(--line)}
+.empty{padding:14px;border:1px dashed var(--fog);border-radius:8px;color:var(--dim);background:var(--fog-t)}
+.sect{margin-bottom:22px}
+.sect h2 small{font-weight:400;color:var(--dim);margin-left:6px}
+.wake{display:inline-block;margin-top:4px;background:var(--wall-t);border:1px solid #fde68a;border-radius:4px;padding:1px 7px;font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+.strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:20px}
+@media (max-width:1023px){.strip{grid-template-columns:minmax(0,1fr)}}
+.panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 1px 2px rgba(15,23,42,.05);min-width:0}
+.bar{position:relative;height:14px;background:#e2e8f0;border-radius:7px;overflow:hidden;margin:10px 0 6px}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--spec)}
+.bar b{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,#a5b4fc,#a5b4fc 4px,#c7d2fe 4px,#c7d2fe 8px)}
+.mix{display:flex;gap:16px;align-items:center}
+.mix ul{list-style:none;margin:0;padding:0;flex:1;min-width:0}
+.mix li{display:flex;gap:8px;align-items:center;padding:2px 0}
+.mix li i{width:10px;height:10px;border-radius:50%}
+.mix li span.n{flex:1}
+.num{font-variant-numeric:tabular-nums}
+.wavehd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.top .cost{margin-left:auto;font-weight:700}
+.value{font-size:14px;font-weight:600;margin:6px 0}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+details summary{cursor:pointer;color:var(--dim);list-style:none}
+details summary::-webkit-details-marker{display:none}
+details[open] summary{margin-bottom:6px}
+.det{color:var(--dim);overflow-wrap:anywhere;margin-top:4px}
+#backdrop{position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:10}
+#backdrop[hidden]{display:none}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,92vw);background:#fff;z-index:11;box-shadow:-8px 0 24px rgba(15,23,42,.18);transform:translateX(105%);visibility:hidden;transition:transform .2s ease,visibility .2s;overflow-y:auto;padding:18px}
+#drawer.open{transform:none;visibility:visible}
+#drawer h2{margin-right:60px}
+#drawer .x{position:absolute;top:12px;right:14px}
+#drawer .kv{margin:10px 0;overflow-wrap:anywhere}
+#drawer .kv b{display:block;color:var(--dim);font-size:11px;letter-spacing:.4px;text-transform:uppercase}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px}
+.thumb{width:120px;border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer;background:#fff}
+.thumb img{width:100%;height:80px;object-fit:cover;display:block}
+.thumb .cap{font-size:11px;padding:2px 4px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#lightbox{position:fixed;inset:0;z-index:20;background:rgba(15,23,42,.8);display:grid;place-items:center;padding:20px}
+#lightbox[hidden]{display:none}
+#lightbox .box{background:#fff;border-radius:10px;padding:12px;max-width:min(900px,94vw);max-height:94vh;overflow:auto}
+#lightbox img{max-width:100%;max-height:60vh;display:block;margin:0 auto 8px}
+#lightbox textarea{width:100%;min-height:54px;font:inherit}
+</style></head><body>
+<div id="app">
+<header>
+<h1>rst-swarm</h1>
+<nav>
+<button id="tab-review" class="on" data-act="tab" data-tab="review">Territory &amp; Attention</button>
+<button id="tab-vault" data-act="tab" data-tab="vault">Vault Memory</button>
+<button id="tab-pace" data-act="tab" data-tab="pace">Pace &amp; Wave</button>
+</nav>
+<span class="grow"></span>
+<span id="msg"></span>
+<span id="pulse"><i></i><span id="pulsetxt">Idle</span></span>
+<button id="refresh" data-act="refresh">Refresh</button>
+</header>
+<main id="main">
+<section id="review" class="tab">
+<div class="split">
+<div class="pane" id="mapPane">
+<h2>Territory Map</h2>
+<div id="projects" class="pills"></div>
+<div class="legend"><span><i style="background:#f1f5f9"></i>Fog</span><span><i style="background:var(--wall-t);border-color:var(--wall)"></i>Wall</span><span><i style="background:var(--risk);border-color:var(--risk)"></i>Risk</span><span><i style="background:var(--ok);border-color:var(--ok)"></i>Clear</span><span><i style="background:#fff;border-color:var(--spec)"></i>Scout</span></div>
+<div id="mapwrap"><svg id="map" viewBox="0 0 640 520" role="img" aria-label="Round Earth territory map"></svg><div id="pop" hidden></div></div>
+<div id="runway" hidden></div>
+</div>
+<div class="pane" id="boardPane">
+<h2>Notice Board</h2>
+<div id="filters" class="filters"></div>
 <div id="front"></div>
-<div id="storyview"></div>
+</div>
+</div>
 </section>
-<section id="obstacles" class="pane">
-<div class="panehd"><span>Testing Obstacles &amp; Blind Spots</span></div>
-<div id="blind"></div>
-</section>
-<section id="vaulttab"><div class="panehd"><span>HTSM Vault</span><span class="grow"></span><span id="vaultcount" class="dim"></span></div><div id="vaultbody"></div></section>
-<section id="pacetab"><div class="panehd"><span>Pace & Wave</span><span class="grow"></span><button id="pace-refresh">Refresh</button></div><div id="pacebody"></div></section>
-</main></div>
+<section id="vault" class="tab" hidden><div class="page" id="vaultbody"></div></section>
+<section id="pace" class="tab" hidden><div class="page" id="pacebody"></div></section>
+</main>
+</div>
+<div id="backdrop" hidden data-act="close-drawer"></div>
+<aside id="drawer" role="dialog" aria-label="Finding detail" aria-hidden="true"></aside>
+<div id="lightbox" hidden></div>
 <script>
 var state={queue:[],runs:[],decisions:[],trace:{events:[]}};
 var territory={projects:[],scouts:[]};
-var vault={projects:[],notes:[],coachingCount:0,toolBacklog:[],recentObstacles:[]};
-var pace={plan:null,brief:""};
-var SFDPOT=["Structure","Function","Data","Interfaces","Platform","Operations","Time"];
-var FRAMES=["Realization","Discipline","Intention","Testability"];
-var tab="review",focus=null,open=null,knotted={},vaultProj="all",vaultSel=null;
+var cockpit={projects:["ttech","harness","house","jobfind"],roundEarth:{},memory:{deferrals:[],calibrations:[],seams:[]},pace:null};
+var FACTORS=["Str","Fun","Dat","Int","Pla","Ope","Tim"];
+var FACTOR_NAMES={Str:"Structure",Fun:"Function",Dat:"Data",Int:"Interfaces",Pla:"Platform",Ope:"Operations",Tim:"Time"};
+var KINDS={blocker:"SHIP-BLOCKER",wall:"TESTABILITY WALL",spec:"SPEC QUESTION",runway:"RUNWAY"};
+var PRIMARY={blocker:"Fix before ship",wall:"Build seam",spec:"Spec conference"};
+var tab="review",project="ttech",filter="all",areaFilter=null,drawerKey=null,knotted={},vaultProj="all",popKey=null,lastCards=[];
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function msg(t){document.getElementById("msg").textContent=t}
-function refresh(){return fetch("/api/state").then(function(r){return r.json()}).then(function(s){state=s;render()}).catch(function(e){msg("offline: "+e.message)})}
-function fetchMap(){return fetch("/api/territory-map").then(function(r){return r.json()}).then(function(g){territory=g;renderMap();renderRunway();renderPulse()}).catch(function(e){msg("map offline: "+e.message)})}
-
-function render(){renderTabs();renderBoard();renderBlindSpots();
+function queryAll(sel){var out=[];document.querySelectorAll(sel).forEach(function(el){out.push(el)});return out}
+function money(v){return "€"+Number(v||0).toFixed(2)}
+function cap1(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1)}
+function clip(t,n){t=String(t||"");if(t.length<=n)return t;var c=t.slice(0,n-1);var i=c.lastIndexOf(" ");if(i>n*0.4)c=c.slice(0,i);return c.replace(/[ ,;:.-]+$/,"")+"…"}
+function slug(text){return String(text||"").toLowerCase().replace(/&/g,"and").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"")||"general"}
+function getJson(path){return fetch(path).then(function(r){return r.json()})}
+function post(path,body){
+return fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j})})}
+function refresh(){return getJson("/api/state").then(function(s){state=s;renderBoard()}).catch(function(e){msg("offline: "+e.message)})}
+function fetchMap(){return getJson("/api/territory-map").then(function(g){territory=g;renderRunway();renderPulse()}).catch(function(e){msg("map offline: "+e.message)})}
+function fetchCockpit(){return getJson("/api/cockpit").then(function(c){cockpit=c;renderAll()}).catch(function(e){msg("cockpit offline: "+e.message)})}
+function renderAll(){renderTabs();renderProjects();renderMap();renderBoard();renderRunway();
 if(tab==="vault")renderVault();if(tab==="pace")renderPace()}
-function setDisp(id,on){var el=document.getElementById(id);if(!el)return;
-if(!on){el.style.display="none";return}
-el.style.display=(id==="vaulttab"||id==="pacetab")?"grid":""}
-function renderTabs(){document.getElementById("main").dataset.tab=tab;
-document.getElementById("tab-review").className=tab==="review"?"on":"";
-document.getElementById("tab-vault").className=tab==="vault"?"on":"";
-document.getElementById("tab-pace").className=tab==="pace"?"on":"";
-setDisp("territory",tab==="review");setDisp("board",tab==="review");setDisp("obstacles",tab==="review");
-setDisp("vaulttab",tab==="vault");setDisp("pacetab",tab==="pace")}
-function onNode(d){focus=focus===d?null:d;renderMap();renderBoard();renderBlindSpots()}
+function renderTabs(){
+["review","vault","pace"].forEach(function(t){
+document.getElementById("tab-"+t).className=tab===t?"on":"";
+document.getElementById(t).hidden=tab!==t})}
+function renderPulse(){var live=(territory.scouts||[]).length;var el=document.getElementById("pulse");
+el.className=live?"live":"";document.getElementById("pulsetxt").textContent=live?live+" scouts active":"Idle"}
+function projectData(){return cockpit.roundEarth[project]||{bedrock:"",nodes:[]}}
+function nodeByTitle(t){var ns=projectData().nodes;for(var i=0;i<ns.length;i++)if(ns[i].title===t)return ns[i];return null}
+function renderProjects(){
+document.getElementById("projects").innerHTML=(cockpit.projects||[]).map(function(p){
+return '<button class="'+(p===project?"on":"")+'" data-act="project" data-project="'+esc(p)+'">'+esc(p==="ttech"?"TTech":cap1(p))+'</button>'}).join("")}
 function renderRunway(){
-var el=document.getElementById("runway");
-var runway=[];
+var el=document.getElementById("runway");var runway=[];
 (territory.projects||[]).forEach(function(p){(p.runway||[]).forEach(function(t){runway.push(t)})});
 if(!runway.length){el.hidden=true;el.innerHTML="";return}
 el.hidden=false;
 el.innerHTML='<span class="t">Shipping Runway</span>'+runway.map(function(t){
-return '<span class="tk">'+esc(t.branch)+' @ '+esc(t.sha||"?")+' <span class="pill">'+esc(t.state)+'</span>'+
-'<button class="ship" data-ship="'+esc(t.id)+'">Ship '+esc(t.branch)+' @ '+esc(t.sha||"?")+' &rarr;</button></span>'}).join("");
-queryAll("[data-ship]").forEach(function(b){b.onclick=function(){decide("accepted")}})}
-function renderPulse(){var el=document.getElementById("pulse");
-var live=(territory.scouts||[]);
-el.textContent=live.length?live.length+" scout(s) in the field":""}
-function ntick(ms){var m=Math.round(ms/1000);return m<60?m+"s":Math.round(m/60)+"m"}
+return '<span class="tk">'+esc(t.id)+' · '+esc(t.state)+' · '+esc(t.branch)+'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button></span>'}).join("")}
+function petalFill(s){return s==="risk"?"#dc2626":s==="clear"?"#059669":s==="wall"?"#fffbeb":"#f1f5f9"}
+function petalStroke(s){return s==="risk"?"#991b1b":s==="clear"?"#047857":s==="wall"?"#d97706":"#cbd5e1"}
+function nodePositions(nodes){
+var pos={};
+["subterranean","surface"].forEach(function(ring){
+var list=nodes.filter(function(n){return n.ring===ring});
+var rx=ring==="surface"?235:140,ry=ring==="surface"?185:105,start=ring==="surface"?-150:-60;
+list.forEach(function(n,i){var a=(start+i*360/list.length)*Math.PI/180;
+pos[n.id]={x:320+rx*Math.cos(a),y:260+ry*Math.sin(a)}})});
+return pos}
 function renderMap(){
 var svg=document.getElementById("map");if(!svg)return;
-var projects=territory.projects||[];
-var rows=0,parts=[];
-projects.forEach(function(p){rows+=Math.max(1,(p.nodes||[]).length)});
-var H=Math.max(220,60+rows*92);
-svg.setAttribute("viewBox","0 0 360 "+H);
-parts.push('<defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'+
-'<rect width="8" height="8" fill="#fef2f2"/><line x1="0" y1="0" x2="0" y2="8" stroke="#fecaca" stroke-width="2"/></pattern></defs>');
-var y=10;
-projects.forEach(function(p){
-parts.push('<text x="0" y="'+(y+12)+'" font-weight="700">'+esc(p.name)+'</text>');
-if(p.kind==="runway")parts.push('<text class="sub" x="80" y="'+(y+12)+'">verified branches on the runway edge</text>');
-y+=20;
-(p.nodes||[]).forEach(function(n){
-var key=p.name+"/"+n.id;
-var label=n.title.length>28?n.title.slice(0,27)+"…":n.title;
-parts.push('<g class="node'+(focus===key?" sel":"")+'" data-node="'+esc(key)+'" data-project="'+esc(p.name)+'" data-subsystem="'+esc(n.id)+'">'+
-'<rect class="box fog-'+esc(n.depth)+'" x="10" y="'+y+'" width="250" height="46" rx="8"></rect>'+
-(n.depth==="blocked"?'<rect x="10" y="'+y+'" width="5" height="46" rx="2" fill="#991b1b"></rect>':"")+
-'<text x="22" y="'+(y+19)+'">'+esc(label)+'</text>'+
-'<text class="sub" x="22" y="'+(y+37)+'">'+esc(n.depth)+(n.scouts.length?" · "+n.scouts.length+" scouting":"")+'</text>');
-(n.beacons||[]).forEach(function(b,i){
-parts.push('<circle class="beacon-'+esc(b.kind)+'" cx="'+(272+i*16)+'" cy="'+(y+23)+'" r="6"><title>'+esc(b.kind+": "+b.label)+'</title></circle>')});
-(n.scouts||[]).forEach(function(s,i){
-parts.push('<circle class="scout" cx="'+(286+i*16)+'" cy="'+(y+23)+'" r="4"><title>'+esc(s.worker+" · "+ntick(s.elapsedMs))+'</title></circle>')});
-parts.push('</g>');
-y+=60});
-y+=6});
-if(!projects.length)parts.push('<text x="0" y="30" class="sub">No territory mapped yet — run the RST gardener after an explore session.</text>');
-svg.innerHTML=parts.join("");
-queryAll("[data-node]").forEach(function(g){g.onclick=function(){onNode(g.getAttribute("data-node"))}})}
-
-function srcOf(it,im){var x=it.images[im];return x?"/evidence/"+encodeURIComponent(it.runId)+"/"+encodeURIComponent(x.agent)+"/"+encodeURIComponent(x.file):""}
-function queryAll(sel){var out=[];document.querySelectorAll(sel).forEach(function(el){out.push(el)});return out}
-function slug(text){return String(text||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,48)||"general"}
-/** Which project/subsystem a run belongs to, folded the way the map folds it. */
-/** A headline lands on the node a reader would click: the server owns the folding rules. */
-function areaOf(it){var a=it.area||{project:"general",id:"general",title:"General"};
-return {project:a.project,subsystem:a.id,key:a.project+"/"+a.id,title:a.title}}
-/** The frame tag a finding carries, from its oracle or the story's dark lenses. */
-function frameOf(f){for(var i=0;i<FRAMES.length;i++){
-if(String(f.oracle||"").toLowerCase().indexOf(FRAMES[i].toLowerCase())>=0)return FRAMES[i]}
-return "Realization"}
-/** Bad news first: open risks, then findings, then the shipped ground. */
-function headlines(){
+var data=projectData(),nodes=data.nodes||[],pos=nodePositions(nodes),p=[];
+p.push('<defs><marker id="arr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8"></path></marker></defs>');
+p.push('<ellipse cx="320" cy="260" rx="250" ry="200" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="2 4"></ellipse>');
+p.push('<text class="sub" x="320" y="38" text-anchor="middle">Surface — where people live</text>');
+p.push('<ellipse cx="320" cy="260" rx="150" ry="115" fill="#eef2ff" stroke="#c7d2fe" stroke-dasharray="2 4"></ellipse>');
+p.push('<text class="sub" x="320" y="157" text-anchor="middle">Subterranean — submarines</text>');
+p.push('<circle cx="320" cy="260" r="62" fill="#e2e8f0" stroke="#94a3b8"></circle>');
+p.push('<text x="320" y="252" text-anchor="middle" font-size="11" font-weight="700">Bedrock</text>');
+var bl=String(data.bedrock||"").split(" · ");
+bl.forEach(function(w,i){p.push('<text class="sub" x="320" y="'+(266+i*11)+'" text-anchor="middle">'+esc(w)+'</text>')});
+nodes.forEach(function(n){(n.connectsTo||[]).forEach(function(id){
+var a=pos[n.id],b=pos[id];if(!a||!b)return;
+var mx=(a.x+b.x)/2,my=(a.y+b.y)/2,cx=mx+(320-mx)*0.45,cy=my+(260-my)*0.45;
+var hot=n.riskCount>0||n.wallCount>0;
+p.push('<path class="leak'+(hot?" hot":"")+'" d="M'+a.x.toFixed(1)+','+a.y.toFixed(1)+' Q'+cx.toFixed(1)+','+cy.toFixed(1)+' '+b.x.toFixed(1)+','+b.y.toFixed(1)+'" marker-end="url(#arr)"><title>'+esc(n.title+" feeds "+id)+'</title></path>')})});
+nodes.forEach(function(n){
+var q=pos[n.id];if(!q)return;
+var sel=areaFilter===n.title;
+var stroke=n.riskCount?"#dc2626":n.wallCount?"#d97706":"#64748b";
+var scouting=(n.activeScouts||[]).length>0;
+p.push('<g data-node="'+esc(n.id)+'">');
+if(scouting)p.push('<circle class="pulse" cx="'+q.x.toFixed(1)+'" cy="'+q.y.toFixed(1)+'" r="30"></circle>');
+FACTORS.forEach(function(f,i){
+var a=(-90+i*360/7)*Math.PI/180,px=q.x+36*Math.cos(a),py=q.y+36*Math.sin(a),st=(n.petals||{})[f]||"fog";
+p.push('<g data-act="petal" data-node="'+esc(n.id)+'" data-factor="'+f+'" data-state="'+st+'"><circle cx="'+px.toFixed(1)+'" cy="'+py.toFixed(1)+'" r="8" fill="'+petalFill(st)+'" stroke="'+petalStroke(st)+'" stroke-width="1.5"'+(st==="fog"||st==="wall"?' stroke-dasharray="3 2"':"")+'></circle><text x="'+px.toFixed(1)+'" y="'+(py+2.5).toFixed(1)+'" text-anchor="middle" font-size="7" font-weight="700" style="fill:'+(st==="risk"||st==="clear"?"#fff":"#475569")+'">'+f+'</text><title>'+esc(n.title+" · "+FACTOR_NAMES[f]+": "+st)+'</title></g>')});
+p.push('<g data-act="node" data-node="'+esc(n.id)+'"><circle cx="'+q.x.toFixed(1)+'" cy="'+q.y.toFixed(1)+'" r="22" fill="#fff" stroke="'+(sel?"#4f46e5":stroke)+'" stroke-width="'+(sel?4:2)+'"></circle>');
+if(n.riskCount||n.wallCount)p.push('<text x="'+q.x.toFixed(1)+'" y="'+(q.y+4).toFixed(1)+'" text-anchor="middle" font-size="12" font-weight="700" style="fill:'+(n.riskCount?"#dc2626":"#92400e")+'">'+(n.riskCount||n.wallCount)+'</text>');
+p.push('<text x="'+q.x.toFixed(1)+'" y="'+(q.y+56).toFixed(1)+'" text-anchor="middle" font-size="12" font-weight="'+(sel?"800":"600")+'">'+esc(clip(n.title,24))+'</text></g></g>')});
+if(!nodes.length)p.push('<text class="sub" x="320" y="30" text-anchor="middle">No areas modelled for this project.</text>');
+svg.innerHTML=p.join("");
+renderPop()}
+function renderPop(){
+var el=document.getElementById("pop");
+if(!popKey){el.hidden=true;return}
+var parts=popKey.split("|"),n=null;
+projectData().nodes.forEach(function(x){if(x.id===parts[0])n=x});
+var pos=n?nodePositions(projectData().nodes)[n.id]:null;
+if(!n||!pos){el.hidden=true;return}
+el.hidden=false;el.style.left=(pos.x/640*100)+"%";el.style.top=(pos.y/520*100)+"%";
+el.innerHTML='<div>Unexplored fog: <b>'+esc(n.title+" · "+FACTOR_NAMES[parts[1]])+'</b></div><button data-act="scout" data-node="'+esc(n.id)+'" data-factor="'+esc(parts[1])+'">Send scout &rarr;</button> <button data-act="pop-close">Dismiss</button>'}
+function oracleKind(o){var t=String(o||"").toLowerCase();if(t.indexOf("intention")>=0||t.indexOf("spec")>=0)return "spec";if(t.indexOf("testab")>=0)return "wall";return "blocker"}
+function buildCards(){
 var out=[];
 state.queue.forEach(function(it){
-var area=areaOf(it);
-if(it.state==="pending")(it.findings||[]).forEach(function(f){out.push({it:it,area:area,frame:frameOf(f),title:f.problem,
-problem:f.problem,example:f.example,oracle:f.oracle,weight:1})});
-((it.story&&it.story.story&&it.story.story.howIsTheProduct&&it.story.story.howIsTheProduct.openRisks)||[]).forEach(function(r){
-out.push({it:it,area:area,frame:"Realization",title:r,problem:r,example:"",oracle:"",weight:2})})});
-out=out.filter(function(h){return !knotted[h.it.id+"|"+h.title]});
-out.sort(function(a,b){return a.weight-b.weight||Date.parse(b.it.createdAt)-Date.parse(a.it.createdAt)});
-return out.slice(0,5)}
-function boardHead(h){
-return '<div class="headline"><h3><span class="frame '+h.frame.toLowerCase()+'">'+esc(h.frame)+'</span>'+esc(h.title)+'</h3>'+
-'<div class="muted">'+esc(h.area.project+" · "+h.area.title+" · "+h.it.runId.slice(0,19))+'</div>'+
-(h.problem&&h.problem!==h.title?'<div><b>Problem:</b> '+esc(h.problem)+'</div>':"")+
-(h.example?'<div><b>Example:</b> '+esc(h.example)+'</div>':"")+
-(h.oracle?'<div><b>Oracle:</b> '+esc(h.oracle)+'</div>':"")+
-thumbsHtml(h.it)+
-'<div class="ctl">'+
-'<button data-act="fix" data-run="'+esc(h.it.id)+'">Fix before ship</button>'+
-'<button data-act="spec" data-run="'+esc(h.it.id)+'">Spec conference</button>'+
-'<button data-act="probe" data-run="'+esc(h.it.id)+'">Probe deeper</button>'+
-'<button data-act="knot" data-run="'+esc(h.it.id)+'" data-claim="'+esc(h.title)+'">Knot / Defer&hellip;</button>'+
-'<button data-act="refute" data-run="'+esc(h.it.id)+'" data-claim="'+esc(h.title)+'">Refute oracle&hellip;</button>'+
-'<button data-act="depth" data-run="'+esc(h.it.id)+'">Depth on demand</button>'+
-'</div></div>'}
+var a=it.area||{};
+if(a.project!==project||!it.cockpitArea)return;
+var base={it:it,project:project,area:it.cockpitArea,areaId:slug(it.cockpitArea)};
+function add(kind,headline,problem,example,oracle){
+var key=it.id+"|"+problem;
+if(knotted[key])return;
+out.push({key:key,kind:kind,headline:headline,problem:problem,example:example||"",oracle:oracle||"",it:it,project:project,area:base.area,areaId:base.areaId,weight:kind==="blocker"?0:kind==="wall"?1:2})}
+if(it.state==="pending")(it.findings||[]).forEach(function(f){add(oracleKind(f.oracle),f.headline||clip(f.problem,90),f.problem,f.example,f.oracle)});
+((it.story&&it.story.story&&it.story.story.howIsTheProduct&&it.story.story.howIsTheProduct.openRisks)||[]).forEach(function(r){add("blocker",clip(r,90),r,"","")})});
+projectData().nodes.forEach(function(n){(n.wallLabels||[]).forEach(function(w){
+var key="wall|"+n.id+"|"+w;if(knotted[key])return;
+out.push({key:key,kind:"wall",headline:w,problem:w,example:"",oracle:"Testability",it:null,project:project,area:n.title,areaId:n.id,weight:1})})});
+out.sort(function(a,b){return a.weight-b.weight});
+return out}
+function chipsFor(c){
+var n=nodeByTitle(c.area),chips=[c.area];
+if(n)chips.push(cap1(n.ring));
+if(c.it&&(c.it.images||[]).length)chips.push(c.it.images.length+" screenshot"+(c.it.images.length===1?"":"s"));
+if(c.oracle)chips.push("Oracle: "+clip(c.oracle,28));
+return chips.map(function(t){return '<span class="chip">'+esc(t)+'</span>'}).join("")}
+function cardHtml(c,i){
+return '<article class="card k-'+c.kind+'" data-card="'+i+'"><div class="l1"><span class="badge '+c.kind+'">'+KINDS[c.kind]+'</span><h3>'+esc(c.headline)+'</h3></div>'+
+'<div class="l2">'+chipsFor(c)+'</div>'+
+'<div class="l3"><button class="primary" data-act="'+(c.kind==="blocker"?"fix":c.kind==="wall"?"seam":"spec")+'" data-card="'+i+'">'+PRIMARY[c.kind]+'</button><button data-act="inspect" data-card="'+i+'">Inspect &rarr;</button></div></article>'}
+function runwayItems(){var out=[];(territory.projects||[]).forEach(function(p){(p.runway||[]).forEach(function(t){out.push(t)})});return out}
 function renderBoard(){
-var hs=headlines().filter(function(h){return !focus||h.area.key===focus});
-var head=document.getElementById("boardhd");
-var host=document.getElementById("front"),sv=document.getElementById("storyview");
-head.textContent=focus?"Notice Board · "+focus.split("/")[1]:"Front page";
-document.getElementById("boardcount").textContent=hs.length?"":"no headline";
-host.innerHTML=hs.length?hs.map(boardHead).join(""):'<div class="muted" style="padding:10px">No headline here. Quiet ground is not safe ground — check the fog on the map.</div>';
-if(open){sv.style.display="block";sv.innerHTML=storyHtml(open)+'<div class="ctl"><button data-act="close">Close depth</button></div>'}
-else{sv.style.display="none";sv.innerHTML=""}
-queryAll("[data-act]").forEach(function(b){b.onclick=function(){act(b)}});
-wireThumbs()}
-function renderBlindSpots(){
-var host=document.getElementById("blind");
-var byArea={};
-(territory.projects||[]).forEach(function(p){(p.nodes||[]).forEach(function(n){
-if(n.depth!=="blocked")return;
-var key=p.name+"/"+n.id;if(focus&&focus!==key)return;
-byArea[key]=byArea[key]||{key:key,title:n.title,items:[]};
-(n.beacons||[]).forEach(function(b){if(b.kind==="discipline"||b.kind==="knot")byArea[key].items.push(b.label)})})});
-(vault.recentObstacles||[]).forEach(function(o){
-if(!focus)return;byArea[focus]=byArea[focus]||{key:focus,title:focus.split("/")[1],items:[]};
-if(byArea[focus])byArea[focus].items.push("["+o.kind+"] "+o.obstacle)});
-var rows=Object.keys(byArea).map(function(k){return byArea[k]});
-host.innerHTML=rows.length?rows.map(function(r){
-return '<div class="bs"><b>'+esc(r.title)+'</b><div class="muted">'+esc(r.items.join(" · ")||"cannot observe this ground yet")+'</div>'+
-'<div class="ctl"><button data-seam="'+esc(r.key)+'">Build seam &rarr;</button></div></div>'}).join(""):
-'<div class="muted" style="padding:10px">No testability wall recorded here.</div>';
-queryAll("[data-seam]").forEach(function(b){b.onclick=function(){msg("seam queued for "+b.getAttribute("data-seam"))}})}
-/** One note, one act. Every write is append-only; nothing needs a multi-field form. */
-function act(b){
-var kind=b.getAttribute("data-act");
-if(kind==="depth"){open=state.queue.filter(function(it){return it.id===b.getAttribute("data-run")})[0]||null;renderBoard();return}
-if(kind==="close"){open=null;renderBoard();return}
-if(kind==="knot"){var runId=b.getAttribute("data-run"),claim=b.getAttribute("data-claim");
-var h=headlines().filter(function(x){return x.it.id===runId})[0];
-var rationale=prompt("Why defer this?","not the top blocker");if(rationale===null)return;
-var wake=prompt("Wake on which paths or milestone?","src/","");
-if(wake===null)return;
-post("/api/decision/knot",{project:(h&&h.area.project)||"harness",subsystem:(h&&h.area.subsystem)||"general",
-findingTitle:claim,rationale:rationale,wakeTrigger:wake})
-.then(function(j){knotted[runId+"|"+claim]=true;msg("knotted "+j.note.id);renderBoard()}).catch(function(e){msg("error: "+e.message)});return}
-if(kind==="refute"){var rid=b.getAttribute("data-run"),rclaim=b.getAttribute("data-claim");
-var rh=headlines().filter(function(x){return x.it.id===rid})[0];
-var correction=prompt("One-line correction to the oracle","ADR 00xx allows this");if(correction===null)return;
-post("/api/decision/refute",{project:(rh&&rh.area.project)||"harness",subsystem:(rh&&rh.area.subsystem)||"general",
-refutedClaim:rclaim,correction:correction})
-.then(function(j){msg("calibrated "+j.note.id);knotted[rid+"|"+rclaim]=true;renderBoard();fetchMap()}).catch(function(e){msg("error: "+e.message)});return}
-msg(kind+" queued");fetchMap()}
-function listHtml(items){if(!items||!items.length)return '<div class="muted">none recorded</div>';
-return '<ul>'+items.map(function(x){return '<li>'+esc(x)+'</li>'}).join("")+'</ul>'}
-function pills(items,cls){if(!items||!items.length)return '<span class="muted">none</span>';
-return items.map(function(x){return '<span class="pill '+cls+'">'+esc(x)+'</span>'}).join("")}
-function thumbsHtml(it){var imgs=it.images||[];
+var all=buildCards();
+var counts={all:all.length,blocker:0,wall:0,spec:0,runway:runwayItems().length};
+all.forEach(function(c){counts[c.kind]++});
+var labels=[["all","All"],["blocker","Ship-Blockers"],["wall","Testability Walls"],["spec","Spec Questions"],["runway","Runway"]];
+var f=document.getElementById("filters");
+f.innerHTML=labels.map(function(l){return '<button class="'+(filter===l[0]?"on":"")+'" data-act="filter" data-filter="'+l[0]+'">'+l[1]+' ('+counts[l[0]]+')</button>'}).join("")+
+(areaFilter?'<span class="chip">Area: '+esc(areaFilter)+' <button data-act="clear-area" aria-label="Clear area filter" style="border:0;padding:0 2px;background:none">&times;</button></span>':"");
+var host=document.getElementById("front");
+if(filter==="runway"){
+var rw=runwayItems();
+host.innerHTML=rw.length?rw.map(function(t){return '<article class="card k-runway"><div class="l1"><span class="badge runway">RUNWAY</span><h3>'+esc(t.branch)+'</h3></div><div class="l2"><span class="chip">'+esc(t.id)+'</span><span class="chip">'+esc(t.state)+'</span><span class="chip">'+esc(t.sha||"no sha")+'</span></div><div class="l3"><button class="primary" data-act="ship" data-id="'+esc(t.id)+'">Ship &rarr;</button></div></article>'}).join(""):'<div class="empty">Nothing on the runway.</div>';
+lastCards=[];return}
+lastCards=all.filter(function(c){return (filter==="all"||c.kind===filter)&&(!areaFilter||c.area===areaFilter)});
+host.innerHTML=lastCards.length?lastCards.map(cardHtml).join(""):'<div class="empty">No headline here. Quiet ground is not safe ground — check the fog on the map.</div>';
+renderDrawer()}
+function srcOf(it,j){var x=it.images[j];return x?"/evidence/"+encodeURIComponent(it.runId)+"/"+encodeURIComponent(x.agent)+"/"+encodeURIComponent(x.file):""}
+function thumbsHtml(it){var imgs=(it&&it.images)||[];
 if(!imgs.length)return '<div class="muted">No visual evidence captured for this run.</div>';
 return '<div class="thumbs">'+imgs.map(function(im,j){
 var m=(it.evidenceMeta||{})[im.agent+"/"+im.file]||{};
-var kb=Math.round((m.bytes||0)/1024);
-var cap=m.purpose||("No manifest purpose ("+kb+" KB)");
-var warn=m.suspectBlank?'<div class="warn">&lt; 8 KB — suspect blank</div>':'';
-return '<div class="thumb" data-thumb="'+j+'" title="'+esc(cap)+'"><img alt="'+esc(im.file)+'" src="'+esc(srcOf(it,j))+'"><div class="cap">'+esc(cap)+'</div>'+warn+'</div>'}).join("")+'</div>'}
-function wireThumbs(){var els=document.getElementById("storyview").querySelectorAll("[data-thumb]");
-for(var i=0;i<els.length;i++){(function(el){el.onclick=function(){img=Number(el.getAttribute("data-thumb"));
-storyOpen=false;renderStage();renderInspector()}})(els[i])}}
-function findingHtml(f){return '<div class="finding"><div class="k">Finding · '+esc(f.agent||"agent")+'</div>'+
-'<div><b>Problem:</b> '+esc(f.problem)+'</div>'+
-(f.example?'<div><b>Example:</b> '+esc(f.example)+'</div>':"")+
-(f.oracle?'<div><b>Oracle:</b> '+esc(f.oracle)+'</div>':"")+'</div>'}
-function debriefHtml(it){var d=it.debrief;if(!d||!d.length)return "";
-return '<h3>PROOF Debrief</h3>'+d.map(function(r){
-var tel=r.telemetry||{};
-var h='<div class="card"><h4>'+esc(r.tester||"tester")+'</h4>';
-h+='<div>'+pills(["T "+tel.tPct+"%","B "+tel.bPct+"%","S "+tel.sPct+"%","bash "+(tel.bashRuns||0),"probes "+(tel.probeWrites||0),"findings "+(tel.findings||0)],"")+'</div>';
-if(r.past)h+='<div class="muted">'+esc(r.past)+'</div>';
-var cf=r.challengedFindings||[];
-if(cf.length)h+='<h4>Findings challenged</h4><ul>'+cf.map(function(c){
-var cls=c.verdict==="proven"?"ok":(c.verdict==="duplicate"?"dark":"bad");
-return '<li><span class="pill '+cls+'">'+esc(c.verdict)+'</span> '+esc(c.finding)+(c.challenge?'<div class="muted">'+esc(c.challenge)+'</div>':"")+'</li>'}).join("")+'</ul>';
-var ob=r.obstacles||[];
-if(ob.length)h+='<h4>Obstacles</h4>'+listHtml(ob.map(function(o){return (o.kind?o.kind+": ":"")+o.obstacle+(o.impact?" — "+o.impact:"")}));
-var tr=r.toolRequests||[];
-if(tr.length)h+='<h4>Tools that would have helped</h4>'+listHtml(tr.map(function(t){return t.tool+" — "+t.why}));
-var ls=r.lessonsLearned||[];
-if(ls.length)h+='<h4>Lessons learned</h4>'+listHtml(ls);
-var ol=r.outlook||[];
-if(ol.length)h+='<h4>Next charters</h4>'+listHtml(ol.map(function(o){return o.title+" ["+(o.sfdpotDimension||"")+" / "+(o.hiccupsLens||"")+"] — "+o.charter}));
-if(r.coachingNote)h+='<h4>Coaching</h4><div>'+esc(r.coachingNote)+'</div>';
-var w=tel.warnings||[];
-if(w.length)h+='<h4>Testability warnings</h4>'+listHtml(w);
-return h+'</div>'}).join("")}
-function storyHtml(it){
-var head='<div class="meta">'+esc([it.runId,it.spec,it.sha||"",it.state].filter(Boolean).join(" · "))+'</div>';
-var s=(it.story&&it.story.story)||null;
-if(!s){var fs=it.findings||[];
-var fallback=fs.length?fs.map(findingHtml).join(""):'<div class="muted">No Testing Story or findings recorded for this run yet.</div>';
-return head+'<h3>Findings (uncut)</h3>'+fallback}
-var p=s.howIsTheProduct||{},t=s.howIsTheTesting||{},k=s.howDoWeKnow||{};
-var h=head;
-h+='<div class="card"><h4>Status</h4><span class="pill acc">'+esc(it.story.status||"unknown")+'</span>'+(it.story.subsystemTitle?'<span class="pill">'+esc(it.story.subsystemTitle)+'</span>':"")+(it.story.project?'<span class="pill">'+esc(it.story.project)+'</span>':"")+'</div>';
-h+="<h3>1. How's the product?</h3><div>"+esc(p.summary)+"</div>";
-h+='<div class="card"><h4>Working</h4>'+listHtml(p.working)+'<h4>Open Risks</h4>'+listHtml(p.openRisks);
-if(p.changedThisRun&&p.changedThisRun.length)h+='<h4>Changed this run</h4>'+listHtml(p.changedThisRun);
-h+='</div>';
-h+="<h3>2. How's the testing?</h3><div>"+esc(t.summary)+"</div>";
-h+='<div class="card"><h4>Depth</h4><span class="pill acc">'+esc(t.depth||"unknown")+'</span>';
-if(t.tbs)h+='<span class="pill">T '+t.tbs.tPct+'% · B '+t.tbs.bPct+'% · S '+t.tbs.sPct+'%</span>';
-h+='<h4>SFDPOT covered</h4>'+pills(t.sfdpotCovered,"ok")+'<h4>SFDPOT dark</h4>'+pills(t.sfdpotDark,"dark");
-if(t.hiccupsCovered&&t.hiccupsCovered.length)h+='<h4>FEW HICCUPS covered</h4>'+pills(t.hiccupsCovered,"ok");
-if(t.hiccupsBlindSpots&&t.hiccupsBlindSpots.length)h+='<h4>FEW HICCUPS blind spots</h4>'+pills(t.hiccupsBlindSpots,"dark");
-if(t.obstacles&&t.obstacles.length)h+='<h4>Obstacles</h4>'+listHtml(t.obstacles);
-h+='</div>';
-h+="<h3>3. How do we know?</h3><div>"+esc(k.summary)+"</div>";
-h+='<div class="card"><h4>Proven live</h4>'+listHtml(k.provenClaims)+'<h4>Unverified</h4>'+listHtml(k.unverifiedClaims)+'</div>';
-h+='<h3>Visual evidence</h3>'+thumbsHtml(it);
-h+=debriefHtml(it);
-return h}
-function fetchVault(){return fetch("/api/vault").then(function(r){return r.json()}).then(function(v){vault=v;renderVault()}).catch(function(e){msg("vault offline: "+e.message)})}
-function vaultNotes(){return (vault.notes||[]).filter(function(n){return vaultProj==="all"||n.project===vaultProj})}
-function noteDetailHtml(n){
-var st=(n.story&&n.story.howIsTheTesting)||{},p=(n.story&&n.story.howIsTheProduct)||{},k=(n.story&&n.story.howDoWeKnow)||{};
-var h='<h3>'+esc(n.title)+'</h3><div class="muted">'+esc(n.project+" · "+(n.updatedAt||"")+" · "+(n.lastTestedSha||"no sha"))+'</div>';
-h+="<h3>1. How's the product?</h3><div>"+esc(p.summary||"")+'</div><div class="card"><h4>Working</h4>'+listHtml(p.working)+'<h4>Open risks</h4>'+listHtml(p.openRisks)+'</div>';
-h+="<h3>2. How's the testing?</h3><div>"+esc(st.summary||"")+'</div><div class="card"><h4>Depth</h4><span class="pill acc">'+esc(st.depth||"?")+'</span>';
-if(st.tbs)h+='<span class="pill">T '+st.tbs.tPct+'% · B '+st.tbs.bPct+'% · S '+st.tbs.sPct+'%</span>';
-h+='<h4>Covered</h4>'+pills(st.sfdpotCovered,"ok")+'<h4>Dark</h4>'+pills(st.sfdpotDark,"dark");
-if(st.obstacles&&st.obstacles.length)h+='<h4>Obstacles</h4>'+listHtml(st.obstacles);
-h+='</div>';
-h+="<h3>3. How do we know?</h3><div>"+esc(k.summary||"")+'</div><div class="card"><h4>Proven live</h4>'+listHtml(k.provenClaims)+'<h4>Unverified</h4>'+listHtml(k.unverifiedClaims)+'</div>';
-h+='<h3>Risk Ledger</h3>';
-var risks=n.openRisks||[];
-["open","watching","resolved"].forEach(function(state){
-var group=risks.filter(function(r){return r.status===state});
-h+='<div class="card"><h4>'+state.charAt(0).toUpperCase()+state.slice(1)+' ('+group.length+')</h4>'+(group.length?group.map(function(r){return '<div><b>'+esc(r.id)+'</b> '+esc(r.risk)+(r.oracle?' <span class="muted">'+esc(r.oracle)+'</span>':"")+'</div>'}).join(""):'<div class="muted">none</div>')+'</div>'});
-h+='<h3>Quality Criteria</h3><div class="vcards">'+(Object.keys(n.qualityCriteria||{}).map(function(key){return '<div class="vcard"><h4>'+esc(key)+'</h4>'+esc(n.qualityCriteria[key])+'</div>'}).join("")||'<div class="muted">none recorded</div>')+'</div>';
-h+='<h3>SFDPOT Product Elements</h3><div class="vcards">';
-h+=SFDPOT.map(function(d){var facts=(n.sfdpot&&n.sfdpot[d])||[];return '<div class="vcard"><h4>'+esc(d)+'</h4>'+(facts.length?facts.map(function(f){return '<div>'+esc(f)+'</div>'}).join(""):'<div class="muted">Not yet modelled — dark area</div>')+'</div>'}).join("");
-h+='</div>';
-return h}
-function renderVault(){
-var body=document.getElementById("vaultbody");if(!body)return;
-document.getElementById("vaultcount").textContent=(vault.notes||[]).length+" subsystems · "+vault.coachingCount+" coaching entries";
-var notes=vaultNotes();
-if(vaultSel&&!notes.some(function(n){return n.project+"/"+n.id===vaultSel}))vaultSel=notes.length?notes[0].project+"/"+notes[0].id:null;
-var h='<div id="vprojects"><button class="'+(vaultProj==="all"?"on":"")+'" data-vproj="all">All projects</button>'+(vault.projects||[]).map(function(p){return '<button class="'+(vaultProj===p?"on":"")+'" data-vproj="'+esc(p)+'">'+esc(p)+'</button>'}).join("")+'</div>';
-h+='<h3>SFDPOT Coverage Heatmap</h3>';
-if(!notes.length){h+='<div class="muted">No modelled subsystems yet — run the RST gardener after an explore session.</div>'}
-else{h+='<table><thead><tr><th>Subsystem</th><th>Status</th><th>Depth</th><th>Open</th>'+SFDPOT.map(function(d){return '<th>'+esc(d.slice(0,3))+'</th>'}).join("")+'<th>Sessions</th></tr></thead><tbody>';
-h+=notes.map(function(n){
-var st=(n.story&&n.story.howIsTheTesting)||{};
-var covered=st.sfdpotCovered||[];
-var key=n.project+"/"+n.id;
-var open=(n.openRisks||[]).filter(function(r){return r.status!=="resolved"}).length;
-return '<tr class="note'+(key===vaultSel?" sel":"")+'" data-note="'+esc(key)+'"><td>'+esc(n.title)+'<div class="muted">'+esc(n.project+" · "+(n.lastTestedSha||"no sha"))+'</div></td><td>'+esc(n.status||"unknown")+'</td><td>'+esc(st.depth||"?")+'</td><td>'+open+'</td>'+SFDPOT.map(function(d){return covered.indexOf(d)>=0?'<td class="hit">●</td>':'<td class="dark">○</td>'}).join("")+'<td>'+((n.sessions||[]).length)+'</td></tr>'}).join("")+'</tbody></table>'}
-var sel=null;
-for(var i=0;i<notes.length;i++){if(notes[i].project+"/"+notes[i].id===vaultSel){sel=notes[i];break}}
-if(sel)h+=noteDetailHtml(sel);
-h+='<h3>Coaching Tool & Testability Backlog</h3>';
-h+='<h4>Requested tools</h4>'+listHtml((vault.toolBacklog||[]).map(function(t){return t.tool+" — "+t.why+(t.payoff?" (payoff: "+t.payoff+")":"")+" ["+t.tester+"]"}));
-h+='<h4>Recent obstacles</h4>'+listHtml((vault.recentObstacles||[]).map(function(o){return "["+o.kind+"] "+o.obstacle+(o.impact?" — "+o.impact:"")+" ["+o.tester+"]"}));
-body.innerHTML=h;
-document.querySelectorAll("[data-vproj]").forEach(function(b){b.onclick=function(){vaultProj=b.getAttribute("data-vproj");vaultSel=null;renderVault()}});
-document.querySelectorAll("[data-note]").forEach(function(row){row.onclick=function(){vaultSel=row.getAttribute("data-note");renderVault()}})}
-function fetchPace(){return fetch("/api/pace").then(function(r){return r.json()}).then(function(p){pace=p;renderPace()}).catch(function(e){msg("pace offline: "+e.message)})}
-function money(v){return "€"+Number(v||0).toFixed(2)}
-function renderPace(){
-var body=document.getElementById("pacebody");if(!body)return;
-var plan=pace.plan;
-if(!plan){body.innerHTML='<div class="muted">Loading pace plan…</div>';return}
-var h="";
-var ab=plan.activeBucket;
-if(ab)h+='<div class="card"><h4>Active billing bucket</h4><div><b>'+esc(ab.bucket.label)+'</b> <span class="pill acc">'+esc(ab.bucket.backend+"/"+ab.bucket.billing)+'</span></div><div class="muted">'+money(ab.remainingEur)+' remaining over '+ab.daysLeft+' day(s) → target '+money(plan.dailyBudgetEur)+'/day · planned '+money(plan.plannedEur)+' · exploration '+Math.round((plan.exploreShare||0)*100)+'%</div></div>';
-else h+='<div class="card muted">No enabled billing bucket has remaining allowance.</div>';
-h+='<h3>Discipline mix</h3><div>'+pills(Object.keys(plan.byKind||{}).map(function(key){return key+" "+money(plan.byKind[key])}),"")+'</div>';
-h+="<h3>Today's Wave</h3>";
-var picked=plan.picked||[];
-h+=picked.map(function(item){
-var tag=[item.activity.size,item.activity.kind,item.project,item.activity.frame,item.activity.sphere].filter(Boolean).join(" · ");
-var meta=[];
-if(item.planRef)meta.push("plan: "+item.planRef);
-if(item.scope)meta.push("scope: "+item.scope);
-if(item.activity.oracles&&item.activity.oracles.length)meta.push("oracles: "+item.activity.oracles.join(", "));
-return '<div class="card"><div><span class="pill acc">'+esc(tag)+'</span> '+(item.count>1?"×"+item.count+" ":"")+'<b>'+esc(item.activity.title)+'</b> <span class="muted">'+money(item.totalEur)+'</span></div>'+(meta.length?'<div class="muted">'+esc(meta.join(" | "))+'</div>':"")+'</div>'}).join("")||'<div class="muted">No activities fit the daily budget.</div>';
-h+='<h3>Brief</h3><pre class="brief">'+esc(pace.brief||"")+'</pre>';
-body.innerHTML=h}
-function post(path,body){
-return fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j})})}
+var cp=m.purpose||im.file;
+return '<div class="thumb" data-act="lightbox" data-run="'+esc(it.id)+'" data-img="'+j+'" title="'+esc(cp)+'"><img alt="'+esc(im.file)+'" src="'+esc(srcOf(it,j))+'"><div class="cap">'+esc(m.suspectBlank?"suspect blank · "+cp:cp)+'</div></div>'}).join("")+'</div>'}
+function currentCard(){for(var i=0;i<lastCards.length;i++)if(lastCards[i].key===drawerKey)return lastCards[i];return null}
+function renderDrawer(){
+var d=document.getElementById("drawer"),b=document.getElementById("backdrop");
+var c=drawerKey?currentCard():null;
+if(!c){d.className="";d.setAttribute("aria-hidden","true");b.hidden=true;d.innerHTML="";return}
+d.className="open";d.setAttribute("aria-hidden","false");b.hidden=false;
+var i=lastCards.indexOf(c);
+d.innerHTML='<button class="x" data-act="close-drawer">Close</button><span class="badge '+c.kind+'">'+KINDS[c.kind]+'</span><h2>'+esc(c.headline)+'</h2><div class="l2" style="max-height:none">'+chipsFor(c)+'</div>'+
+'<div class="kv"><b>Problem</b>'+esc(c.problem)+'</div>'+
+(c.example?'<div class="kv"><b>Example</b>'+esc(c.example)+'</div>':"")+
+(c.oracle?'<div class="kv"><b>Oracle</b>'+esc(c.oracle)+'</div>':"")+
+'<div class="kv"><b>Screenshots</b>'+thumbsHtml(c.it)+'</div>'+
+'<div class="acts"><button class="primary" data-act="'+(c.kind==="blocker"?"fix":c.kind==="wall"?"seam":"spec")+'" data-card="'+i+'">'+PRIMARY[c.kind]+'</button>'+
+'<button data-act="probe" data-card="'+i+'">Probe deeper</button>'+
+'<button data-act="knot" data-card="'+i+'">Knot / Defer&hellip;</button>'+
+'<button data-act="refute" data-card="'+i+'">Refute oracle&hellip;</button></div>'}
+function openLightbox(it,j){
+var im=it.images[j],lb=document.getElementById("lightbox");if(!im)return;
+lb.hidden=false;
+lb.innerHTML='<div class="box"><img alt="'+esc(im.file)+'" src="'+esc(srcOf(it,j))+'"><textarea id="imgnote" placeholder="Feedback on this image"></textarea><div class="acts"><button class="primary" data-act="img-send" data-run="'+esc(it.id)+'" data-img="'+j+'">Send feedback</button><button data-act="lightbox-close">Close</button></div></div>'}
+function cardOf(b){return lastCards[Number(b.getAttribute("data-card"))]}
+/** One note, one act. Every write is append-only; nothing needs a multi-field form. */
+function act(b){
+var kind=b.getAttribute("data-act"),c;
+if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();return}
+if(kind==="refresh"){refresh();fetchMap();fetchCockpit();return}
+if(kind==="project"){project=b.getAttribute("data-project");areaFilter=null;filter="all";popKey=null;drawerKey=null;renderProjects();renderMap();renderBoard();return}
+if(kind==="filter"){filter=b.getAttribute("data-filter");renderBoard();return}
+if(kind==="clear-area"){areaFilter=null;renderMap();renderBoard();return}
+if(kind==="node"){var n=b.getAttribute("data-node"),t=null;
+projectData().nodes.forEach(function(x){if(x.id===n)t=x.title});
+areaFilter=areaFilter===t?null:t;popKey=null;renderMap();renderBoard();return}
+if(kind==="petal"){var id=b.getAttribute("data-node"),st=b.getAttribute("data-state"),fa=b.getAttribute("data-factor"),nd=null;
+projectData().nodes.forEach(function(x){if(x.id===id)nd=x});
+if(!nd)return;
+if(st==="fog"){popKey=id+"|"+fa;renderPop();return}
+popKey=null;areaFilter=nd.title;filter=st==="wall"?"wall":"all";renderMap();renderBoard();return}
+if(kind==="pop-close"){popKey=null;renderPop();return}
+if(kind==="scout"){msg("scout queued for "+b.getAttribute("data-node")+" · "+b.getAttribute("data-factor"));popKey=null;renderPop();return}
+if(kind==="inspect"){c=cardOf(b);if(c){drawerKey=c.key;renderDrawer()}return}
+if(kind==="close-drawer"){drawerKey=null;renderDrawer();return}
+if(kind==="lightbox"){var it=state.queue.filter(function(x){return x.id===b.getAttribute("data-run")})[0];if(it)openLightbox(it,Number(b.getAttribute("data-img")));return}
+if(kind==="lightbox-close"){document.getElementById("lightbox").hidden=true;return}
+if(kind==="img-send"){var it2=state.queue.filter(function(x){return x.id===b.getAttribute("data-run")})[0];if(!it2)return;
+var im=it2.images[Number(b.getAttribute("data-img"))];
+post("/api/image-feedback",{runId:it2.runId,spec:it2.spec,agent:im.agent,file:im.file,note:document.getElementById("imgnote").value})
+.then(function(){msg("feedback saved");document.getElementById("lightbox").hidden=true}).catch(function(e){msg("error: "+e.message)});return}
+if(kind==="ship"){decide("accepted");return}
+if(kind==="knot"){c=cardOf(b);if(!c)return;
+var rationale=prompt("Why defer this?","not the top blocker");if(rationale===null)return;
+var wake=prompt("Wake on which paths or milestone?","src/");if(wake===null)return;
+post("/api/decision/knot",{project:c.project,subsystem:c.areaId,findingTitle:c.problem,rationale:rationale,wakeTrigger:wake})
+.then(function(j){knotted[c.key]=true;drawerKey=null;msg("knotted "+j.note.id);renderBoard();fetchCockpit()}).catch(function(e){msg("error: "+e.message)});return}
+if(kind==="refute"){c=cardOf(b);if(!c)return;
+var correction=prompt("One-line correction to the oracle","ADR 00xx allows this");if(correction===null)return;
+post("/api/decision/refute",{project:c.project,subsystem:c.areaId,refutedClaim:c.problem,correction:correction})
+.then(function(j){knotted[c.key]=true;drawerKey=null;msg("calibrated "+j.note.id);renderBoard();fetchCockpit()}).catch(function(e){msg("error: "+e.message)});return}
+if(kind==="queue-seam"){msg("seam queued: "+b.getAttribute("data-tool"));return}
+if(kind==="queue-wave"){msg("wave queued");return}
+if(kind==="queue"){msg("queued "+b.getAttribute("data-title"));return}
+msg(kind+" queued");fetchMap()}
 function decide(verdict){var it=state.queue.filter(function(x){return x.state==="pending"&&x.sha})[0];if(!it)return;
 post("/api/decision",{runId:it.runId,spec:it.spec,sha:it.sha,worktree:it.worktree,title:it.title,verdict:verdict,note:""})
 .then(function(){msg("shipped "+it.spec);return refresh()}).catch(function(e){msg("error: "+e.message)})}
-document.getElementById("tab-review").onclick=function(){tab="review";render()};
-document.getElementById("tab-vault").onclick=function(){tab="vault";render();fetchVault()};
-document.getElementById("tab-pace").onclick=function(){tab="pace";render();fetchPace()};
-document.getElementById("map-all").onclick=function(){focus=null;open=null;renderMap();renderBoard();renderBlindSpots()};
-document.getElementById("pace-refresh").onclick=function(){fetchPace()};
+function projPills(current,attr){
+return '<div class="pills"><button class="'+(current==="all"?"on":"")+'" data-act="vproj" data-p="all">All projects</button>'+(cockpit.projects||[]).map(function(p){return '<button class="'+(current===p?"on":"")+'" data-act="vproj" data-p="'+esc(p)+'">'+esc(p==="ttech"?"TTech":cap1(p))+'</button>'}).join("")+'</div>'}
+function memCard(kind,badge,title,lines,extra){
+return '<article class="card k-'+kind+'"><div class="l1"><span class="badge '+kind+'">'+esc(badge)+'</span><h3>'+esc(title)+'</h3></div>'+lines.map(function(l){return '<div class="muted">'+esc(l)+'</div>'}).join("")+(extra||"")+'</article>'}
+function renderVault(){
+var body=document.getElementById("vaultbody");if(!body)return;
+var m=cockpit.memory||{deferrals:[],calibrations:[],seams:[]};
+var inP=function(x){return vaultProj==="all"||x.project===vaultProj};
+var d=m.deferrals.filter(inP),c=m.calibrations.filter(inP);
+var h=projPills(vaultProj);
+h+='<div class="sect"><h2>Knotted Deferrals<small>'+d.length+'</small></h2>'+(d.length?d.map(function(x){
+return memCard("wall",x.area,x.headline,[x.rationale],'<span class="wake">wake: '+esc(x.wakeTrigger)+'</span>')}).join(""):'<div class="empty">Nothing deferred.</div>')+'</div>';
+h+='<div class="sect"><h2>Oracle Calibrations<small>'+c.length+'</small></h2>'+(c.length?c.map(function(x){
+return memCard("spec",x.area,x.claim,["Corrected: "+x.correction])}).join(""):'<div class="empty">No oracle has been refuted yet.</div>')+'</div>';
+h+='<div class="sect"><h2>Testability Seam Backlog<small>'+m.seams.length+'</small></h2>'+(m.seams.length?m.seams.map(function(x){
+return memCard("wall","SEAM",x.tool,[x.why].concat(x.payoff?["Payoff: "+x.payoff]:[]),'<div class="l3" style="margin-top:6px"><button class="primary" data-act="queue-seam" data-tool="'+esc(x.tool)+'">Queue seam &rarr;</button></div>')}).join(""):'<div class="empty">No testability gaps reported.</div>')+'</div>';
+body.innerHTML=h}
+function donutHtml(donut){
+var r=45,sl=donut.slices||[];
+var rings=sl.filter(function(s){return s.eur>0}).map(function(s){
+return '<circle cx="60" cy="60" r="'+r+'" fill="none" stroke="'+s.color+'" stroke-width="16" stroke-dasharray="'+s.dashArray+'" stroke-dashoffset="'+s.dashOffset+'" transform="rotate(-90 60 60)"><title>'+esc(s.label+" "+money(s.eur)+" ("+s.pct+"%)")+'</title></circle>'}).join("");
+return '<div class="mix"><svg id="donut" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Discipline mix"><circle cx="60" cy="60" r="'+r+'" fill="none" stroke="#e2e8f0" stroke-width="16"></circle>'+rings+'<text x="60" y="64" text-anchor="middle" font-size="13" font-weight="700" style="fill:#0f172a">'+esc(money(donut.totalEur))+'</text></svg><ul>'+
+sl.map(function(s){return '<li><i style="background:'+s.color+'"></i><span class="n">'+esc(s.label)+'</span><span class="num">'+esc(money(s.eur))+'</span><span class="num muted">'+s.pct+'%</span></li>'}).join("")+'</ul></div>'}
+function renderPace(){
+var body=document.getElementById("pacebody");if(!body)return;
+var pc=cockpit.pace;
+if(!pc){body.innerHTML='<div class="muted">Loading pace plan…</div>';return}
+var b=pc.bucket,h='<div class="strip"><div class="panel"><h3>Budget Burn</h3>';
+if(b){var spent=b.allowanceEur?Math.min(100,b.spentEur/b.allowanceEur*100):0,plan=b.allowanceEur?Math.min(100-spent,pc.plannedEur/b.allowanceEur*100):0;
+h+='<div class="muted">'+esc(b.label)+'</div><div class="bar" role="img" aria-label="Spent '+spent.toFixed(0)+' percent"><i style="width:'+spent.toFixed(1)+'%"></i><b style="left:'+spent.toFixed(1)+'%;width:'+plan.toFixed(1)+'%"></b></div>'+
+'<div><b class="num">'+money(b.remainingEur)+'</b> remaining · '+b.daysLeft+' days left</div><div class="muted num">Target '+money(b.targetDailyEur)+'/day · today’s wave '+money(pc.plannedEur)+'</div>'}
+else h+='<div class="empty">No enabled billing bucket has remaining allowance.</div>';
+h+='</div><div class="panel"><h3>Discipline Mix</h3>'+donutHtml(pc.donut)+'</div></div>';
+h+='<div class="wavehd"><h2 style="margin:0">Today’s Wave</h2><button class="primary" data-act="queue-wave">Approve &amp; Queue Wave ('+esc(money(pc.plannedEur))+')</button></div>';
+h+=(pc.wave||[]).map(function(w){
+var d=w.details||{};
+return '<article class="card k-'+esc(w.kind)+'"><div class="top"><span class="badge plain">'+esc(w.project==="ttech"?"TTech":cap1(w.project))+'</span><span class="badge '+esc(w.kind)+'">'+esc(cap1(w.kind))+'</span><span class="badge plain">'+esc(w.ring)+'</span><span class="cost num">'+esc(money(w.eur))+'</span></div>'+
+'<h3 style="margin-top:6px">'+(w.count>1?"×"+w.count+" ":"")+esc(w.headline)+'</h3><div class="value">'+esc(w.valueLine)+'</div>'+
+'<div class="foot"><details><summary>Details &#9656;</summary><div class="det">'+(d.planRef?'<div>Plan: '+esc(d.planRef)+'</div>':"")+(d.scope?'<div>Scope: '+esc(d.scope)+'</div>':"")+((d.oracles||[]).length?'<div>Oracles: '+esc(d.oracles.join(", "))+'</div>':"")+'</div></details><button data-act="queue" data-title="'+esc(w.headline)+'">Queue</button></div></article>'}).join("")||'<div class="empty">No activities fit the daily budget.</div>';
+body.innerHTML=h}
+document.addEventListener("click",function(e){
+var t=e.target;if(!t||!t.closest)return;
+var el=t.closest("[data-act]");if(!el)return;
+if(el.getAttribute("data-act")==="vproj"){vaultProj=el.getAttribute("data-p");renderVault();return}
+act(el)});
+document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;
+var lb=document.getElementById("lightbox");
+if(!lb.hidden){lb.hidden=true;return}
+if(drawerKey){drawerKey=null;renderDrawer()}});
 refresh();
 fetchMap();
-fetchVault();
-fetchPace();
+fetchCockpit();
 setInterval(function(){var a=document.activeElement;
-if(a&&/input|textarea/i.test(a.tagName))return;refresh();fetchMap()},4000);
+if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit()},5000);
 </script></body></html>`;
-
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-	const port = Number(process.argv[2] ?? 4710) || 4710;
-	const runsDir = resolve(process.env.RUNS_DIR ?? "runs");
-	if (!existsSync(runsDir))
-		console.log(`(no runs at ${runsDir}; set RUNS_DIR to point at an existing runs/ directory)`);
-	startUi(runsDir, port).then(({ url }) => console.log(`Command Center on ${url} (runs: ${runsDir})`));
-}
