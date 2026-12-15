@@ -4,7 +4,7 @@
  * killed mid-row) is skipped rather than swallowing the file or failing the read.
  */
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -25,7 +25,6 @@ describe("engine inbox contract", () => {
 			inbox: () => fake,
 			// A torn row: no usable id, so it is what a killed writer leaves half-written.
 			damageTail: () => fake.rows.push({ id: "" } as never),
-			healTail: () => fake.rows.pop(),
 		};
 	});
 
@@ -38,7 +37,6 @@ describe("engine inbox contract", () => {
 				// Exactly what a killed writer leaves: no newline, half a row.
 				writeFileSync(file, readFileSync(file, "utf8") + '{"id":"half-written","status":"op');
 			},
-			healTail: () => appendFileSync(file, "\n"),
 			raw: () => readFileSync(file, "utf8"),
 		};
 		return rig;

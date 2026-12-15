@@ -11,8 +11,6 @@ export interface EngineInboxRig {
 	inbox(): EngineInbox;
 	/** Leave the tail as a writer killed mid-row would: half a row, no newline after it. */
 	damageTail(): void;
-	/** Close the torn line the way the next real writer does before appending. */
-	healTail(): void;
 	/** The raw file's text, when the adapter has a file to show. */
 	raw?(): string;
 }
@@ -65,13 +63,24 @@ export function engineInboxContract(label: string, make: () => EngineInboxRig): 
 			inbox.read().map((row) => row.id),
 			["good"],
 		);
-		// A torn row carries no newline, so the next writer closes that line first; then the append lands.
-		rig.healTail();
+	});
+
+	test(`${label}: an append after a torn tail heals it, so the next row is not lost with it`, () => {
+		const rig = make();
+		const inbox = rig.inbox();
+		inbox.append(queuedRow({ id: "good" }));
+		rig.damageTail();
+		// The adapter, not the caller, closes the torn line: a killed writer must not corrupt the next row.
 		inbox.append(queuedRow({ id: "after-tear" }));
 		assert.deepEqual(
 			inbox.read().map((row) => row.id),
 			["good", "after-tear"],
 		);
+		const raw = rig.raw?.();
+		if (raw !== undefined) {
+			assert.ok(raw.endsWith(JSON.stringify(queuedRow({ id: "after-tear" })) + "\n"), "the new row is whole");
+			assert.ok(raw.includes('{"id":"half-written","status":"op\n'), "the torn line keeps its own line");
+		}
 	});
 
 	test(`${label}: an empty or missing inbox reads as nothing`, () => {
