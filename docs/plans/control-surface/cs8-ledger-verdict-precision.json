@@ -1,0 +1,6 @@
+{
+  "id": "cs8-ledger-verdict-precision",
+  "title": "Work ledger: a verdict on a multi-spec run settles only the item its spec names",
+  "spec": "src/core/work-ledger.ts foldWorkLedger matches a decision to an item when decision.spec === engineSafeId(id) OR decision.runId === item.runId. A build or explore run can carry several specs, so one verdict about one spec currently settles every item matched to that run. Change matching: a decision whose spec is set matches only the item whose engineSafeId equals it (runId is then only a tiebreak, never sufficient on its own); a decision with no spec (legacy rows) still matches by runId. Add tests: two items matched to the same run, one decision naming the first spec -> only the first is accepted/rejected, the second stays exited; a legacy decision without spec settles by runId; the latest of several decisions still wins.",
+  "acceptance": "the new tests fail without the change; npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
