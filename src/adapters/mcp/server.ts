@@ -19,6 +19,7 @@ import {
 	McpArgError,
 	parseNextMovesArgs,
 	parseNoticeBoardArgs,
+	parseQueueWorkArgs,
 	parseRenderViewArgs,
 	parseRequest,
 	parseShipLaneArgs,
@@ -34,6 +35,7 @@ import {
 	type JsonRpcRequest,
 	type NextMovesArgs,
 	type NoticeBoardArgs,
+	type QueueWorkArgs,
 	type RenderViewArgs,
 	type ShipLaneArgs,
 	type SteerDecisionArgs,
@@ -47,6 +49,10 @@ import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
+import { type Portfolio, spendHeadroomEur } from "../../core/portfolio.ts";
+import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
+import type { EngineInbox } from "../../core/engine-inbox-port.ts";
+import { defaultEngineInbox } from "../engine/fs-engine-inbox.ts";
 import { loadBillingConfig, loadPortfolio } from "../fs/billing-config.ts";
 import { readWorkLedger } from "../engine/read-work-ledger.ts";
 import type { NodeInput } from "../../core/territory-map.ts";
@@ -90,6 +96,11 @@ export interface McpDeps {
 	 * Optional, like readHealth: absent, the tool says it has nothing to rank.
 	 */
 	readNextMoves?: () => Promise<NextMovesView>;
+	/**
+	 * The only write: re-rank now and queue the approved move, or refuse it. Optional, like readNextMoves.
+	 * It answers the one line a Commander reads.
+	 */
+	queueWork?: (id: string, approvedBy: string) => Promise<string>;
 }
 
 /** The ranked moves plus what the reader spent and the cap it spent against, per share key. */
@@ -97,6 +108,8 @@ export interface NextMovesView {
 	moves: NextMove[];
 	spentTodayByKey: Record<string, number>;
 	dailyCapEur: number;
+	/** The weights the share headroom is read from; the live ranking fills it in, a plain view may not. */
+	portfolio?: Portfolio;
 }
 
 const textResult = (value: unknown): McpToolResult => ({
@@ -496,6 +509,11 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 			if (!deps.readNextMoves) return textResult("no next moves: this server has no engine ledger to rank");
 			return textResult(renderNextMoves(await deps.readNextMoves(), moves.project, moves.limit));
 		}
+		if (name === "queue_work") {
+			const work = parseQueueWorkArgs(args);
+			if (!deps.queueWork) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");
+			return textResult(await deps.queueWork(work.id, work.approvedBy));
+		}
 		if (name === "swarm_pulse")
 			return textResult(
 				renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps), readLiveSafely(deps)),
@@ -631,7 +649,39 @@ async function liveNextMoves(runsDir: string): Promise<NextMovesView> {
 		moves: rankNextMoves({ ledger, coverage, portfolio, spentTodayByKey, dailyCapEur, vetoed: readVetoes(runsDir) }),
 		spentTodayByKey,
 		dailyCapEur,
+		portfolio,
 	};
+}
+
+/**
+ * queue_work: re-rank now, so the caps are checked against today's spend rather than the ranking a
+ * Commander read a minute ago, then let the core decide. Only an approved, unblocked move is appended.
+ */
+export async function liveQueueWork(
+	runsDir: string,
+	id: string,
+	approvedBy: string,
+	deps: {
+		inbox?: EngineInbox;
+		readMoves?: (runsDir: string) => Promise<NextMovesView>;
+		readLedger?: (runsDir: string) => LedgerRow[];
+	} = {},
+): Promise<string> {
+	const view = await (deps.readMoves ?? liveNextMoves)(runsDir);
+	const move = view.moves.find((candidate) => candidate.id === id);
+	if (!move) return refusalLine("unknown-move");
+	const ledger = (deps.readLedger ?? ((dir: string) => readWorkLedger({ runsDir: dir })))(runsDir);
+	const result = planQueueWork({ move, approvedBy, ledger, nowIso: new Date().toISOString() });
+	if (!result.ok) return refusalLine(result.reason);
+	(deps.inbox ?? defaultEngineInbox()).append(result.row);
+	const portfolio = view.portfolio ?? loadPortfolio();
+	const headroom = spendHeadroomEur(
+		portfolio,
+		result.row.project ?? move.project,
+		view.spentTodayByKey,
+		view.dailyCapEur,
+	);
+	return queueWorkLine(result.row, headroom);
 }
 
 /** The live dependencies: runs/, the Vault, the ShipPorts and today's pace. */
@@ -654,6 +704,7 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		probeUrl: probeSummary,
 		now: () => new Date(),
 		readNextMoves: () => liveNextMoves(runsDir),
+		queueWork: (id, approvedBy) => liveQueueWork(runsDir, id, approvedBy, { inbox: defaultEngineInbox(env) }),
 	};
 }
 

@@ -99,7 +99,8 @@ export type McpToolName =
 	| "steer_decision"
 	| "ship_lane"
 	| "swarm_pulse"
-	| "next_moves";
+	| "next_moves"
+	| "queue_work";
 
 export interface McpObjectSchema {
 	type: "object";
@@ -222,6 +223,20 @@ export const MCP_TOOLS: readonly McpToolSchema[] = [
 				project: PROJECT,
 				limit: { type: "integer", minimum: 1, maximum: 50, description: "Moves to return; 8 by default." },
 			},
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "queue_work",
+		description:
+			"The only write: queue one ranked move into the engine's inbox, within the founder's caps. It re-ranks at call time, so today's spend decides. A blocked, already open or unnamed move is refused.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				id: str("The move's id as next_moves printed it: a ledger id, or gap:<project>:<areaId>."),
+				approvedBy: str("Who approves this move. Required: nothing is queued anonymously."),
+			},
+			required: ["id", "approvedBy"],
 			additionalProperties: false,
 		},
 	},
@@ -354,6 +369,17 @@ export function parseNextMovesArgs(args: Record<string, unknown>): NextMovesArgs
 			throw new McpArgError("limit must be an integer between 1 and 50");
 	}
 	return { ...(project ? { project } : {}), limit: limitOf(args, 8) };
+}
+
+export interface QueueWorkArgs {
+	id: string;
+	approvedBy: string;
+}
+
+/** `queue_work`: the move's id and who stands behind it; both are required. */
+export function parseQueueWorkArgs(args: Record<string, unknown>): QueueWorkArgs {
+	requireFields(args, ["id", "approvedBy"]);
+	return { id: text(args, "id"), approvedBy: text(args, "approvedBy") };
 }
 
 export type ShipLaneAction = "list" | "status" | "submit";

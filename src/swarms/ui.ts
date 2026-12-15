@@ -18,6 +18,7 @@
  *  POST /api/decision/refute       append an oracle calibration to vault/<project>/calibrations.jsonl
  *  GET  /api/next-moves            the ranked, explained moves (core/next-moves.ts) over the ledger and coverage
  *  POST /api/next-moves/veto       append {ts, id, by, reason} to runs/next-moves-vetoes.jsonl (P8: the founder says no)
+ *  POST /api/next-moves/approve    queue {id, by} into the engine inbox through core/queue-work.ts, within the caps
  *
  * The map and queue logic are pure core; this file only reads runs/, vault/, queue-state.json and appends rows.
  */
@@ -46,6 +47,9 @@ import {
 import { formatPaceBrief, type PacePlan, planPace, selectActiveBucket } from "../core/budget-pace.ts";
 import { areaCoverage } from "../core/coverage.ts";
 import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
+import { planQueueWork, queueWorkLine, refusalLine } from "../core/queue-work.ts";
+import { spendHeadroomEur } from "../core/portfolio.ts";
+import { defaultEngineInbox } from "../adapters/engine/fs-engine-inbox.ts";
 import type { Portfolio } from "../core/portfolio.ts";
 import { readWorkLedger } from "../adapters/engine/read-work-ledger.ts";
 import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
@@ -813,6 +817,13 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 		appendRow(join(runsDir, "next-moves-vetoes.jsonl"), veto);
 		return sendJson(res, 200, { ok: true, veto });
 	}
+	if (pathname === "/api/next-moves/approve") {
+		const id = str(row.id).trim();
+		if (!id) return sendJson(res, 400, { error: "id required" });
+		const answer = await queueWork(runsDir, id, str(row.by).trim() || "cockpit reviewer");
+		// A refusal is an answer, not a fault: the panel shows the line and the ranking stays as it was.
+		return sendJson(res, 200, { ok: answer.startsWith("queued"), answer });
+	}
 	if (pathname === "/api/health/ack") {
 		const id = str(row.id);
 		if (!id) return sendJson(res, 400, { error: "id required" });
@@ -954,6 +965,24 @@ export async function readNextMoves(
 	};
 }
 
+/**
+ * The Approve button's one write: queue the move into the engine's inbox within the caps, through the
+ * same core path the MCP tool takes. Read-only when the caps refuse it.
+ */
+export async function queueWork(runsDir: string, id: string, approvedBy: string): Promise<string> {
+	const view = await readNextMoves(runsDir);
+	const move = view.moves.find((candidate) => candidate.id === id);
+	if (!move) return refusalLine("unknown-move");
+	const ledger = readWorkLedger({ runsDir });
+	const result = planQueueWork({ move, approvedBy, ledger, nowIso: new Date().toISOString() });
+	if (!result.ok) return refusalLine(result.reason);
+	defaultEngineInbox().append(result.row);
+	return queueWorkLine(
+		result.row,
+		spendHeadroomEur(loadPortfolio(), result.row.project ?? move.project, view.spentTodayByKey, view.dailyCapEur),
+	);
+}
+
 export interface UiOptions {
 	/** Injected ShipPort reader; defaults to none, so the stock UI shows a runway only for local tickets. */
 	readRunway?: RunwayReader;
@@ -1023,6 +1052,7 @@ export async function handle(
 			"/api/finding/retract",
 			"/api/health/ack",
 			"/api/next-moves/veto",
+			"/api/next-moves/approve",
 		].includes(url.pathname)
 	) {
 		try {
@@ -1460,7 +1490,9 @@ if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")re
 if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();fetchLive();return}
 if(kind==="live"){var lp=document.getElementById("live-pop");lp.hidden=!lp.hidden;return}
 if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.hidden;return}
-if(kind==="move-approve"){msg("approval lands with queue_work (Task 6): "+b.getAttribute("data-id"));return}
+if(kind==="move-approve"){var aid=b.getAttribute("data-id");
+post("/api/next-moves/approve",{id:aid,by:"cockpit reviewer"})
+.then(function(r){msg(r.answer||(r.ok?"queued "+aid:"refused"));return fetchNextMoves()}).catch(function(e){msg("approve failed: "+e.message)});return}
 if(kind==="move-veto"){var why=prompt("Why veto this move? It stays on the record; the ranking sorts it last.","");if(why===null)return;
 post("/api/next-moves/veto",{id:b.getAttribute("data-id"),by:"cockpit reviewer",reason:why})
 .then(function(){msg("vetoed "+b.getAttribute("data-id"));return fetchNextMoves()}).catch(function(e){msg("veto failed: "+e.message)});return}
