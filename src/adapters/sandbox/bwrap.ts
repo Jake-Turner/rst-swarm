@@ -15,6 +15,8 @@ export interface SandboxSpec {
 	ro?: string[];
 	/** Working directory inside the sandbox. */
 	cwd: string;
+	/** Paths re-bound read-only AFTER the rw binds, so they stay read-only inside a writable path (P11). */
+	roOver?: string[];
 	/** Optional writable directory where agents drop visual evidence (screenshots/recordings) for the dashboard. */
 	evidenceDir?: string;
 }
@@ -88,6 +90,7 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 	if (ab) args.push("--ro-bind", ab.root, ab.root);
 	for (const p of spec.ro ?? []) args.push("--ro-bind", p, p);
 	for (const p of spec.rw) args.push("--bind", p, p);
+	for (const p of spec.roOver ?? []) args.push("--ro-bind", p, p);
 	if (spec.evidenceDir) args.push("--bind", spec.evidenceDir, spec.evidenceDir);
 	args.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "--chdir", spec.cwd);
 	// H-fix-4: an empty environment. The host's (session tokens, agent markers, sockets) never reaches a worker.

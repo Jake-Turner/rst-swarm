@@ -28,3 +28,23 @@ export function runDir(kind: string, baseDir = "/home/esp/projects/harness/runs"
 export function writeOutcome(dir: string, outcome: SwarmOutcome, extra: Record<string, unknown> = {}) {
 	writeFileSync(`${dir}/outcome.json`, JSON.stringify({ ...outcome, ...extra }, null, 2));
 }
+
+/** P11: the lab failed its preflight; nothing was spawned and nothing was spent. */
+export function writeLabBroken(dir: string, project: string, failures: Array<{ name: string; detail: string }>) {
+	writeFileSync(
+		`${dir}/outcome.json`,
+		JSON.stringify(
+			{
+				reason: "lab-broken",
+				costUsd: 0,
+				durationMs: 0,
+				perAgent: {},
+				errors: failures.map((f) => `lab ${project}: ${f.name}: ${f.detail}`),
+				unattempted: [],
+				unreported: [],
+			},
+			null,
+			2,
+		),
+	);
+}

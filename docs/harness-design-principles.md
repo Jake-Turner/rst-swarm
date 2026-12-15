@@ -24,11 +24,12 @@
 
 ## Proposed Principles (P9–P14)
 
-### P9 — Closed Worktree Lifecycle: Capture Before Prune `[PROPOSED]`
+### P9 — Closed Worktree Lifecycle: Capture Before Prune `[PARTIALLY ENFORCED]`
 - **Failure mode:** Treating `exitCode === 0` in a worktree as `"done"` leaves unmerged branches and dirty worktrees piling up; conversely, pruning a failed worktree without capturing its diff destroys salvageable evidence (e.g. uncommitted work after a deadline, or probes inside explore worktrees).
 - **Proposed invariant:**
-  - Every build run ends in one of two verified terminal states: committed to a named branch, or **patch-captured (`git diff` / bundle) with a non-empty capture check** before the worktree is removed.
-  - Explore runs copy probes/evidence into `runs/<id>/` and verify the copy before removing the worktree.
+  - Every build run ends in one of two verified terminal states: committed to a named branch, or **patch-captured (`git diff` / bundle) with a non-empty capture check** before the worktree is removed. `[ENFORCED: test/core/worktree-disposition.test.ts, test/core/worktree-archive.contract.ts]` (one binary patch of every dirty file, checked against the worktree's head and a fresh index; any doubt or error keeps the worktree.)
+  - Explore runs copy probes/evidence into `runs/<id>/` and verify the copy before removing the worktree. `[ENFORCED: test/core/worktree-disposition.test.ts, test/core/worktree-archive.contract.ts]` (probes are untracked files and are in the patch.)
+  - Removal is opt-in (`--prune`); capture is always on. `[PROPOSED: --prune opt-in until a founder decision]`
   - Only **build** tasks bind to a product milestone (`goalId` + `unblocks`); exploratory charters are not forced into fake milestone bindings.
 
 ### P10 — Cross-Run Organisational Memory With P3 Status & P2 Pull `[PROPOSED]`
@@ -38,12 +39,12 @@
   - **P3 preserved:** Every cross-run mailbox (`office-mail.jsonl`) and Vault entry carries an explicit epistemic status (`unverified` | `reproduced` | `refuted`).
   - **Structural collision guard:** Deduplicate in-flight builds by **overlapping touched paths / canonical area** (not solely by an LLM-invented string key, which fails when two workers name the same bug differently).
 
-### P11 — Lab-as-Code + Structural Gate Isolation `[PROPOSED]`
+### P11 — Lab-as-Code + Structural Gate Isolation `[PARTIALLY ENFORCED]`
 - **Failure mode:** Isolated worktrees lack project toolchains (e.g. `.venv/bin/pytest`), causing gate failures or fabricated runners (`e2b988e8`).
 - **Proposed invariant:**
-  - Each target repo declares its **Lab Contract** (absolute path to test runner, build command, browser binary, worktree env bootstrap).
-  - **Structural anti-fabrication:** The gate executes the declared runner by **absolute path from a read-only mount outside the worktree** (`bwrap --ro-bind`), making in-worktree runner shims structurally impossible rather than relying on fragile diff pattern-matching.
-  - **Fail-closed preflight:** Verify the declared tools execute before spawning a worker (with per-tool timeouts suited to the tool, e.g. longer for browser launch), spending `$0` in model tokens on a broken lab.
+  - Each target repo declares its **Lab Contract** (absolute path to test runner, build command, browser binary, worktree env bootstrap). `[PROPOSED]` for other repos until each has a `labs/*.json`; `labs/jobfind.json` exists.
+  - **Structural anti-fabrication:** The gate executes the declared runner by **absolute path from a read-only mount outside the worktree** (`bwrap --ro-bind`), making in-worktree runner shims structurally impossible rather than relying on fragile diff pattern-matching. `[ENFORCED: test/adapters/sandbox/lab-sandbox.test.ts]` (jobfind only; the overlay is `bwrap --ro-bind` after the writable binds.)
+  - **Fail-closed preflight:** Verify the declared tools execute before spawning a worker (with per-tool timeouts suited to the tool, e.g. longer for browser launch), spending `$0` in model tokens on a broken lab. `[ENFORCED: test/core/lab-contract.test.ts]` (jobfind only, via `--lab`.)
 
 ### P12 — Backpressure From Human Review & Landing Rate `[PROPOSED]`
 - **Failure mode:** Pushing waves purely from remaining subscription budget floods the middle of the pipeline while the true bottleneck — **human review and merge** (`AGENTS.md`: a human merges) — is saturated.

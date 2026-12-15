@@ -26,6 +26,8 @@ test("parseSwarmArgs: --root and --gate are stripped wherever they appear, besid
 		backend: "vibe",
 		root: "/tmp/jobfind",
 		gate: "python -m pytest -q",
+		prune: false,
+		lab: undefined,
 		args: ["tasks.json", "solo"],
 	});
 	assert.equal(parseSwarmArgs(["--root=/tmp/r", "--gate=pytest", "t.json"], {}).root, "/tmp/r", "--root= form");
@@ -112,4 +114,18 @@ test("gateVerifier(--gate): still refuses an empty diff without running the comm
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /no changes/);
 	assert.deepEqual(commands, []);
+});
+
+test("parseSwarmArgs: --prune is off by default and stripped when given", () => {
+	assert.equal(parseSwarmArgs(["t.json"], {}).prune, false);
+	const a = parseSwarmArgs(["t.json", "--prune", "solo"], {});
+	assert.equal(a.prune, true);
+	assert.deepEqual(a.args, ["t.json", "solo"]);
+});
+
+test("parseSwarmArgs: --lab is stripped and refused together with --gate", () => {
+	assert.equal(parseSwarmArgs(["--lab", "labs/x.json", "t.json"], {}).lab, "labs/x.json");
+	assert.equal(parseSwarmArgs(["t.json"], {}).lab, undefined);
+	assert.throws(() => parseSwarmArgs(["--lab", "l.json", "--gate", "pytest", "t.json"], {}), /--lab or --gate/);
+	assert.throws(() => parseSwarmArgs(["--lab"], {}), /--lab/);
 });
