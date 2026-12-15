@@ -1,0 +1,6 @@
+{
+  "id": "cs5-next-moves",
+  "title": "next_moves: ranked, explained candidates in MCP and the Cockpit",
+  "spec": "Implement Task 5 of docs/plans/2026-12-15-portfolio-control-surface.md exactly as written there (read the whole plan first: its 'What exists' section names the files and functions to reuse). Earlier tasks of that plan are already merged on your base branch; read their modules before using them. Keep src/core pure (no fs, process or network imports). AGENTS.md rules apply.",
+  "acceptance": "Every API, rule and listed test of Task 5 exists; the new tests fail without the change; npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

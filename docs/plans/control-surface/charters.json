@@ -1,0 +1,22 @@
+{
+  "root": "/home/esp/projects/harness/.claude/worktrees/orchestrate-mcp",
+  "about": "The harness's new portfolio control surface (docs/plans/2026-12-15-portfolio-control-surface.md): work ledger, portfolio weights, area coverage, the next_moves ranking and the queue_work tool in the rst-swarm MCP server and the Cockpit.",
+  "stakeholders": "Jake Turner (founder): wants the orchestrating agent to spend on what ships value for TTech first, the harness second, novelties last, and to see why on a live dashboard.",
+  "charters": [
+    {
+      "id": "ledger-truth",
+      "title": "Does the ledger tell the truth about work?",
+      "charter": "Explore src/core/work-ledger.ts and src/adapters/engine/read-work-ledger.ts with fixtures you build in a temp dir from the engine file shapes described in the plan, to discover where an item's state, run or verdict would be wrong: duplicate ids, verdicts matched to the wrong run, runs started close together, torn or missing files, items done but never judged. Oracle: the plan's rules and the engine queue-runner's own semantics. Report findings as Problem / Example / Oracle and state what you did not look at."
+    },
+    {
+      "id": "ranking-judgement",
+      "title": "Would the founder agree with next_moves?",
+      "charter": "Explore src/core/next-moves.ts, coverage.ts and portfolio.ts by building portfolios and ledgers that pit the founder's rules against each other (business project vs novelty, testability that unlocks a shallow important area vs a feature, a fix vs a feature, cheap vs expensive, shares nearly used up), to discover rankings a founder who ranks TTech over the harness over everything else would reject, and reasons ('why') that mislead. Oracle: the founder's stated rules quoted in the plan's Why. Report as Problem / Example / Oracle; say what you did not look at."
+    },
+    {
+      "id": "queue-work-safety",
+      "title": "Can queue_work spend money it should not?",
+      "charter": "Explore src/core/queue-work.ts, the EngineInbox port and its fs adapter, and the MCP and Cockpit approve paths, to discover any way to append work without an approver, past a spend share or the daily cap, twice for the same item, with a malformed or oversized row, or that corrupts an inbox file (concurrent appends, a torn last line). Oracle: the plan's refusal rules and AGENTS.md (P1: the harness enforces, prompts only explain). Report as Problem / Example / Oracle; say what you did not look at."
+    }
+  ]
+}
