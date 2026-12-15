@@ -9,6 +9,8 @@
  *  GET  /api/cockpit               presentation model (core/cockpit-viewmodel.ts): Round Earth nodes, vault memory, pace donut + wave cards
  *  GET  /api/pace                  today's pace plan + brief (core/budget-pace.ts over the billing config)
  *  GET  /evidence/<runId>/<agent>/<file>   safe static serving from runs/<runId>/evidence/<agent>/<file>
+ *  GET  /api/health                P13 process health (core/process-health.ts): ship rejections, lab preflights, worktree risk; informational
+ *  POST /api/health/ack            append {id, by, ts} to runs/health-acks.jsonl (P8: the founder acknowledges a rejected ship ticket)
  *  POST /api/image-feedback        append {ts, runId, spec, agent, file, note} to runs/image-feedback.jsonl
  *  POST /api/decision              append {ts, runId, spec, sha, worktree, title, verdict, note, imageNotes}
  *  POST /api/finding/retract       append a finding_retracted event to runs/<runId>/trace.jsonl (core/findings.ts)
@@ -51,7 +53,9 @@ import {
 	runCreatedAt,
 } from "../core/review-queue.ts";
 import { FsFindingStore } from "../adapters/fs/finding-store.ts";
+import { appendHealthAck, collectProcessHealth } from "../adapters/health/process-health.ts";
 import { retractFinding, visibleFindings } from "../core/findings.ts";
+import type { ProcessHealthReport } from "../core/process-health.ts";
 import {
 	buildTerritoryGraph,
 	canonicalSubsystemId,
@@ -737,6 +741,12 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 	const row = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
 	if (pathname === "/api/decision/knot" || pathname === "/api/decision/refute")
 		return handleDecisionNote(resolveVaultDir(runsDir), pathname, row, res);
+	if (pathname === "/api/health/ack") {
+		const id = str(row.id);
+		if (!id) return sendJson(res, 400, { error: "id required" });
+		appendHealthAck(runsDir, id, str(row.by) || "founder");
+		return sendJson(res, 200, { ok: true });
+	}
 	const runId = str(row.runId);
 	if (!runId || !safeSegment(runId)) return sendJson(res, 400, { error: "runId required" });
 	if (pathname === "/api/finding/retract") {
@@ -810,6 +820,8 @@ function serveEvidence(runsDir: string, segments: string[], res: ServerResponse)
 export interface UiOptions {
 	/** Injected ShipPort reader; defaults to none, so the stock UI shows a runway only for local tickets. */
 	readRunway?: RunwayReader;
+	/** Injected process-health reader; defaults to collectProcessHealth over the runs dir. */
+	readHealth?: () => Promise<ProcessHealthReport>;
 }
 
 export async function handle(
@@ -838,6 +850,8 @@ export async function handle(
 		const minExplore = raw === null ? undefined : Number.parseFloat(raw);
 		return sendJson(res, 200, readPace(minExplore));
 	}
+	if (req.method === "GET" && url.pathname === "/api/health")
+		return sendJson(res, 200, await (options.readHealth ?? (() => collectProcessHealth({ runsDir })))());
 	if (req.method === "GET" && segments[0] === "evidence") return serveEvidence(runsDir, segments, res);
 	if (
 		req.method === "POST" &&
@@ -847,6 +861,7 @@ export async function handle(
 			"/api/decision/knot",
 			"/api/decision/refute",
 			"/api/finding/retract",
+			"/api/health/ack",
 		].includes(url.pathname)
 	) {
 		try {
@@ -893,6 +908,14 @@ header .grow{flex:1}
 #pulse i{width:8px;height:8px;border-radius:50%;background:var(--fog)}
 #pulse.live i{background:var(--spec);animation:blink 1.4s ease-in-out infinite}
 @keyframes blink{50%{opacity:.25}}
+#health-pill{border-radius:999px;padding:3px 10px;white-space:nowrap}
+#health-pill.healthy{border-color:var(--ok);color:var(--ok);background:var(--ok-t)}
+#health-pill.degraded{border-color:var(--wall);color:var(--wall);background:var(--wall-t)}
+#health-pill.blocked{border-color:var(--risk);color:var(--risk);background:var(--risk-t)}
+#health-pop{position:fixed;top:56px;right:16px;width:min(420px,92vw);max-height:70vh;overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 10px 28px rgba(15,23,42,.18);z-index:15}
+#health-pop[hidden]{display:none}
+#health-pop .hrow{border-top:1px solid var(--line);padding:8px 0;color:var(--dim)}
+#health-pop .hrow.critical b{color:var(--risk)}
 #msg{color:var(--dim);max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{min-height:0;min-width:0;overflow:hidden}
 .tab[hidden]{display:none}
@@ -1004,6 +1027,7 @@ details[open] summary{margin-bottom:6px}
 <span class="grow"></span>
 <span id="msg"></span>
 <span id="pulse"><i></i><span id="pulsetxt">Idle</span></span>
+<button id="health-pill" class="healthy" data-act="health">Health</button>
 <button id="refresh" data-act="refresh">Refresh</button>
 </header>
 <main id="main">
@@ -1028,6 +1052,7 @@ details[open] summary{margin-bottom:6px}
 </main>
 </div>
 <div id="backdrop" hidden data-act="close-drawer"></div>
+<div id="health-pop" hidden role="dialog" aria-label="Process health"></div>
 <aside id="drawer" role="dialog" aria-label="Finding detail" aria-hidden="true"></aside>
 <div id="lightbox" hidden></div>
 <script>
@@ -1060,6 +1085,15 @@ document.getElementById("tab-"+t).className=tab===t?"on":"";
 document.getElementById(t).hidden=tab!==t})}
 function renderPulse(){var live=(territory.scouts||[]).length;var el=document.getElementById("pulse");
 el.className=live?"live":"";document.getElementById("pulsetxt").textContent=live?live+" scouts active":"Idle"}
+var health=null;
+function fetchHealth(){return getJson("/api/health").then(function(h){health=h;renderHealth()}).catch(function(){})}
+function renderHealth(){
+var p=document.getElementById("health-pill"),o=health?health.overall:"healthy",n=health?health.anomalies.length:0;
+p.className=o;p.textContent=o==="healthy"?"Healthy":cap1(o)+" · "+n;
+var rows=(health?health.anomalies:[]).map(function(a){
+return '<div class="hrow '+esc(a.severity)+'"><b>'+esc(a.project)+'</b> '+esc(a.headline)+'<div>'+esc(a.actionHint)+'</div>'+(a.ackId?'<button data-act="health-ack" data-id="'+esc(a.ackId)+'">Acknowledge</button>':"")+'</div>'});
+var bl=(health?health.backlog:[]).map(function(b){return esc(b.project)+": "+b.total+" worktrees, "+b.capturedKept+" captured"+(b.delta24h==null?"":" ("+(b.delta24h>=0?"+":"")+b.delta24h+" in 24h)")});
+document.getElementById("health-pop").innerHTML='<div><b>'+esc(health?health.summaryLine:"Checking health")+'</b></div>'+(rows.join("")||'<div class="empty">No anomalies.</div>')+(bl.length?'<div class="hrow">'+bl.join("<br>")+'</div>':"")}
 function projectData(){return cockpit.roundEarth[project]||{bedrock:"",nodes:[]}}
 function nodeByTitle(t){var ns=projectData().nodes;for(var i=0;i<ns.length;i++)if(ns[i].title===t)return ns[i];return null}
 function renderProjects(){
@@ -1202,7 +1236,9 @@ function cardOf(b){return lastCards[Number(b.getAttribute("data-card"))]}
 function act(b){
 var kind=b.getAttribute("data-act"),c;
 if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();return}
-if(kind==="refresh"){refresh();fetchMap();fetchCockpit();return}
+if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();return}
+if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.hidden;return}
+if(kind==="health-ack"){post("/api/health/ack",{id:b.getAttribute("data-id"),by:"cockpit reviewer"}).then(fetchHealth).catch(function(e){msg("ack failed: "+e.message)});return}
 if(kind==="project"){project=b.getAttribute("data-project");areaFilter=null;filter="all";popKey=null;drawerKey=null;renderProjects();renderMap();renderBoard();return}
 if(kind==="filter"){filter=b.getAttribute("data-filter");renderBoard();return}
 if(kind==="clear-area"){areaFilter=null;renderMap();renderBoard();return}
@@ -1320,6 +1356,8 @@ window.addEventListener("resize",scheduleLayout)}
 refresh();
 fetchMap();
 fetchCockpit();
+fetchHealth();
+setInterval(fetchHealth,60000);
 setInterval(function(){var a=document.activeElement;
 if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit()},5000);
 </script></body></html>`;

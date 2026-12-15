@@ -1,0 +1,14 @@
+{
+	"project": "ttech",
+	"root": "/home/esp/projects/harness/runs/ttech",
+	"runner": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "/home/esp/projects/harness/runs/ttech/clone/node_modules/.bin/vitest", "run", "tests/unit"],
+	"readOnly": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation", "/home/esp/projects/harness/runs/ttech/clone/node_modules"],
+	"probes": [
+		{ "name": "node", "argv": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "--version"], "timeoutMs": 10000 },
+		{
+			"name": "vitest",
+			"argv": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "/home/esp/projects/harness/runs/ttech/clone/node_modules/.bin/vitest", "--version"],
+			"timeoutMs": 30000
+		}
+	]
+}
