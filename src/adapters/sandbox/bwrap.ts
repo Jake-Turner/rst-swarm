@@ -3,7 +3,7 @@
  * (only the node install, cached Playwright/agent-browser binaries, and the run directory are
  * visible), /run/user hidden (no ssh-agent), and write access only to the given paths.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,27 @@ function findPlaywrightChrome(): {
 	return null;
 }
 
+/**
+ * Where a bind may mount, and what it mounts there. A harness worktree keeps node_modules and
+ * vendor as symlinks into the main checkout; bwrap refuses to mount onto a symlink destination,
+ * so the destination is resolved first (the source is resolved too: "same path" must mean the
+ * same inode). A path that does not exist is never handed to bwrap, which would fail on it.
+ */
+function bindPath(path: string, seen: Set<string>): { src: string; dest: string } | null {
+	if (!existsSync(path)) return null;
+	// realpath also fails on a symlink loop: skip a path bwrap could never mount.
+	let resolved: string;
+	try {
+		resolved = realpathSync(path);
+	} catch {
+		return null;
+	}
+	const dest = lstatSync(path).isSymbolicLink() ? resolved : path;
+	if (seen.has(dest)) return null;
+	seen.add(dest);
+	return { src: resolved, dest };
+}
+
 export function bwrapArgs(spec: SandboxSpec): string[] {
 	const home = homedir();
 	const ab = findAgentBrowser();
@@ -86,12 +107,20 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 		nodeInstallDir(),
 		nodeInstallDir(),
 	];
-	if (pw) args.push("--ro-bind", pw.cacheDir, pw.cacheDir);
-	if (ab) args.push("--ro-bind", ab.root, ab.root);
-	for (const p of spec.ro ?? []) args.push("--ro-bind", p, p);
-	for (const p of spec.rw) args.push("--bind", p, p);
-	for (const p of spec.roOver ?? []) args.push("--ro-bind", p, p);
-	if (spec.evidenceDir) args.push("--bind", spec.evidenceDir, spec.evidenceDir);
+	// Destinations already covered by a bind above: a later bind onto the same place either
+	// contradicts one of them (ro vs rw) or repeats it, and the roOver binds must still win, so
+	// only the first bind of a destination is emitted.
+	const seen = new Set<string>();
+	const bind = (flag: string, path: string) => {
+		const b = bindPath(path, seen);
+		if (b) args.push(flag, b.src, b.dest);
+	};
+	if (pw) bind("--ro-bind", pw.cacheDir);
+	if (ab) bind("--ro-bind", ab.root);
+	for (const p of spec.ro ?? []) bind("--ro-bind", p);
+	for (const p of spec.rw) bind("--bind", p);
+	for (const p of spec.roOver ?? []) bind("--ro-bind", p);
+	if (spec.evidenceDir) bind("--bind", spec.evidenceDir);
 	args.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "--chdir", spec.cwd);
 	// H-fix-4: an empty environment. The host's (session tokens, agent markers, sockets) never reaches a worker.
 	args.push("--clearenv");
