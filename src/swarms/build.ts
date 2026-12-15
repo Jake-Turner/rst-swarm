@@ -1,5 +1,5 @@
 /**
- * Build & Test swarm. Usage: node src/swarms/build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
+ * Build & Test swarm. Usage: node src/swarms/build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
  *  --root: the target repo root (a clone at <root>/clone; worktrees under <root>/wt), default TTECH_ROOT.
  *  --gate: a shell command run in the worktree (via sandboxedShellFor(root)) as the whole gate; default
  *          TTech's pre-commit.mjs --check-only + lint + vitest. It replaces only the checks, not the
@@ -16,7 +16,9 @@ import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { pickWinner } from "../core/metrics.ts";
 import { runSwarm } from "../core/swarm.ts";
+import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
+import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, sandboxedShellFor, worktreeDrift } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
@@ -39,11 +41,11 @@ interface Attempt {
 	agent: string;
 	wt: string;
 }
-const { backend, root, gate, args } = parseSwarmArgs(process.argv.slice(2));
+const { backend, root, gate, prune, args } = parseSwarmArgs(process.argv.slice(2));
 const [file, mode = "swarm", budget = "0.5", nArg = "3"] = args;
 if (!file || !["swarm", "solo", "bestof"].includes(mode))
 	throw new Error(
-		"usage: build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]",
+		"usage: build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]",
 	);
 const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
 /** Independent workers in one run, capped so the run stays under 6 concurrent sessions. */
@@ -254,12 +256,18 @@ const winner =
 			)
 		: undefined;
 const billing = { backend: factory.backend, billing: factory.billing };
+// P9: capture every worktree's uncommitted work into the run dir; remove only with --prune.
+const dispositions = closeRunWorktrees(
+	gitWorktreeArchive(),
+	attempts.map((a) => a.wt),
+	{ runDir: dir, remove: prune, trace },
+);
 writeOutcome(
 	dir,
 	outcome,
 	winner === undefined
-		? { mode, repo: clone, summary, ...billing }
-		: { mode, repo: clone, summary, winner, ...billing },
+		? { mode, repo: clone, dispositions, summary, ...billing }
+		: { mode, repo: clone, dispositions, summary, winner, ...billing },
 );
 try {
 	await gardenRun(dir);
@@ -274,6 +282,7 @@ console.log(
 		costUsd: outcome.costUsd.toFixed(3),
 		min: (outcome.durationMs / 60000).toFixed(1),
 		board: board.list().map((t) => `${t.id}:${t.status}/${t.reports.length}`),
+		kept: dispositions.filter((d) => d.action === "kept").length,
 		...(winner === undefined ? {} : { winner }),
 	}),
 );

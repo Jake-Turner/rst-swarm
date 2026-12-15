@@ -2,7 +2,7 @@
  * Exploration swarm: rst testers, one per charter, look for problems that threaten value in a target repo.
  * No builders. Testers share leads by mail, record everything as rst sessions, and report one explore
  * task each; the rst verifier accepts a report only if its sheet closed clean and its cited commands replay.
- * Usage: node src/swarms/explore.ts [--backend pi|vibe] <charters.json> [budgetUsd] [minutes]
+ * Usage: node src/swarms/explore.ts [--backend pi|vibe] [--prune] <charters.json> [budgetUsd] [minutes]
  * charters.json: [{ id, title, charter }] or { root?, about?, stakeholders?, charters } (at most 5)
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -11,7 +11,9 @@ import { Board } from "../core/board.ts";
 import { classifyOracles, type OracleFinding } from "../core/hiccups.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
+import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
+import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gitDirFor, makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
@@ -48,9 +50,10 @@ const explorerOpening = (spec: ExploreSpec, c: Charter) =>
 	`You are an exploratory TESTER (Rapid Software Testing) on ${spec.about}. cwd is your own git worktree of the repo. Your mission: find important problems that threaten value for ${spec.stakeholders} in this area: ${c.title}.`;
 
 if (import.meta.main) {
-	const { backend, args } = parseBackend(process.argv.slice(2));
+	const prune = process.argv.includes("--prune");
+	const { backend, args } = parseBackend(process.argv.slice(2).filter((a) => a !== "--prune"));
 	const [file, budget = "1.0", minutes = "30"] = args;
-	if (!file) throw new Error("usage: explore.ts [--backend pi|vibe] <charters.json> [budgetUsd] [minutes]");
+	if (!file) throw new Error("usage: explore.ts [--backend pi|vibe] [--prune] <charters.json> [budgetUsd] [minutes]");
 	const spec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
 	const { charters, root } = spec;
 	const dir = runDir("explore");
@@ -160,9 +163,17 @@ if (import.meta.main) {
 			},
 		};
 	});
+	// P9: capture every worktree's uncommitted work into the run dir; remove only with --prune.
+	const dispositions = closeRunWorktrees(gitWorktreeArchive(), [...wtOf.values()], {
+		runDir: dir,
+		remove: prune,
+		trace,
+	});
 	writeOutcome(dir, outcome, {
 		mode: "explore",
 		root,
+		repo: repoDir,
+		dispositions,
 		summary,
 		hiccups: classifyOracles(findings),
 		backend: factory.backend,
