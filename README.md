@@ -58,6 +58,12 @@ Each run writes a trace, outcome and cost to `runs/<timestamp>-<kind>/`. Explore
 
 Live runs spend real money. Every run takes a budget cap; keep it.
 
+To drive the swarm from Claude Code, register the MCP server once (absolute paths, so it works from any directory; a new session picks it up):
+
+    claude mcp add -s user -e RUNS_DIR=$PWD/runs -- rst-swarm node $PWD/src/adapters/mcp/server.ts
+
+`swarm_pulse` leads with process health, then what is in flight: the TTech engine's dispatcher (`ENGINE_QUEUE_STATE_FILE`, default `~/dev/TTech-project/engine/queue-state.json`) and every run in `runs/` without an outcome, with active minutes net of suspends. The Cockpit header pill shows the same. Both entry points default `RUNS_DIR` to this checkout's `runs/`; a linked worktree has none, so set it there.
+
 ## How an RST swarm behaves
 
 1. **Charters, board, and claims.** Exploration charters and tasks sit on a shared board. A tester must claim a charter before investigating; the claim is atomic, and the harness refuses a claim while the worker has unread mail.

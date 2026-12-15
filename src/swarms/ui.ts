@@ -55,10 +55,14 @@ import {
 	runCreatedAt,
 } from "../core/review-queue.ts";
 import { FsFindingStore } from "../adapters/fs/finding-store.ts";
-import { appendHealthAck, collectProcessHealth } from "../adapters/health/process-health.ts";
+import { collectProcessHealthOffThread } from "../adapters/health/health-worker.ts";
+import { appendHealthAck } from "../adapters/health/process-health.ts";
+import { defaultEngineStateFile, readLiveWork } from "../adapters/live-work/read-live-work.ts";
+import type { LiveWork } from "../core/live-work.ts";
 import { appendDecisionUndo, readDecisionHistory } from "../adapters/vault/decisions.ts";
 import { retractFinding, visibleFindings } from "../core/findings.ts";
 import type { ProcessHealthReport } from "../core/process-health.ts";
+import { type CachedReader, staleWhileRevalidate } from "../core/stale-while-revalidate.ts";
 import {
 	buildTerritoryGraph,
 	canonicalSubsystemId,
@@ -794,7 +798,7 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 		const id = str(row.id);
 		if (!id) return sendJson(res, 400, { error: "id required" });
 		appendHealthAck(runsDir, id, str(row.by) || "founder");
-		healthCache.delete(runsDir);
+		healthReader(runsDir).invalidate();
 		return sendJson(res, 200, { ok: true });
 	}
 	const runId = str(row.runId);
@@ -868,25 +872,20 @@ function serveEvidence(runsDir: string, segments: string[], res: ServerResponse)
 }
 
 const HEALTH_CACHE_TTL_MS = 60_000;
-const healthCache = new Map<string, { value: ProcessHealthReport; expiresAt: number }>();
-const healthInflight = new Map<string, Promise<ProcessHealthReport>>();
+const healthReaders = new Map<string, CachedReader<ProcessHealthReport>>();
+
+/** One stale-while-revalidate health reader per runs dir: a warm caller never waits for the worktree scan. */
+function healthReader(runsDir: string): CachedReader<ProcessHealthReport> {
+	let reader = healthReaders.get(runsDir);
+	if (!reader) {
+		reader = staleWhileRevalidate(() => collectProcessHealthOffThread({ runsDir }), HEALTH_CACHE_TTL_MS, Date.now);
+		healthReaders.set(runsDir, reader);
+	}
+	return reader;
+}
 
 function cachedProcessHealth(runsDir: string, forceRefresh = false): Promise<ProcessHealthReport> {
-	const now = Date.now();
-	const hit = healthCache.get(runsDir);
-	if (!forceRefresh && hit && hit.expiresAt > now) return Promise.resolve(hit.value);
-	const running = healthInflight.get(runsDir);
-	if (running) return running;
-	const p = collectProcessHealth({ runsDir })
-		.then((report) => {
-			healthCache.set(runsDir, { value: report, expiresAt: Date.now() + HEALTH_CACHE_TTL_MS });
-			return report;
-		})
-		.finally(() => {
-			healthInflight.delete(runsDir);
-		});
-	healthInflight.set(runsDir, p);
-	return p;
+	return healthReader(runsDir).get({ force: forceRefresh });
 }
 
 export interface UiOptions {
@@ -894,6 +893,8 @@ export interface UiOptions {
 	readRunway?: RunwayReader;
 	/** Injected process-health reader; defaults to collectProcessHealth over the runs dir. */
 	readHealth?: () => Promise<ProcessHealthReport>;
+	/** Injected live-work reader; defaults to the engine's queue state plus runs/ traces. */
+	readLive?: () => LiveWork;
 }
 
 /** The page HTML with the core helpers' source pasted in after its opening script tag, so the browser runs the real dedupe. */
@@ -935,6 +936,12 @@ export async function handle(
 		const force = url.searchParams.get("refresh") === "1";
 		const report = options.readHealth ? await options.readHealth() : await cachedProcessHealth(runsDir, force);
 		return sendJson(res, 200, report);
+	}
+	if (req.method === "GET" && url.pathname === "/api/live") {
+		const live = options.readLive
+			? options.readLive()
+			: readLiveWork({ runsDir, engineStateFile: defaultEngineStateFile() });
+		return sendJson(res, 200, live);
 	}
 	if (req.method === "GET" && segments[0] === "evidence") return serveEvidence(runsDir, segments, res);
 	if (
@@ -992,18 +999,20 @@ header nav{display:flex;gap:4px}
 header nav button{border:0;background:transparent;border-radius:6px;padding:7px 12px;color:var(--dim);font-weight:600}
 header nav button.on{background:var(--spec-t);color:var(--spec)}
 header .grow{flex:1}
-#pulse{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--fog-t);border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+#pulse{font:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--fog-t);border:1px solid var(--line);color:var(--dim);white-space:nowrap}
 #pulse.live{background:var(--spec-t);border-color:#c7d2fe;color:var(--spec)}
 #pulse i{width:8px;height:8px;border-radius:50%;background:var(--fog)}
 #pulse.live i{background:var(--spec);animation:blink 1.4s ease-in-out infinite}
+#pulse.warn{background:var(--wall-t);border-color:var(--wall);color:var(--wall)}
+#pulse.warn i{background:var(--wall)}
 @keyframes blink{50%{opacity:.25}}
 #health-pill{border-radius:999px;padding:3px 10px;white-space:nowrap}
 #health-pill.healthy{border-color:var(--ok);color:var(--ok);background:var(--ok-t)}
 #health-pill.degraded{border-color:var(--wall);color:var(--wall);background:var(--wall-t)}
 #health-pill.blocked{border-color:var(--risk);color:var(--risk);background:var(--risk-t)}
-#health-pop{position:fixed;top:56px;right:16px;width:min(420px,92vw);max-height:70vh;overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 10px 28px rgba(15,23,42,.18);z-index:15}
-#health-pop[hidden]{display:none}
-#health-pop .hrow{border-top:1px solid var(--line);padding:8px 0;color:var(--dim)}
+#health-pop,#live-pop{position:fixed;top:56px;right:16px;width:min(420px,92vw);max-height:70vh;overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 10px 28px rgba(15,23,42,.18);z-index:15}
+#health-pop[hidden],#live-pop[hidden]{display:none}
+#health-pop .hrow,#live-pop .hrow{border-top:1px solid var(--line);padding:8px 0;color:var(--dim)}
 #health-pop .hrow.critical b{color:var(--risk)}
 #msg{color:var(--dim);max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{min-height:0;min-width:0;overflow:hidden}
@@ -1116,8 +1125,8 @@ details[open] summary{margin-bottom:6px}
 </nav>
 <span class="grow"></span>
 <span id="msg"></span>
-<span id="pulse"><i></i><span id="pulsetxt">Idle</span></span>
-<button id="health-pill" class="healthy" data-act="health">Health</button>
+<button id="pulse" data-act="live" aria-label="Work in flight"><i></i><span id="pulsetxt">Idle</span></button>
+<button id="health-pill" data-act="health">Health: checking</button>
 <button id="refresh" data-act="refresh">Refresh</button>
 </header>
 <main id="main">
@@ -1143,6 +1152,7 @@ details[open] summary{margin-bottom:6px}
 </div>
 <div id="backdrop" hidden data-act="close-drawer"></div>
 <div id="health-pop" hidden role="dialog" aria-label="Process health"></div>
+<div id="live-pop" hidden role="dialog" aria-label="Work in flight"></div>
 <aside id="drawer" role="dialog" aria-label="Finding detail" aria-hidden="true"></aside>
 <div id="lightbox" hidden></div>
 <script>
@@ -1173,8 +1183,19 @@ function renderTabs(){
 ["review","vault","pace"].forEach(function(t){
 document.getElementById("tab-"+t).className=tab===t?"on":"";
 document.getElementById(t).hidden=tab!==t})}
-function renderPulse(){var live=(territory.scouts||[]).length;var el=document.getElementById("pulse");
-el.className=live?"live":"";document.getElementById("pulsetxt").textContent=live?live+" scouts active":"Idle"}
+var liveWork=null;
+function fetchLive(){return getJson("/api/live").then(function(l){liveWork=l;renderPulse()}).catch(function(){})}
+/** The pill reads live work (dispatcher queue + runs/ traces); the map's scouts only fill in before it loads. */
+function renderPulse(){var el=document.getElementById("pulse"),txt=document.getElementById("pulsetxt");
+if(!liveWork){var n=(territory.scouts||[]).length;el.className=n?"live":"";txt.textContent=n?n+" scouts active":"Idle";return}
+var items=liveWork.inFlight||[],d=liveWork.dispatcher||{state:"absent"};
+var active=items.some(function(i){return i.state==="active"});
+var warn=items.some(function(i){return i.state!=="active"})||d.state==="stale";
+el.className=warn?"warn":active?"live":"";
+txt.textContent=liveWork.headline+(d.state==="paused"?" · paused":d.state==="stale"?" · dispatcher stale":"");
+var head='<div><b>Dispatcher: '+esc(d.state)+'</b>'+(d.heartbeatAgeS==null?"":' · heartbeat '+d.heartbeatAgeS+'s')+(d.todaySpendUsd==null?"":' · $'+Number(d.todaySpendUsd).toFixed(2)+' today')+(d.dailyCapEur==null?"":' of EUR '+d.dailyCapEur)+(d.maxConcurrent==null?"":' · '+d.maxConcurrent+' slots')+'</div>';
+var rows=items.map(function(i){return '<div class="hrow"><b>'+esc(i.state)+'</b> '+esc(i.title)+'<div>'+i.activeMin+(i.deadlineMin==null?"":" of "+i.deadlineMin)+' active min ('+i.wallMin+' wall)'+(i.budgetUsd==null?"":' · budget $'+i.budgetUsd)+(i.lastEventMin==null?"":' · last event '+i.lastEventMin+' min ago')+'</div><div class="muted">'+esc(i.runId||i.id)+'</div></div>'});
+document.getElementById("live-pop").innerHTML=head+(rows.join("")||'<div class="empty">Nothing in flight.</div>')}
 var health=null;
 function fetchHealth(){return getJson("/api/health").then(function(h){health=h;renderHealth()}).catch(function(){})}
 function renderHealth(){
@@ -1341,7 +1362,8 @@ function cardOf(b){return lastCards[Number(b.getAttribute("data-card"))]}
 function act(b){
 var kind=b.getAttribute("data-act"),c;
 if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();return}
-if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();return}
+if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();fetchLive();return}
+if(kind==="live"){var lp=document.getElementById("live-pop");lp.hidden=!lp.hidden;return}
 if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.hidden;return}
 if(kind==="health-ack"){post("/api/health/ack",{id:b.getAttribute("data-id"),by:"cockpit reviewer"}).then(fetchHealth).catch(function(e){msg("ack failed: "+e.message)});return}
 if(kind==="project"){project=b.getAttribute("data-project");areaFilter=null;filter="all";popKey=null;drawerKey=null;renderProjects();renderMap();renderBoard();return}
@@ -1441,11 +1463,13 @@ if(el.getAttribute("data-act")==="vproj"){vaultProj=el.getAttribute("data-p");re
 act(el)});
 document.addEventListener("click",function(e){
 var t=e.target;
+var lpop=document.getElementById("live-pop");if(lpop&&lpop.hidden===false&&!(t&&t.closest&&t.closest("#live-pop,#pulse")))lpop.hidden=true;
 if(t&&t.closest&&t.closest("#health-pop,#health-pill"))return;
 var hp=document.getElementById("health-pop");if(!hp.hidden)hp.hidden=true},true);
 document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;
 var lb=document.getElementById("lightbox");
 if(!lb.hidden){lb.hidden=true;return}
+var lpe=document.getElementById("live-pop");if(lpe&&lpe.hidden===false)lpe.hidden=true;
 var hp=document.getElementById("health-pop");if(!hp.hidden){hp.hidden=true;return}
 if(drawerKey){drawerKey=null;renderDrawer()}});
 var LAYOUT_CONTAINERS="#app,header,header nav,main,.split,.pane,#mapwrap,#runway,#projects,.legend,.filters,#front,.card,.l1,.l2,.l3,.page,.pills,.strip,.panel,.sect,.mix,.wavehd,.top,.foot,.acts,.thumbs";
@@ -1475,14 +1499,15 @@ refresh();
 fetchMap();
 fetchCockpit();
 fetchHealth();
+fetchLive();
 setInterval(fetchHealth,60000);
 setInterval(function(){var a=document.activeElement;
-if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit()},5000);
+if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit();fetchLive()},5000);
 </script></body></html>`;
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
 	const port = Number(process.argv[2] ?? 4710) || 4710;
-	const runsDir = resolve(process.env.RUNS_DIR ?? "runs");
+	const runsDir = resolve(process.env.RUNS_DIR ?? join(import.meta.dirname, "..", "..", "runs"));
 	if (!existsSync(runsDir))
 		console.log(`(no runs at ${runsDir}; set RUNS_DIR to point at an existing runs/ directory)`);
 	startUi(runsDir, port).then(({ url }) => console.log(`Command Center on ${url} (runs: ${runsDir})`));

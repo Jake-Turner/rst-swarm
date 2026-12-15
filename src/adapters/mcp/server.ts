@@ -41,7 +41,10 @@ import type { ProcessHealthReport } from "../../core/process-health.ts";
 import { classifyShipOutcome, type ShipPort, type ShipRequest } from "../../core/ship-port.ts";
 import { canonicalSubsystemId, type Scout, type TerritoryGraph } from "../../core/territory-map.ts";
 import { readPace, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
-import { collectProcessHealth } from "../health/process-health.ts";
+import type { LiveWork } from "../../core/live-work.ts";
+import { staleWhileRevalidate } from "../../core/stale-while-revalidate.ts";
+import { collectProcessHealthOffThread } from "../health/health-worker.ts";
+import { defaultEngineStateFile, readLiveWork } from "../live-work/read-live-work.ts";
 import { GitMergeShipAdapter } from "../ship/git-merge.ts";
 import { TTechShipAdapter } from "../ship/ttech-ship.ts";
 import { appendCalibration, appendDecision, readCalibrations, readDecisions } from "../vault/decisions.ts";
@@ -67,6 +70,10 @@ export interface McpDeps {
 	readPace: () => unknown;
 	/** P13 process health, informational. Optional: a reader that is absent or throws leaves the pulse as it was. */
 	readHealth?: () => Promise<ProcessHealthReport>;
+	/** How long the pulse waits for a cold health scan before saying it is still scanning; 2 s by default. */
+	healthWaitMs?: number;
+	/** What is running now: the dispatcher and each in-flight run. Optional, like readHealth. */
+	readLive?: () => LiveWork;
 	/** A local page read as data: what the probe reports about it. */
 	probeUrl: (url: string, viewport?: string) => Promise<string>;
 	now: () => Date;
@@ -314,30 +321,89 @@ export function steerDecision(deps: McpDeps, args: SteerDecisionArgs): string {
 	return "Refuted " + calibration.subsystem + ": " + calibration.note;
 }
 
-async function readHealthSafely(deps: McpDeps): Promise<ProcessHealthReport | undefined> {
+/** Health for the pulse: the report, "scanning" when a cold scan outlasts the wait, or undefined when absent or broken. */
+async function readHealthSafely(deps: McpDeps): Promise<ProcessHealthReport | "scanning" | undefined> {
+	if (!deps.readHealth) return undefined;
+	let timer: NodeJS.Timeout | undefined;
+	const wait = new Promise<"scanning">((ok) => {
+		timer = setTimeout(() => ok("scanning"), deps.healthWaitMs ?? 2_000);
+	});
 	try {
-		return deps.readHealth ? await deps.readHealth() : undefined;
+		return await Promise.race([deps.readHealth(), wait]);
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** The dispatcher and every in-flight run, one line each, for the pulse. */
+export function renderLiveWork(live: LiveWork): string[] {
+	const d = live.dispatcher;
+	const dispatcher =
+		d.state === "absent"
+			? "dispatcher: absent (no engine queue state)"
+			: [
+					"dispatcher: " + d.state,
+					d.heartbeatAgeS === null ? "" : "heartbeat " + d.heartbeatAgeS + "s",
+					d.todaySpendUsd === undefined ? "" : "$" + d.todaySpendUsd.toFixed(2) + " spent today",
+					d.dailyCapEur === undefined ? "" : "cap EUR " + d.dailyCapEur,
+					d.maxConcurrent === undefined ? "" : d.maxConcurrent + " slots",
+				]
+					.filter(Boolean)
+					.join(", ");
+	const items = live.inFlight.map((i) =>
+		[
+			"- [" + i.state + "] " + i.id + (i.title !== i.id ? ": " + i.title : ""),
+			i.activeMin +
+				(i.deadlineMin === undefined ? "" : " of " + i.deadlineMin) +
+				" active min (" +
+				i.wallMin +
+				" wall)",
+			i.budgetUsd === undefined ? "" : "budget $" + i.budgetUsd,
+			i.lastEventMin === null ? "no trace yet" : "last event " + i.lastEventMin + " min ago",
+			i.runId && i.runId !== i.id ? "run " + i.runId : "",
+		]
+			.filter(Boolean)
+			.join(" | "),
+	);
+	return ["in flight: " + live.headline, dispatcher, ...items];
+}
+
+function readLiveSafely(deps: McpDeps): LiveWork | undefined {
+	try {
+		return deps.readLive?.();
 	} catch {
 		return undefined;
 	}
 }
 
 /** The swarm pulse: who is live, what is unread, what today costs. */
-export function renderPulse(deps: McpDeps, graph: TerritoryGraph, health?: ProcessHealthReport): string {
+export function renderPulse(
+	deps: McpDeps,
+	graph: TerritoryGraph,
+	health?: ProcessHealthReport | "scanning",
+	live?: LiveWork,
+): string {
 	const scouts = liveScouts(deps.readQueue());
 	const mail = deps.readInbox().length;
 	const names =
 		scouts.length === 0 ? "none" : scouts.map((s) => s.worker + (s.activity ? " " + s.activity : "")).join(", ");
-	const head = health
-		? [
-				health.summaryLine,
-				...health.anomalies.map(
-					(a) => `- [${a.severity.toUpperCase()}] ${a.project}/${a.category}: ${a.headline} -> ${a.actionHint}`,
-				),
-			]
-		: [];
+	const head =
+		health === "scanning"
+			? ["Process health: still scanning worktrees (first scan after start); ask again shortly"]
+			: health
+				? [
+						health.summaryLine,
+						...health.anomalies.map(
+							(a) =>
+								`- [${a.severity.toUpperCase()}] ${a.project}/${a.category}: ${a.headline} -> ${a.actionHint}`,
+						),
+					]
+				: [];
 	return [
 		...head,
+		...(live ? renderLiveWork(live) : []),
 		"live scouts: " + names,
 		"on the map: " + graph.scouts.length + " live scout(s)",
 		"inbox rows: " + mail,
@@ -369,7 +435,9 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 		if (name === "steer_decision") return textResult(steerDecision(deps, parseSteerDecisionArgs(args)));
 		if (name === "ship_lane") return textResult(await callShipLane(deps, parseShipLaneArgs(args)));
 		if (name === "swarm_pulse")
-			return textResult(renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps)));
+			return textResult(
+				renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps), readLiveSafely(deps)),
+			);
 		throw new McpArgError("unknown tool " + name);
 	} catch (e) {
 		return errorResult((e as Error).message);
@@ -471,8 +539,9 @@ async function probeSummary(url: string, viewport?: string): Promise<string> {
 
 /** The live dependencies: runs/, the Vault, the ShipPorts and today's pace. */
 export function liveDeps(env: Record<string, string | undefined> = process.env): McpDeps {
-	const runsDir = resolve(env.RUNS_DIR ?? "runs");
+	const runsDir = resolve(env.RUNS_DIR ?? join(import.meta.dirname, "..", "..", "..", "runs"));
 	const vaultDir = resolveVaultDir(runsDir);
+	const health = staleWhileRevalidate(() => collectProcessHealthOffThread({ runsDir }), 60_000, Date.now);
 	return {
 		runsDir,
 		vaultDir,
@@ -483,7 +552,8 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		readTerritory: () => readTerritoryMap(runsDir),
 		readVault: () => readVault(runsDir, vaultDir),
 		readPace: () => readPace(),
-		readHealth: () => collectProcessHealth({ runsDir }),
+		readHealth: () => health.get(),
+		readLive: () => readLiveWork({ runsDir, engineStateFile: defaultEngineStateFile(env) }),
 		probeUrl: probeSummary,
 		now: () => new Date(),
 	};
@@ -497,6 +567,7 @@ export function serve(
 	},
 ): void {
 	const deps = liveDeps();
+	deps.readHealth?.().catch(() => {}); // warm the worktree scan so the first pulse does not wait for it
 	const write = (reply: JsonRpcReply | null) => {
 		if (reply) streams.output.write(JSON.stringify(reply) + "\n");
 	};

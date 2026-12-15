@@ -398,3 +398,46 @@ test("mcp server: swarm_pulse leads with process health and lists each anomaly b
 	);
 	assert.match(broken.content[0]!.text, /^live scouts:/, "a failing health reader must not break the pulse");
 });
+
+test("mcp server: swarm_pulse names the dispatcher and each in-flight run with its active time and budget", async () => {
+	const readLive = () => ({
+		dispatcher: {
+			state: "running" as const,
+			heartbeatAgeS: 2,
+			todaySpendUsd: 9.66,
+			dailyCapEur: 50,
+			maxConcurrent: 3,
+		},
+		inFlight: [
+			{
+				id: "tt-fix-x",
+				runId: "r1",
+				title: "Fix consent",
+				state: "active" as const,
+				wallMin: 240,
+				activeMin: 39.5,
+				lastEventMin: 0.5,
+				budgetUsd: 3,
+				deadlineMin: 45,
+				pid: 42,
+			},
+		],
+		headline: "1 running",
+	});
+	const text = (await call(deps({ readLive }), "swarm_pulse")).content[0]!.text;
+	assert.match(text, /in flight: 1 running/);
+	assert.match(text, /dispatcher: running, heartbeat 2s, \$9\.66 spent today, cap EUR 50, 3 slots/);
+	assert.match(
+		text,
+		/- \[active\] tt-fix-x: Fix consent \| 39\.5 of 45 active min \(240 wall\) \| budget \$3 \| last event 0\.5 min ago \| run r1/,
+	);
+	assert.ok(text.indexOf("in flight:") < text.indexOf("live scouts:"));
+});
+
+test("mcp server: a cold health scan does not hold the pulse past its wait", async () => {
+	const started = Date.now();
+	const text = (await call(deps({ readHealth: () => new Promise(() => {}), healthWaitMs: 20 }), "swarm_pulse"))
+		.content[0]!.text;
+	assert.ok(Date.now() - started < 1_000);
+	assert.match(text, /^Process health: still scanning/);
+});
