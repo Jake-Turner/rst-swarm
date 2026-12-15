@@ -56,6 +56,7 @@ import {
 } from "../core/review-queue.ts";
 import { FsFindingStore } from "../adapters/fs/finding-store.ts";
 import { appendHealthAck, collectProcessHealth } from "../adapters/health/process-health.ts";
+import { appendDecisionUndo, readDecisionHistory } from "../adapters/vault/decisions.ts";
 import { retractFinding, visibleFindings } from "../core/findings.ts";
 import type { ProcessHealthReport } from "../core/process-health.ts";
 import {
@@ -520,7 +521,25 @@ export interface CockpitState {
 	/** Round Earth nodes per project, every canonical area present. */
 	roundEarth: Record<string, { bedrock: string; nodes: RoundEarthNode[] }>;
 	memory: {
-		deferrals: { project: string; area: string; headline: string; rationale: string; wakeTrigger: string }[];
+		activity: {
+			id: string;
+			project: string;
+			area: string;
+			act: string;
+			by: string;
+			title: string;
+			rationale: string;
+			ts: string;
+			undone?: { by: string; reason?: string; ts: string };
+		}[];
+		deferrals: {
+			id?: string;
+			project: string;
+			area: string;
+			headline: string;
+			rationale: string;
+			wakeTrigger: string;
+		}[];
 		calibrations: { project: string; area: string; claim: string; correction: string }[];
 		seams: { tool: string; why: string; payoff?: string; tester: string }[];
 	};
@@ -615,18 +634,42 @@ export async function readCockpit(
 			nodes: buildRoundEarthModel({ project, signals: signals.get(project) ?? [], scouts }),
 		};
 	}
+	const activity: CockpitState["memory"]["activity"] = [];
 	const deferrals: CockpitState["memory"]["deferrals"] = [];
 	const calibrations: CockpitState["memory"]["calibrations"] = [];
 	for (const project of KNOWN_PROJECTS) {
+		const history = readDecisionHistory(vaultDir, project);
+		const undoneIds = new Set(history.filter((d) => d.undone).map((d) => d.id));
+		for (const d of history) {
+			const area = foldToCanonicalArea(project, d.subsystem || d.title) ?? d.subsystem;
+			activity.push({
+				id: d.id,
+				project,
+				area,
+				act: d.act,
+				by: d.by ?? "pm",
+				title: summarizeHeadline(d.title),
+				rationale: summarizeHeadline(d.rationale ?? "", 140),
+				ts: d.ts,
+				...(d.undone ? { undone: d.undone } : {}),
+			});
+		}
 		for (const row of readJsonl<Record<string, unknown>>(join(vaultDir, project, "decisions.jsonl"))) {
-			const area = foldToCanonicalArea(project, str(row.subsystem) || str(row.findingTitle));
+			if (row.kind === "undo") continue;
+			const id = str(row.id);
+			if (id && undoneIds.has(id)) continue;
+			const area = foldToCanonicalArea(project, str(row.subsystem) || str(row.findingTitle) || str(row.title));
 			if (area)
 				deferrals.push({
+					...(id ? { id } : {}),
 					project,
 					area,
-					headline: summarizeHeadline(str(row.findingTitle)),
+					headline: summarizeHeadline(str(row.findingTitle) || str(row.title)),
 					rationale: summarizeHeadline(str(row.rationale), 140),
-					wakeTrigger: str(row.wakeTrigger),
+					wakeTrigger:
+						typeof row.wakeTrigger === "string"
+							? row.wakeTrigger
+							: str((row.wakeTrigger as Record<string, unknown> | undefined)?.milestone),
 				});
 		}
 		for (const row of readJsonl<Record<string, unknown>>(join(vaultDir, project, "calibrations.jsonl"))) {
@@ -640,6 +683,7 @@ export async function readCockpit(
 				});
 		}
 	}
+	activity.sort((a, b) => b.ts.localeCompare(a.ts));
 	const seams = vault.toolBacklog.map((t) => ({
 		tool: summarizeHeadline(t.tool, 70),
 		why: summarizeHeadline(t.why, 140),
@@ -649,7 +693,7 @@ export async function readCockpit(
 	return {
 		projects: [...KNOWN_PROJECTS],
 		roundEarth,
-		memory: { deferrals, calibrations, seams },
+		memory: { activity, deferrals, calibrations, seams },
 		pace: readPaceView(),
 	};
 }
@@ -733,10 +777,24 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 	const row = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
 	if (pathname === "/api/decision/knot" || pathname === "/api/decision/refute")
 		return handleDecisionNote(resolveVaultDir(runsDir), pathname, row, res);
+	if (pathname === "/api/decision/undo") {
+		const project = str(row.project).trim();
+		const id = str(row.id).trim();
+		if (!safeSegment(project) || !id) return sendJson(res, 400, { error: "project and id required" });
+		appendDecisionUndo(resolveVaultDir(runsDir), {
+			project,
+			targetId: id,
+			by: str(row.by).trim() || "pm",
+			reason: str(row.reason).trim().slice(0, NOTE_LIMIT),
+			ts: new Date().toISOString(),
+		});
+		return sendJson(res, 200, { ok: true, id });
+	}
 	if (pathname === "/api/health/ack") {
 		const id = str(row.id);
 		if (!id) return sendJson(res, 400, { error: "id required" });
 		appendHealthAck(runsDir, id, str(row.by) || "founder");
+		healthCache.delete(runsDir);
 		return sendJson(res, 200, { ok: true });
 	}
 	const runId = str(row.runId);
@@ -809,6 +867,28 @@ function serveEvidence(runsDir: string, segments: string[], res: ServerResponse)
 	res.end(body);
 }
 
+const HEALTH_CACHE_TTL_MS = 60_000;
+const healthCache = new Map<string, { value: ProcessHealthReport; expiresAt: number }>();
+const healthInflight = new Map<string, Promise<ProcessHealthReport>>();
+
+function cachedProcessHealth(runsDir: string, forceRefresh = false): Promise<ProcessHealthReport> {
+	const now = Date.now();
+	const hit = healthCache.get(runsDir);
+	if (!forceRefresh && hit && hit.expiresAt > now) return Promise.resolve(hit.value);
+	const running = healthInflight.get(runsDir);
+	if (running) return running;
+	const p = collectProcessHealth({ runsDir })
+		.then((report) => {
+			healthCache.set(runsDir, { value: report, expiresAt: Date.now() + HEALTH_CACHE_TTL_MS });
+			return report;
+		})
+		.finally(() => {
+			healthInflight.delete(runsDir);
+		});
+	healthInflight.set(runsDir, p);
+	return p;
+}
+
 export interface UiOptions {
 	/** Injected ShipPort reader; defaults to none, so the stock UI shows a runway only for local tickets. */
 	readRunway?: RunwayReader;
@@ -851,8 +931,11 @@ export async function handle(
 		const minExplore = raw === null ? undefined : Number.parseFloat(raw);
 		return sendJson(res, 200, readPace(minExplore));
 	}
-	if (req.method === "GET" && url.pathname === "/api/health")
-		return sendJson(res, 200, await (options.readHealth ?? (() => collectProcessHealth({ runsDir })))());
+	if (req.method === "GET" && url.pathname === "/api/health") {
+		const force = url.searchParams.get("refresh") === "1";
+		const report = options.readHealth ? await options.readHealth() : await cachedProcessHealth(runsDir, force);
+		return sendJson(res, 200, report);
+	}
 	if (req.method === "GET" && segments[0] === "evidence") return serveEvidence(runsDir, segments, res);
 	if (
 		req.method === "POST" &&
@@ -861,6 +944,7 @@ export async function handle(
 			"/api/decision",
 			"/api/decision/knot",
 			"/api/decision/refute",
+			"/api/decision/undo",
 			"/api/finding/retract",
 			"/api/health/ack",
 		].includes(url.pathname)
@@ -878,6 +962,7 @@ export async function handle(
 export async function startUi(runsDir: string, port = 4710, options: UiOptions = {}) {
 	const server = createServer((req, res) => void handle(runsDir, req, res, options));
 	await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
+	if (port !== 0 && !options.readHealth) void cachedProcessHealth(runsDir);
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 	return { url, server };
 }
@@ -1294,6 +1379,10 @@ if(kind==="refute"){c=cardOf(b);if(!c)return;
 var correction=prompt("One-line correction to the oracle","ADR 00xx allows this");if(correction===null)return;
 post("/api/decision/refute",{project:c.project,subsystem:c.areaId,refutedClaim:c.problem,correction:correction})
 .then(function(j){knotted[c.key]=true;drawerKey=null;msg("calibrated "+j.note.id);renderBoard();fetchCockpit()}).catch(function(e){msg("error: "+e.message)});return}
+if(kind==="decision-undo"){
+var why=prompt("Optional reason for undoing this decision (teaches future agent calls)","");if(why===null)return;
+post("/api/decision/undo",{project:b.getAttribute("data-p"),id:b.getAttribute("data-id"),reason:why,by:"pm"})
+.then(function(){msg("undone "+b.getAttribute("data-id"));fetchCockpit()}).catch(function(e){msg("undo failed: "+e.message)});return}
 if(kind==="queue-seam"){msg("seam queued: "+b.getAttribute("data-tool"));return}
 if(kind==="queue-wave"){msg("wave queued");return}
 if(kind==="queue"){msg("queued "+b.getAttribute("data-title"));return}
@@ -1307,10 +1396,14 @@ function memCard(kind,badge,title,lines,extra){
 return '<article class="card k-'+kind+'"><div class="l1"><span class="badge '+kind+'">'+esc(badge)+'</span><h3>'+esc(title)+'</h3></div>'+lines.map(function(l){return '<div class="muted">'+esc(l)+'</div>'}).join("")+(extra||"")+'</article>'}
 function renderVault(){
 var body=document.getElementById("vaultbody");if(!body)return;
-var m=cockpit.memory||{deferrals:[],calibrations:[],seams:[]};
+var m=cockpit.memory||{activity:[],deferrals:[],calibrations:[],seams:[]};
 var inP=function(x){return vaultProj==="all"||x.project===vaultProj};
-var d=m.deferrals.filter(inP),c=m.calibrations.filter(inP);
+var a=(m.activity||[]).filter(inP),d=m.deferrals.filter(inP),c=m.calibrations.filter(inP);
 var h=projPills(vaultProj);
+h+='<div class="sect"><h2>Agent &amp; PM Decision Log<small>'+a.length+'</small></h2>'+(a.length?a.map(function(x){
+var who=x.by==="agent"?"AGENT":"PM";
+var extra=x.undone?'<div class="muted" style="margin-top:4px">Undone by '+esc(x.undone.by)+(x.undone.reason?": "+esc(x.undone.reason):"")+'</div>':'<div class="l3" style="margin-top:6px"><button data-act="decision-undo" data-p="'+esc(x.project)+'" data-id="'+esc(x.id)+'">Undo</button></div>';
+return memCard(x.undone?"plain":x.by==="agent"?"spec":"wall",who+" · "+x.act.toUpperCase(),x.title,[x.area+(x.rationale?" — "+x.rationale:"")],extra)}).join(""):'<div class="empty">No logged decisions yet.</div>')+'</div>';
 h+='<div class="sect"><h2>Knotted Deferrals<small>'+d.length+'</small></h2>'+(d.length?d.map(function(x){
 return memCard("wall",x.area,x.headline,[x.rationale],'<span class="wake">wake: '+esc(x.wakeTrigger)+'</span>')}).join(""):'<div class="empty">Nothing deferred.</div>')+'</div>';
 h+='<div class="sect"><h2>Oracle Calibrations<small>'+c.length+'</small></h2>'+(c.length?c.map(function(x){

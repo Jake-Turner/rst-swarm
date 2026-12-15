@@ -33,11 +33,43 @@ export interface DecisionRecord {
 	act: FounderAct;
 	/** Impact-first headline, as the founder reads it. */
 	title: string;
-	/** The founder's 1-line rationale (why knot, why refute). */
+	/** The founder's or agent's 1-line rationale (why knot, why refute). */
 	rationale?: string;
 	wakeTrigger?: WakeTrigger;
+	/** Who made the call ("agent" for MCP act-then-ratify, "founder" / "pm" for human). */
+	by?: string;
 	/** ISO timestamp. */
 	ts: string;
+}
+
+/** Append-only undo event for an act-then-ratify decision (never mutates prior rows). */
+export interface DecisionUndoRecord {
+	kind: "undo";
+	targetId: string;
+	project: string;
+	by: string;
+	reason?: string;
+	ts: string;
+}
+
+export interface AnnotatedDecision extends DecisionRecord {
+	undone?: { by: string; reason?: string; ts: string };
+}
+
+/** Pure filter: removes any decision whose id appears in the undone set. */
+export function activeDecisions(records: DecisionRecord[], undos: DecisionUndoRecord[]): DecisionRecord[] {
+	const undone = new Set(undos.map((u) => u.targetId));
+	return records.filter((r) => !undone.has(r.id));
+}
+
+/** Pure view for the PM Undo Log: annotates every decision with its undo record if reversed. */
+export function annotateDecisions(records: DecisionRecord[], undos: DecisionUndoRecord[]): AnnotatedDecision[] {
+	const byTarget = new Map<string, DecisionUndoRecord>();
+	for (const u of undos) byTarget.set(u.targetId, u);
+	return records.map((r) => {
+		const u = byTarget.get(r.id);
+		return u ? { ...r, undone: { by: u.by, ...(u.reason ? { reason: u.reason } : {}), ts: u.ts } } : { ...r };
+	});
 }
 
 /** One refuted oracle: the 1-line correction future explore prompts carry (Refute × HTSM Vault). */

@@ -291,6 +291,7 @@ export function steerDecision(deps: McpDeps, args: SteerDecisionArgs): string {
 			title: note.findingTitle,
 			rationale: note.rationale,
 			wakeTrigger: { paths: [note.wakeTrigger] },
+			by: "agent",
 			ts: note.ts,
 		};
 		appendDecision(deps.vaultDir, record);

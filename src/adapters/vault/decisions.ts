@@ -9,8 +9,12 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+	activeDecisions,
+	annotateDecisions,
+	type AnnotatedDecision,
 	canonicalSubsystem,
 	type DecisionRecord,
+	type DecisionUndoRecord,
 	type FounderAct,
 	type Frame,
 	type OracleCalibration,
@@ -80,6 +84,7 @@ const str = (value: unknown, fallback = ""): string => (typeof value === "string
 function asDecision(row: unknown, project: string): DecisionRecord | null {
 	if (!row || typeof row !== "object") return null;
 	const raw = row as Record<string, unknown>;
+	if (raw.kind === "undo") return null;
 	const id = str(raw.id).trim();
 	if (!id) return null;
 	const owner = str(raw.project) || project;
@@ -96,6 +101,7 @@ function asDecision(row: unknown, project: string): DecisionRecord | null {
 		act === "knot" && (paths.length > 0 || milestone)
 			? { ...(paths.length > 0 ? { paths } : {}), ...(milestone ? { milestone } : {}) }
 			: undefined;
+	const by = str(raw.by).trim();
 	return {
 		id,
 		project: owner,
@@ -106,15 +112,66 @@ function asDecision(row: unknown, project: string): DecisionRecord | null {
 		title: str(raw.title),
 		...(str(raw.rationale).trim() ? { rationale: str(raw.rationale) } : {}),
 		...(wakeTrigger ? { wakeTrigger } : {}),
+		...(by ? { by } : {}),
 		ts: str(raw.ts),
 	};
 }
 
-/** Every decision recorded for a project, oldest first (file order is append order). */
+function asUndo(row: unknown, project: string): DecisionUndoRecord | null {
+	if (!row || typeof row !== "object") return null;
+	const raw = row as Record<string, unknown>;
+	if (raw.kind !== "undo") return null;
+	const targetId = str(raw.targetId).trim();
+	if (!targetId) return null;
+	const reason = str(raw.reason).trim();
+	return {
+		kind: "undo",
+		targetId,
+		project: str(raw.project) || project,
+		by: str(raw.by).trim() || "pm",
+		...(reason ? { reason } : {}),
+		ts: str(raw.ts),
+	};
+}
+
+/** Every undo event recorded for a project, oldest first. */
+export function readDecisionUndos(vaultDir: string, project: string): DecisionUndoRecord[] {
+	if (!safeSegment(project)) return [];
+	return readJsonlRows<unknown>(decisionsPath(vaultDir, project))
+		.map((row) => asUndo(row, project))
+		.filter((u): u is DecisionUndoRecord => u !== null);
+}
+
+/** Every active (non-undone) decision recorded for a project, oldest first. */
 export function readDecisions(vaultDir: string, project: string): DecisionRecord[] {
 	if (!safeSegment(project)) return [];
 	const rows = readJsonlRows<unknown>(decisionsPath(vaultDir, project));
-	return rows.map((row) => asDecision(row, project)).filter((d): d is DecisionRecord => d !== null);
+	const all = rows.map((row) => asDecision(row, project)).filter((d): d is DecisionRecord => d !== null);
+	const undos = rows.map((row) => asUndo(row, project)).filter((u): u is DecisionUndoRecord => u !== null);
+	return activeDecisions(all, undos);
+}
+
+/** Full decision history (active + undone) for the PM Async Review / Undo Log. */
+export function readDecisionHistory(vaultDir: string, project: string): AnnotatedDecision[] {
+	if (!safeSegment(project)) return [];
+	const rows = readJsonlRows<unknown>(decisionsPath(vaultDir, project));
+	const all = rows.map((row) => asDecision(row, project)).filter((d): d is DecisionRecord => d !== null);
+	const undos = rows.map((row) => asUndo(row, project)).filter((u): u is DecisionUndoRecord => u !== null);
+	return annotateDecisions(all, undos);
+}
+
+/** Appends an undo event for an existing decision id without mutating history. */
+export function appendDecisionUndo(vaultDir: string, undo: Omit<DecisionUndoRecord, "kind">): string {
+	if (!safeSegment(undo.project)) throw new Error(`unsafe project name: ${undo.project}`);
+	if (!undo.targetId.trim()) throw new Error("targetId is required to undo a decision");
+	return appendRow(decisionsPath(vaultDir, undo.project), {
+		kind: "undo",
+		targetId: undo.targetId.trim(),
+		project: undo.project,
+		by: undo.by.trim() || "pm",
+		...(undo.reason?.trim() ? { reason: undo.reason.trim() } : {}),
+		ts: undo.ts,
+	});
 }
 
 /**
