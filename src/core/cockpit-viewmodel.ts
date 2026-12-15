@@ -316,10 +316,10 @@ export interface PaceWaveItem {
 	};
 }
 
-/** Drop local paths from card-surface text: absolute, home-relative and docs/ references. */
+/** Drop local filesystem paths from card-surface text while preserving web routes like /demos/dental. */
 export function stripPaths(text: string): string {
 	return text
-		.replace(/(?:^|(?<=[\s("']))(?:\/|~\/|\.\.?\/|docs\/)[^\s,;)"']*/g, "")
+		.replace(/(?:^|(?<=[\s("']))(?:\/(?:home|Users|tmp|var|etc|opt|srv)\/|~\/|\.\.?\/|docs\/)[^\s,;)"']*/g, "")
 		.replace(/\s+/g, " ")
 		.replace(/\s+([,.;:])/g, "$1")
 		.replace(/\(\s*\)/g, "")
@@ -347,7 +347,8 @@ export function translatePaceValue(item: PaceWaveItem): {
 		?.replace(/[.\s]+$/, "");
 	const lead = VALUE_LEAD[item.activity.kind] ?? "Moves forward:";
 	const subject = scopeSentence || headline;
-	const lowered = subject.charAt(0).toLowerCase() + subject.slice(1);
+	const keepCase = subject.length > 1 && /[A-Z]/.test(subject.charAt(1));
+	const lowered = keepCase ? subject : subject.charAt(0).toLowerCase() + subject.slice(1);
 	return {
 		headline,
 		valueLine: summarizeHeadline(`${lead} ${lowered}`, VALUE_MAX),

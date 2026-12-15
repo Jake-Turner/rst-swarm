@@ -1077,7 +1077,7 @@ p.push('<defs><marker id="arr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="
 p.push('<ellipse cx="320" cy="260" rx="250" ry="200" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="2 4"></ellipse>');
 p.push('<text class="sub" x="320" y="38" text-anchor="middle">Surface — where people live</text>');
 p.push('<ellipse cx="320" cy="260" rx="150" ry="115" fill="#eef2ff" stroke="#c7d2fe" stroke-dasharray="2 4"></ellipse>');
-p.push('<text class="sub" x="320" y="157" text-anchor="middle">Subterranean — submarines</text>');
+p.push('<text class="sub" x="320" y="362" text-anchor="middle">Subterranean — submarines</text>');
 p.push('<circle cx="320" cy="260" r="62" fill="#e2e8f0" stroke="#94a3b8"></circle>');
 p.push('<text x="320" y="252" text-anchor="middle" font-size="11" font-weight="700">Bedrock</text>');
 var bl=String(data.bedrock||"").split(" · ");
@@ -1283,3 +1283,11 @@ fetchCockpit();
 setInterval(function(){var a=document.activeElement;
 if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit()},5000);
 </script></body></html>`;
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+	const port = Number(process.argv[2] ?? 4710) || 4710;
+	const runsDir = resolve(process.env.RUNS_DIR ?? "runs");
+	if (!existsSync(runsDir))
+		console.log(`(no runs at ${runsDir}; set RUNS_DIR to point at an existing runs/ directory)`);
+	startUi(runsDir, port).then(({ url }) => console.log(`Command Center on ${url} (runs: ${runsDir})`));
+}
