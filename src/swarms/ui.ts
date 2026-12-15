@@ -60,6 +60,7 @@ import {
 	buildTerritoryGraph,
 	canonicalSubsystemId,
 	canonicalSubsystemTitle,
+	isOnRunway,
 	type ScoutInput,
 	type SpecFold,
 	type TerritoryGraph,
@@ -461,17 +462,6 @@ function isLive(worker: QueueStateWorker): boolean {
 	return !/^(done|idle|stopped|closed|failed)$/i.test(worker.status ?? "");
 }
 
-/** A ship ticket is on the runway only when it is verified or still moving. */
-function onRunway(state: string): boolean {
-	return (
-		state === "verified" ||
-		state === "queued" ||
-		state === "merging" ||
-		state === "mr_pipeline" ||
-		state === "verifying"
-	);
-}
-
 /** Each project's ShipPort `list()`, injected so tests never touch git or the network. */
 export type RunwayReader = (project: string) => Promise<{ id: string; branch: string; sha?: string; state: string }[]>;
 
@@ -506,7 +496,7 @@ export async function readTerritoryMap(
 	for (const project of vault.projects) {
 		try {
 			for (const ticket of await readRunway(project)) {
-				if (onRunway(ticket.state)) runway.push({ ...ticket, id: ticket.id || `${project}-${ticket.branch}` });
+				if (isOnRunway(ticket.state)) runway.push({ ...ticket, id: ticket.id || `${project}-${ticket.branch}` });
 			}
 		} catch {
 			// a project with no working ShipPort simply has no runway
@@ -1105,7 +1095,7 @@ var el=document.getElementById("runway");var runway=[];
 if(!runway.length){el.hidden=true;el.innerHTML="";return}
 el.hidden=false;
 el.innerHTML='<span class="t">Shipping Runway</span>'+runway.map(function(t){
-return '<span class="tk">'+esc(t.id)+' · '+esc(t.state)+' · '+esc(t.branch)+'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button></span>'}).join("")}
+return '<span class="tk">'+esc(t.id)+' · '+esc(t.state)+' · '+esc(t.branch)+(t.shippable===false?'':'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button>')+'</span>'}).join("")}
 function petalFill(s){return s==="risk"?"#dc2626":s==="clear"?"#059669":s==="wall"?"#fffbeb":"#f1f5f9"}
 function petalStroke(s){return s==="risk"?"#991b1b":s==="clear"?"#047857":s==="wall"?"#d97706":"#cbd5e1"}
 function nodePositions(nodes){
@@ -1198,7 +1188,7 @@ f.innerHTML=labels.map(function(l){return '<button class="'+(filter===l[0]?"on":
 var host=document.getElementById("front");
 if(filter==="runway"){
 var rw=runwayItems();
-host.innerHTML=rw.length?rw.map(function(t){return '<article class="card k-runway"><div class="l1"><span class="badge runway">RUNWAY</span><h3>'+esc(t.branch)+'</h3></div><div class="l2"><span class="chip">'+esc(t.id)+'</span><span class="chip">'+esc(t.state)+'</span><span class="chip">'+esc(t.sha||"no sha")+'</span></div><div class="l3"><button class="primary" data-act="ship" data-id="'+esc(t.id)+'">Ship &rarr;</button></div></article>'}).join(""):'<div class="empty">Nothing on the runway.</div>';
+host.innerHTML=rw.length?rw.map(function(t){return '<article class="card k-runway"><div class="l1"><span class="badge runway">RUNWAY</span><h3>'+esc(t.branch)+'</h3></div><div class="l2"><span class="chip">'+esc(t.id)+'</span><span class="chip">'+esc(t.state)+'</span><span class="chip">'+esc(t.sha||"no sha")+'</span></div><div class="l3">'+(t.shippable===false?'<span class="muted">In flight — not shippable yet.</span>':'<button class="primary" data-act="ship" data-id="'+esc(t.id)+'">Ship &rarr;</button>')+'</div></article>'}).join(""):'<div class="empty">Nothing on the runway.</div>';
 lastCards=[];return}
 lastCards=all.filter(function(c){return (filter==="all"||c.kind===filter)&&(!areaFilter||c.area===areaFilter)});
 host.innerHTML=lastCards.length?lastCards.map(cardHtml).join(""):'<div class="empty">No headline here. Quiet ground is not safe ground — check the fog on the map.</div>';

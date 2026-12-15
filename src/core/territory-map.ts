@@ -27,12 +27,22 @@ export interface Scout {
 	elapsedMs: number;
 }
 
-/** A verified branch waiting on, or already using, the Shipping Runway. */
+/** A branch waiting on, or already using, the Shipping Runway. */
 export interface RunwayTicket {
 	id: string;
 	branch: string;
 	sha?: string;
 	state: string;
+	/** True only once the ticket is verified, i.e. this one can be clicked to ship. */
+	shippable?: boolean;
+}
+
+/** ShipPort states that belong on the runway: ready to ship, or still in flight. */
+const RUNWAY_STATES = new Set(["queued", "merging", "mr_pipeline", "verifying", "verified"]);
+
+/** Whether a ShipPort ticket is runway news at all; terminal states never are. */
+export function isOnRunway(state: string): boolean {
+	return RUNWAY_STATES.has(state);
 }
 
 /** One canonical subsystem: the box on the map, its fog, its satellites. */
@@ -304,8 +314,9 @@ export function buildTerritoryGraph(input: TerritoryInput): TerritoryGraph {
 			};
 		});
 
-	const runway = [...(input.runway ?? [])]
-		.filter((t) => t.state !== "rejected")
+	const runway = (input.runway ?? [])
+		.filter((t) => isOnRunway(t.state))
+		.map((t) => ({ ...t, shippable: t.state === "verified" }))
 		.sort((a, b) => a.id.localeCompare(b.id));
 	if (runway.length > 0) projects.push({ name: "ship", kind: "runway", nodes: [], runway });
 

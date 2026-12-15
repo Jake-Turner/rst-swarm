@@ -367,9 +367,58 @@ test("ui: a verified ShipPort ticket puts the branch on the runway and nothing e
 		return seen;
 	};
 	assert.deepEqual(await runwayOf([{ id: "SHIP-0040", branch: "feat/hero", sha: "abc1234", state: "verified" }]), [
-		{ id: "SHIP-0040", branch: "feat/hero", sha: "abc1234", state: "verified" },
+		{ id: "SHIP-0040", branch: "feat/hero", sha: "abc1234", state: "verified", shippable: true },
 	]);
 	assert.deepEqual(await runwayOf([{ id: "SHIP-0041", branch: "feat/old", state: "rejected" }]), []);
+	assert.deepEqual(await runwayOf([{ id: "SHIP-0042", branch: "feat/merged", sha: "deadbee", state: "merged" }]), []);
+});
+
+test("ui: queued and in-flight ShipPort tickets show on the runway as not shippable", async () => {
+	let seen: { id: string; state: string; shippable?: boolean }[] = [];
+	await withUi(
+		async (base) => {
+			const graph = await json(await fetch(`${base}api/territory-map`));
+			const runway = graph.projects.find((p: { kind: string }) => p.kind === "runway");
+			seen = runway ? runway.runway : [];
+		},
+		{
+			readRunway: async () => [
+				{ id: "SHIP-0047", branch: "feat/queued", sha: "abc0047", state: "queued" },
+				{ id: "SHIP-0048", branch: "feat/merging", sha: "abc0048", state: "merging" },
+				{ id: "SHIP-0049", branch: "feat/verified", sha: "abc0049", state: "verified" },
+				{ id: "SHIP-0050", branch: "feat/failed", sha: "abc0050", state: "failed" },
+			],
+		},
+	);
+	assert.deepEqual(
+		seen.map((t) => [t.id, t.shippable]),
+		[
+			["SHIP-0047", false],
+			["SHIP-0048", false],
+			["SHIP-0049", true],
+		],
+		"queued and merging tickets are in flight on the runway; the failed one is terminal and stays off it",
+	);
+});
+
+test("ui: only a verified ticket draws a Ship button on the runway", async () => {
+	await withUi(
+		async (base) => {
+			const html = await (await fetch(base)).text();
+			const el = runPage(html.match(/<script>([\s\S]*?)<\/script>/)![1]!, base);
+			await new Promise((r) => setTimeout(r, 400));
+			const strip = el("runway").innerHTML as string;
+			assert.ok(strip.includes("SHIP-0047") && strip.includes("SHIP-0049"), "in-flight and verified tickets both show");
+			assert.ok(!strip.includes("data-act=\"ship\" data-id=\"SHIP-0047\""), "a queued ticket offers no Ship button");
+			assert.ok(strip.includes("data-act=\"ship\" data-id=\"SHIP-0049\""), "the verified ticket can be shipped");
+		},
+		{
+			readRunway: async () => [
+				{ id: "SHIP-0047", branch: "feat/queued", sha: "abc0047", state: "queued" },
+				{ id: "SHIP-0049", branch: "feat/verified", sha: "abc0049", state: "verified" },
+			],
+		},
+	);
 });
 
 test("ui: POST /api/decision/knot appends a knotted deferral to vault/<project>/decisions.jsonl", async () => {
