@@ -24,12 +24,11 @@ if (import.meta.main) {
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
 	const ds = closeRunWorktrees(gitWorktreeArchive(), paths, { runDir: dir, remove: prune, trace });
 	for (const d of ds) console.log(`${d.action.padEnd(7)} ${d.path}  ${d.reason}`);
-	console.log(
-		JSON.stringify({
-			dir,
-			stale: paths.length,
-			removed: ds.filter((d) => d.action === "removed").length,
-			kept: ds.filter((d) => d.action === "kept").length,
-		}),
-	);
+	const summary = {
+		stale: paths.length,
+		removed: ds.filter((d) => d.action === "removed").length,
+		kept: ds.filter((d) => d.action === "kept").length,
+	};
+	trace.write({ kind: "sweep_end", ...summary });
+	console.log(JSON.stringify({ dir, ...summary }));
 }
