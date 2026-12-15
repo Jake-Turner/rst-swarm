@@ -671,10 +671,16 @@ export async function liveQueueWork(
 	const move = view.moves.find((candidate) => candidate.id === id);
 	if (!move) return refusalLine("unknown-move");
 	const ledger = (deps.readLedger ?? ((dir: string) => readWorkLedger({ runsDir: dir })))(runsDir);
-	const result = planQueueWork({ move, approvedBy, ledger, nowIso: new Date().toISOString() });
+	const portfolio = view.portfolio ?? loadPortfolio();
+	const result = planQueueWork({
+		move,
+		approvedBy,
+		ledger,
+		spend: { portfolio, spentTodayByKey: view.spentTodayByKey, dailyCapEur: view.dailyCapEur },
+		nowIso: new Date().toISOString(),
+	});
 	if (!result.ok) return refusalLine(result.reason);
 	(deps.inbox ?? defaultEngineInbox()).append(result.row);
-	const portfolio = view.portfolio ?? loadPortfolio();
 	const headroom = spendHeadroomEur(
 		portfolio,
 		result.row.project ?? move.project,

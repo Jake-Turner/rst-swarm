@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NextMove } from "../../src/core/next-moves.ts";
+import type { Portfolio } from "../../src/core/portfolio.ts";
 import {
+	MAX_APPROVER_LENGTH,
 	parseGapMoveId,
 	planQueueWork,
 	queueRowId,
@@ -13,9 +15,21 @@ import {
 	refusalLine,
 	type LedgerRow,
 	type QueueWorkInput,
+	type QueueWorkSpend,
 } from "../../src/core/queue-work.ts";
 
 const NOW = "2026-12-15T20:00:00.000Z";
+
+/** ttech gets 70% of the €40 cap; "other" covers every unlisted project. */
+const PORTFOLIO: Portfolio = {
+	weights: { ttech: 3, jobfind: 0.3 },
+	defaultWeight: 0.3,
+	spendShare: { ttech: 0.7, other: 0.1 },
+	mission: { title: "", steps: [] },
+};
+
+/** Room to spend, so the cap tests say what they mean: €28 of ttech's €28 share, nothing else. */
+const ROOMY: QueueWorkSpend = { portfolio: PORTFOLIO, spentTodayByKey: { ttech: 0 }, dailyCapEur: 40 };
 
 function move(over: Partial<NextMove> & Pick<NextMove, "id" | "project">): NextMove {
 	return {
@@ -34,7 +48,7 @@ function ledgerItem(over: Partial<LedgerRow> & Pick<LedgerRow, "id">): LedgerRow
 }
 
 const plan = (over: Partial<QueueWorkInput> & Pick<QueueWorkInput, "move">) =>
-	planQueueWork({ approvedBy: "founder", ledger: [], nowIso: NOW, ...over });
+	planQueueWork({ approvedBy: "founder", ledger: [], spend: ROOMY, nowIso: NOW, ...over });
 
 test("queue work: an approval without a name is refused, whatever the move", () => {
 	const held = ledgerItem({ id: "wave-ttech-portal-1" });
@@ -177,5 +191,59 @@ test("queue work: the answer names the row, its cost and the project share left"
 	assert.equal(refusalLine("blocked"), "refused: blocked");
 	assert.equal(refusalLine("already-open"), "refused: already-open");
 	assert.equal(refusalLine("no-approver"), "refused: no-approver");
+	assert.equal(refusalLine("bad-approver"), "refused: bad-approver");
 	assert.equal(refusalLine("unknown-move"), "refused: unknown-move");
+});
+
+test("queue work: a move over its project's share is refused at write time, whatever the ranking said", () => {
+	// ttech's share is €40 × 0.7 = €28. The move was ranked before €27 of ttech spend landed, and its
+	// €2 no longer fits in the €1 that is left.
+	const m = move({ id: "wave-ttech-portal-1", project: "ttech", estCostEur: 2 });
+	const held = ledgerItem({ id: "wave-ttech-portal-1" });
+	const spend: QueueWorkSpend = { portfolio: PORTFOLIO, spentTodayByKey: { ttech: 27 }, dailyCapEur: 40 };
+	assert.deepEqual(plan({ move: m, ledger: [held], spend }), { ok: false, reason: "blocked" });
+	// €2 into exactly €2 left still fits: the refusal is the overspend, not a rounding wobble.
+	assert.equal(plan({ move: m, ledger: [held], spend: { ...spend, spentTodayByKey: { ttech: 26 } } }).ok, true);
+});
+
+test("queue work: a move over the daily cap is refused at write time, whatever the ranking said", () => {
+	// ttech's share is (€40 × 0.7) − €20 = €8, so the share allows it; the day's cap does not.
+	const m = move({ id: "wave-ttech-portal-1", project: "ttech", estCostEur: 2 });
+	const held = ledgerItem({ id: "wave-ttech-portal-1" });
+	const spend: QueueWorkSpend = { portfolio: PORTFOLIO, spentTodayByKey: { ttech: 20, other: 19 }, dailyCapEur: 40 };
+	assert.deepEqual(plan({ move: m, ledger: [held], spend }), { ok: false, reason: "blocked" });
+	assert.equal(
+		plan({ move: m, ledger: [held], spend: { ...spend, spentTodayByKey: { ttech: 20, other: 18 } } }).ok,
+		true,
+	);
+});
+
+test("queue work: a gap over its share is refused too, so no source skips the caps", () => {
+	const m = move({ id: "gap:ttech:portal", source: "gap", project: "ttech", kind: "explore", estCostEur: 2 });
+	const spend: QueueWorkSpend = { portfolio: PORTFOLIO, spentTodayByKey: { ttech: 27 }, dailyCapEur: 40 };
+	assert.deepEqual(plan({ move: m, ledger: [], spend }), { ok: false, reason: "blocked" });
+});
+
+test("queue work: a released item is capped on its own estimate, not the move's", () => {
+	// The ledger says the item costs €5 and the move was ranked at €2; €4 of ttech's €28 share is left.
+	// The released row spends the ledger's €5, so it must be refused even though the move's €2 would fit.
+	const held = ledgerItem({ id: "wave-ttech-portal-1", project: "ttech", estCostEur: 5 });
+	const m = move({ id: "wave-ttech-portal-1", project: "ttech", estCostEur: 2 });
+	const spend: QueueWorkSpend = { portfolio: PORTFOLIO, spentTodayByKey: { ttech: 24 }, dailyCapEur: 40 };
+	assert.deepEqual(plan({ move: m, ledger: [held], spend }), { ok: false, reason: "blocked" });
+});
+
+test("queue work: an approver name longer than the cap is refused, and a name at the cap is kept", () => {
+	const m = move({ id: "wave-ttech-portal-1", project: "ttech" });
+	const held = ledgerItem({ id: "wave-ttech-portal-1" });
+	const long = "a".repeat(MAX_APPROVER_LENGTH + 1);
+	assert.deepEqual(plan({ move: m, ledger: [held], approvedBy: long }), { ok: false, reason: "bad-approver" });
+	assert.deepEqual(plan({ move: m, ledger: [held], approvedBy: " " + long + " " }), {
+		ok: false,
+		reason: "bad-approver",
+	});
+	const at = plan({ move: m, ledger: [held], approvedBy: "b".repeat(MAX_APPROVER_LENGTH) });
+	assert.equal(at.ok, true);
+	if (!at.ok) return;
+	assert.equal(at.row.approvedBy.length, MAX_APPROVER_LENGTH, "a name at the cap is stored trimmed, whole");
 });

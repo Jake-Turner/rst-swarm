@@ -974,12 +974,19 @@ export async function queueWork(runsDir: string, id: string, approvedBy: string)
 	const move = view.moves.find((candidate) => candidate.id === id);
 	if (!move) return refusalLine("unknown-move");
 	const ledger = readWorkLedger({ runsDir });
-	const result = planQueueWork({ move, approvedBy, ledger, nowIso: new Date().toISOString() });
+	const portfolio = loadPortfolio();
+	const result = planQueueWork({
+		move,
+		approvedBy,
+		ledger,
+		spend: { portfolio, spentTodayByKey: view.spentTodayByKey, dailyCapEur: view.dailyCapEur },
+		nowIso: new Date().toISOString(),
+	});
 	if (!result.ok) return refusalLine(result.reason);
 	defaultEngineInbox().append(result.row);
 	return queueWorkLine(
 		result.row,
-		spendHeadroomEur(loadPortfolio(), result.row.project ?? move.project, view.spentTodayByKey, view.dailyCapEur),
+		spendHeadroomEur(portfolio, result.row.project ?? move.project, view.spentTodayByKey, view.dailyCapEur),
 	);
 }
 

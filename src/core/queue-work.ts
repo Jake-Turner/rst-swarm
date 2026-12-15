@@ -8,9 +8,10 @@
  */
 import type { QueuedRow } from "./engine-inbox-port.ts";
 import type { NextMove } from "./next-moves.ts";
+import { type Portfolio, spendHeadroomEur } from "./portfolio.ts";
 import type { InboxRow } from "./work-ledger.ts";
 
-export type QueueWorkRefusal = "no-approver" | "blocked" | "already-open" | "unknown-move";
+export type QueueWorkRefusal = "no-approver" | "bad-approver" | "blocked" | "already-open" | "unknown-move";
 
 export type QueueWorkResult = { ok: true; row: QueuedRow } | { ok: false; reason: QueueWorkRefusal };
 
@@ -20,6 +21,16 @@ export type LedgerRow = Pick<InboxRow, "id"> &
 		state: string;
 	};
 
+/**
+ * Today's spend and today's cap, as the ranking saw them. The rows this module writes are checked
+ * against live figures again, so a stale approval cannot spend past a share or the cap.
+ */
+export interface QueueWorkSpend {
+	portfolio: Portfolio;
+	spentTodayByKey: Record<string, number>;
+	dailyCapEur: number;
+}
+
 export interface QueueWorkInput {
 	/** The move the caller approved, already ranked and capped. */
 	move: NextMove;
@@ -27,14 +38,37 @@ export interface QueueWorkInput {
 	approvedBy: string;
 	/** The ledger the move's state is read from: what the engine already holds is not queued twice. */
 	ledger: LedgerRow[];
+	/** Today's spend per share key and the cap it counts against. */
+	spend: QueueWorkSpend;
 	nowIso: string;
 }
 
 /** The source every row this module writes carries: the engine dispatches it without asking again. */
 const PACED_SOURCE = "pace-wave";
 const GAP_PREFIX = "gap:";
+/** The longest approver name a row carries: a name, not a paragraph pasted into the inbox. */
+export const MAX_APPROVER_LENGTH = 120;
 
 const trimmed = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+/** A cost of nothing (or nonsense) spends nothing; anything else is what the row will cost. */
+const costOf = (move: NextMove): number =>
+	typeof move.estCostEur === "number" && Number.isFinite(move.estCostEur) ? Math.max(0, move.estCostEur) : 0;
+
+/**
+ * Why the caps refuse the row, or undefined when they allow it. Both are re-checked against the
+ * figures passed in: the project's share first, then the day's cap over everything already spent.
+ */
+function capRefusal(spend: QueueWorkSpend, project: string, cost: number): "share" | "cap" | undefined {
+	const headroom = spendHeadroomEur(spend.portfolio, project, spend.spentTodayByKey, spend.dailyCapEur);
+	if (cost > headroom) return "share";
+	const spentTotal = Object.values(spend.spentTodayByKey).reduce(
+		(sum, spent) => sum + (typeof spent === "number" && Number.isFinite(spent) ? spent : 0),
+		0,
+	);
+	const cap = Number.isFinite(spend.dailyCapEur) ? Math.max(0, spend.dailyCapEur) : 0;
+	return spentTotal + cost > cap ? "cap" : undefined;
+}
 
 /**
  * The id a gap move becomes: `nm-<project>-<areaId>-<base36 time>`. Readable in the inbox, and unique
@@ -116,18 +150,34 @@ export function refusalLine(reason: QueueWorkRefusal): string {
 
 /**
  * The decision: one row to append, or the single reason it cannot be. The order is the reason a caller
- * reads first: no approver (nothing is queued anonymously), a blocked move (the caps are not
- * negotiable), a move the engine already holds, and only then a move that cannot be named at all.
+ * reads first: no approver (nothing is queued anonymously), an approver name too long to be one, a
+ * blocked move (the caps are not negotiable), the caps re-checked against live spend, a move the
+ * engine already holds, and only then a move that cannot be named at all.
  */
 export function planQueueWork(input: QueueWorkInput): QueueWorkResult {
 	const approvedBy = trimmed(input.approvedBy);
 	if (approvedBy === "") return { ok: false, reason: "no-approver" };
+	if (approvedBy.length > MAX_APPROVER_LENGTH) return { ok: false, reason: "bad-approver" };
 
 	const move = input.move;
 	if (move.blockedBy !== undefined) return { ok: false, reason: "blocked" };
 
+	// The row is what spends, so the caps are checked on its cost here, not only where it was ranked:
+	// no caller can append a row over its share or over the day's cap.
+	if (capRefusal(input.spend, move.project, costOf(move)) !== undefined) return { ok: false, reason: "blocked" };
+
 	const existing = input.ledger.find((item) => item.id === move.id);
-	if (existing?.state === "held") return { ok: true, row: releasedRow(existing, move, approvedBy, input.nowIso) };
+	if (existing?.state === "held") {
+		// The released row carries the ledger's own estimate, so that is the cost the caps see.
+		const released = {
+			...move,
+			project: existing.project ?? move.project,
+			estCostEur: existing.estCostEur ?? move.estCostEur,
+		};
+		if (capRefusal(input.spend, released.project, costOf(released)) !== undefined)
+			return { ok: false, reason: "blocked" };
+		return { ok: true, row: releasedRow(existing, move, approvedBy, input.nowIso) };
+	}
 
 	// A gap has no ledger row of its own: it is a fresh explore for an area nobody is looking at.
 	if (move.source === "gap") return { ok: true, row: gapRow(move, approvedBy, input.nowIso) };
