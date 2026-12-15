@@ -1,0 +1,367 @@
+/**
+ * The rst-swarm MCP server's pure half: JSON-RPC 2.0 framing, the MCP initialize/tools answers and the
+ * argument validators for the six tools a Commander calls (Territory Map, Notice Board, Vault/Pace
+ * views, the founder's steer, the Shipping Runway and the swarm pulse).
+ *
+ * No transport, no fs, no process: the stdio adapter in src/adapters/mcp/server.ts does the I/O and
+ * hands plain deps in, so every tool is testable without spawning anything.
+ */
+
+export const PROTOCOL_VERSION = "2024-11-05";
+export const SERVER_INFO = { name: "rst-swarm", version: "0.1.0" } as const;
+
+/** JSON-RPC 2.0 error codes (the reserved range plus the two MCP-relevant ones). */
+export const RPC_PARSE_ERROR = -32700;
+export const RPC_INVALID_REQUEST = -32600;
+export const RPC_METHOD_NOT_FOUND = -32601;
+export const RPC_INVALID_PARAMS = -32602;
+export const RPC_INTERNAL_ERROR = -32603;
+
+export type JsonRpcId = string | number | null;
+
+export interface JsonRpcFailure {
+	code: number;
+	message: string;
+}
+
+export type JsonRpcReply =
+	| { jsonrpc: "2.0"; id: JsonRpcId; result: unknown }
+	| { jsonrpc: "2.0"; id: JsonRpcId; error: JsonRpcFailure };
+
+export interface JsonRpcRequest {
+	jsonrpc: "2.0";
+	id?: JsonRpcId;
+	method: string;
+	params?: Record<string, unknown>;
+}
+
+/** A tool call the caller got wrong: the message goes back as a JSON-RPC invalid-params error. */
+export class McpArgError extends Error {}
+
+export function invalid(message: string): JsonRpcFailure {
+	return { code: RPC_INVALID_PARAMS, message };
+}
+
+/** A reply that carries a result. `id` is null only for a request with no usable id. */
+export function rpcResult(id: JsonRpcId, result: unknown): JsonRpcReply {
+	return { jsonrpc: "2.0", id, result };
+}
+
+export function rpcError(id: JsonRpcId, failure: JsonRpcFailure): JsonRpcReply {
+	return { jsonrpc: "2.0", id, error: failure };
+}
+
+/**
+ * One newline-delimited line to a request, or the failure to answer with. A notification (no id) that
+ * parses is null: the caller must stay silent, because JSON-RPC forbids replying to one.
+ */
+export function parseRequest(line: string): JsonRpcRequest | JsonRpcFailure | null {
+	let value: unknown;
+	try {
+		value = JSON.parse(line);
+	} catch {
+		return { code: RPC_PARSE_ERROR, message: "parse error: not JSON" };
+	}
+	if (!value || typeof value !== "object" || Array.isArray(value))
+		return { code: RPC_INVALID_REQUEST, message: "invalid request: expected a JSON-RPC object" };
+	const message = value as Record<string, unknown>;
+	const method = message.method;
+	if (typeof method !== "string" || !method)
+		return { code: RPC_INVALID_REQUEST, message: "invalid request: method must be a non-empty string" };
+	const params = message.params;
+	if (params !== undefined && params !== null && (typeof params !== "object" || Array.isArray(params)))
+		return { code: RPC_INVALID_REQUEST, message: "invalid request: params must be an object" };
+	const id = message.id;
+	if (id !== undefined && id !== null && typeof id !== "string" && typeof id !== "number")
+		return { code: RPC_INVALID_REQUEST, message: "invalid request: id must be a string or a number" };
+	if (id === undefined) return null;
+	return {
+		jsonrpc: "2.0",
+		id,
+		method,
+		...(params ? { params: params as Record<string, unknown> } : {}),
+	};
+}
+
+export function initializeResult(): unknown {
+	return {
+		protocolVersion: PROTOCOL_VERSION,
+		capabilities: { tools: { listChanged: false } },
+		serverInfo: SERVER_INFO,
+	};
+}
+
+/** The tool names, as one union, so a missing tool is a type error rather than a runtime surprise. */
+export type McpToolName =
+	| "view_territory_map"
+	| "view_notice_board"
+	| "render_view"
+	| "steer_decision"
+	| "ship_lane"
+	| "swarm_pulse";
+
+export interface McpObjectSchema {
+	type: "object";
+	properties: Record<string, unknown>;
+	required?: string[];
+	additionalProperties: false;
+}
+
+export interface McpToolSchema {
+	name: McpToolName;
+	description: string;
+	inputSchema: McpObjectSchema;
+}
+
+const str = (description: string): object => ({ type: "string", description });
+const enumOf = (values: readonly string[], description: string): object => ({
+	type: "string",
+	enum: values,
+	description,
+});
+
+const PROJECT = str("Project id in the Vault (e.g. the repo the swarm is working in). Omit for every project.");
+const SUBSYSTEM = str("Canonical subsystem id as the Territory Map shows it. A raw wave/note name is folded.");
+const FRAME = enumOf(
+	["realization", "intention", "discipline", "testability"],
+	"Which RST frame the decision belongs to; discipline when omitted.",
+);
+
+/** Every tool the server offers, with the schema MCP clients see. */
+export const MCP_TOOLS: readonly McpToolSchema[] = [
+	{
+		name: "view_territory_map",
+		description:
+			"The live Territory Map: each project's canonical subsystems with fog-of-war depth, satellite beacons, live scouts and the Shipping Runway. Read-only.",
+		inputSchema: { type: "object", properties: { project: PROJECT }, additionalProperties: false },
+	},
+	{
+		name: "view_notice_board",
+		description:
+			"The Notice Board, newest first: run verdicts and findings, recent obstacles, the testing-depth backlog and tool requests. Read-only; news is read, never cleared.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: PROJECT,
+				subsystem: str("Only news about this subsystem (folded the same way as the map)."),
+				limit: { type: "integer", minimum: 1, maximum: 200, description: "Headlines to return; 20 by default." },
+			},
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "render_view",
+		description:
+			"Render a read-only view as text: the notice board, the Vault, today's pace plan, or a page on a local http://127.0.0.1 server (its stylesheet failures and DOM summary).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				target: enumOf(["notice-board", "vault", "pace"], "A built-in view, or any http://127.0.0.1 URL."),
+				viewport: {
+					type: "string",
+					description: "WxH for a URL view, e.g. 390x844. A bare http://127.0.0.1 URL is also accepted as target.",
+				},
+			},
+			required: ["target"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "steer_decision",
+		description:
+			"The founder's steer: knot a deferral (with its wake-up trigger), refute an oracle, or queue a finding. Appends one row to the project's Vault.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				act: enumOf(["knot", "refute", "queue"], "What the founder did with the finding."),
+				project: str("Project the finding belongs to."),
+				subsystem: SUBSYSTEM,
+				findingTitle: str("The finding, as one impact-first line."),
+				rationale: str("Why this act, in one line."),
+				wakeTrigger: str("Required for a knot: the path globs or milestone that bring it back."),
+				correction: str("Required for a refute: what is true instead."),
+				frame: FRAME,
+			},
+			required: ["act", "project", "subsystem", "findingTitle", "rationale"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "ship_lane",
+		description:
+			"The Shipping Runway: list tickets, read one ticket's status and next action, or submit a branch+sha. A submit is refused unless it names the human who approved that exact sha.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				action: enumOf(["list", "status", "submit"], "What to do on the lane."),
+				project: str("Project whose Shipping Lane to drive."),
+				ticket: str("Ticket id for status."),
+				branch: str("Branch to submit."),
+				sha: str("The exact commit sha the human approved."),
+				approvedBy: str("Required for submit: who approved this sha. Never inferred."),
+				summary: str("Required for submit: one line saying what ships."),
+			},
+			required: ["action", "project"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "swarm_pulse",
+		description:
+			"The swarm's live pulse: live scouts, unread mail, open and claimed board tasks, today's pace, stage and the last trace events. Read-only.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+];
+
+export function toolsListResult(): unknown {
+	return { tools: MCP_TOOLS.map((tool) => ({ ...tool })) };
+}
+
+/** One argument as a string: missing and non-strings are empty, so a required check reads the same way. */
+function text(args: Record<string, unknown>, key: string): string {
+	const value = args[key];
+	return typeof value === "string" ? value.trim() : "";
+}
+
+function requireFields(args: Record<string, unknown>, keys: readonly string[]): void {
+	const missing = keys.filter((key) => text(args, key) === "");
+	if (missing.length > 0) throw new McpArgError("missing required argument(s): " + missing.join(", "));
+}
+
+function limitOf(args: Record<string, unknown>, fallback: number): number {
+	const raw = args.limit;
+	if (raw === undefined || raw === null) return fallback;
+	const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
+	if (!Number.isInteger(value) || value < 1 || value > 200)
+		throw new McpArgError("limit must be an integer between 1 and 200");
+	return value;
+}
+
+export interface TerritoryMapArgs {
+	project?: string;
+}
+
+export function parseTerritoryMapArgs(args: Record<string, unknown>): TerritoryMapArgs {
+	const project = text(args, "project");
+	return { ...(project ? { project } : {}) };
+}
+
+export interface NoticeBoardArgs {
+	project?: string;
+	subsystem?: string;
+	limit: number;
+}
+
+export function parseNoticeBoardArgs(args: Record<string, unknown>): NoticeBoardArgs {
+	const project = text(args, "project");
+	const subsystem = text(args, "subsystem");
+	return { ...(project ? { project } : {}), ...(subsystem ? { subsystem } : {}), limit: limitOf(args, 20) };
+}
+
+export type ViewTarget = "notice-board" | "vault" | "pace";
+const VIEW_TARGETS: readonly ViewTarget[] = ["notice-board", "vault", "pace"];
+const LOCAL_URL = /^http:\/\/127\.0\.0\.1(:\d{1,5})?(\/[^\s]*)?$/i;
+
+export interface RenderViewArgs {
+	target: ViewTarget | string;
+	url?: string;
+	viewport?: string;
+}
+
+/**
+ * The target view: one of the built-in views, or a local page. Only loopback http is accepted, so a
+ * render can never make the harness fetch the network.
+ */
+export function parseRenderViewArgs(args: Record<string, unknown>): RenderViewArgs {
+	const viewport = text(args, "viewport");
+	if (viewport && !/^\d{1,4}x\d{1,4}$/i.test(viewport))
+		throw new McpArgError("viewport must be WIDTHxHEIGHT, e.g. 390x844");
+	const raw = text(args, "target");
+	if (!raw) throw new McpArgError("missing required argument(s): target");
+	if ((VIEW_TARGETS as readonly string[]).includes(raw)) return { target: raw, ...(viewport ? { viewport } : {}) };
+	if (LOCAL_URL.test(raw)) return { target: raw, url: raw, ...(viewport ? { viewport } : {}) };
+	throw new McpArgError("target must be one of " + VIEW_TARGETS.join(", ") + " or an http://127.0.0.1 URL");
+}
+
+export type SteerAct = "knot" | "refute" | "queue";
+export type SteerFrame = "realization" | "intention" | "discipline" | "testability";
+
+export interface SteerDecisionArgs {
+	act: SteerAct;
+	project: string;
+	subsystem: string;
+	findingTitle: string;
+	rationale: string;
+	wakeTrigger?: string;
+	correction?: string;
+	frame: SteerFrame;
+}
+
+const STEER_ACTS: readonly SteerAct[] = ["knot", "refute", "queue"];
+const STEER_FRAMES: readonly SteerFrame[] = ["realization", "intention", "discipline", "testability"];
+
+/** A knot without a wake-up trigger would never come back; a refute with no correction teaches nothing. */
+export function parseSteerDecisionArgs(args: Record<string, unknown>): SteerDecisionArgs {
+	requireFields(args, ["act", "project", "subsystem", "findingTitle", "rationale"]);
+	const act = text(args, "act");
+	if (!(STEER_ACTS as readonly string[]).includes(act))
+		throw new McpArgError("act must be one of " + STEER_ACTS.join(", "));
+	const frame = text(args, "frame") || "discipline";
+	if (!(STEER_FRAMES as readonly string[]).includes(frame))
+		throw new McpArgError("frame must be one of " + STEER_FRAMES.join(", "));
+	const wakeTrigger = text(args, "wakeTrigger");
+	const correction = text(args, "correction");
+	if (act === "knot") requireFields(args, ["wakeTrigger"]);
+	if (act === "refute") requireFields(args, ["correction"]);
+	return {
+		act: act as SteerAct,
+		project: text(args, "project").toLowerCase(),
+		subsystem: text(args, "subsystem"),
+		findingTitle: text(args, "findingTitle"),
+		rationale: text(args, "rationale"),
+		...(wakeTrigger ? { wakeTrigger } : {}),
+		...(correction ? { correction } : {}),
+		frame: frame as SteerFrame,
+	};
+}
+
+export type ShipLaneAction = "list" | "status" | "submit";
+
+export interface ShipLaneArgs {
+	action: ShipLaneAction;
+	project?: string;
+	ticket?: string;
+	branch?: string;
+	sha?: string;
+	approvedBy?: string;
+	summary?: string;
+}
+
+const SHIP_ACTIONS: readonly ShipLaneAction[] = ["list", "status", "submit"];
+
+/**
+ * The lane request. Validating the approval here, before the ShipPort sees it, is the point: a submit
+ * that does not name a human, or whose approval is not tied to this exact sha, never leaves the server.
+ */
+export function parseShipLaneArgs(args: Record<string, unknown>): ShipLaneArgs {
+	requireFields(args, ["action"]);
+	const action = text(args, "action").toLowerCase();
+	if (!(SHIP_ACTIONS as readonly string[]).includes(action))
+		throw new McpArgError("action must be one of " + SHIP_ACTIONS.join(", "));
+	if (action === "status") requireFields(args, ["ticket"]);
+	if (action === "submit") requireFields(args, ["project", "branch", "sha", "approvedBy", "summary"]);
+	const optional = (key: string): Record<string, string> => {
+		const value = text(args, key);
+		return value ? { [key]: value } : {};
+	};
+	const submitOnly = (key: string) => (action === "submit" ? optional(key) : {});
+	return {
+		action: action as ShipLaneAction,
+		...optional("project"),
+		...optional("ticket"),
+		...submitOnly("branch"),
+		...submitOnly("sha"),
+		...submitOnly("approvedBy"),
+		...submitOnly("summary"),
+	};
+}
