@@ -122,3 +122,14 @@ export function closeRunWorktrees(
 		return d;
 	});
 }
+
+export interface ListedWorktree {
+	path: string;
+	main: boolean;
+	/** Last time the worktree's index or HEAD changed, ms since epoch. */
+	touchedMs: number;
+}
+
+/** Linked worktrees untouched for longer than `olderThanMs`: a sweep never closes one a live run may use. */
+export const staleWorktrees = (list: ListedWorktree[], nowMs: number, olderThanMs: number) =>
+	list.filter((w) => !w.main && nowMs - w.touchedMs > olderThanMs).map((w) => w.path);

@@ -6,6 +6,7 @@ import {
 	captureDirName,
 	closeRunWorktrees,
 	closeWorktree,
+	staleWorktrees,
 	type WorktreeArchive,
 	type WorktreeFacts,
 } from "../../src/core/worktree-disposition.ts";
@@ -121,4 +122,14 @@ test("closeRunWorktrees: an error keeps that worktree, the rest still close, one
 	);
 	assert.match(ds[0]!.reason, /boom/);
 	assert.equal(trace.events.filter((e) => e.kind === "worktree_disposition").length, 2);
+});
+
+test("staleWorktrees: only those untouched for longer than the threshold, main excluded", () => {
+	const now = 100 * 3_600_000;
+	const list = [
+		{ path: "/r", main: true, touchedMs: 0 },
+		{ path: "/wt/old", main: false, touchedMs: now - 48 * 3_600_000 },
+		{ path: "/wt/new", main: false, touchedMs: now - 1 * 3_600_000 },
+	];
+	assert.deepEqual(staleWorktrees(list, now, 24 * 3_600_000), ["/wt/old"]);
 });

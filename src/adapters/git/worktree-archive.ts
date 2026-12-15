@@ -6,10 +6,15 @@
  * from the owning repo: the branch stays.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { CaptureManifest, WorktreeArchive, WorktreeFacts } from "../../core/worktree-disposition.ts";
+import type {
+	CaptureManifest,
+	ListedWorktree,
+	WorktreeArchive,
+	WorktreeFacts,
+} from "../../core/worktree-disposition.ts";
 
 function git(cwd: string, args: string[], env: Record<string, string> = {}): string {
 	return execFileSync("git", args, {
@@ -99,4 +104,21 @@ export function gitWorktreeArchive(): WorktreeArchive {
 			git(repo, ["worktree", "remove", "--force", path]);
 		},
 	};
+}
+
+export function listWorktrees(repo: string): ListedWorktree[] {
+	const paths = git(repo, ["worktree", "list", "--porcelain"])
+		.split("\n")
+		.filter((l) => l.startsWith("worktree "))
+		.map((l) => l.slice("worktree ".length));
+	return paths.map((path, i) => {
+		const gitDir = tryGit(path, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+		const touched = gitDir
+			? ["index", "HEAD"]
+					.map((f) => join(gitDir, f))
+					.filter((f) => existsSync(f))
+					.map((f) => statSync(f).mtimeMs)
+			: [];
+		return { path, main: i === 0, touchedMs: touched.length ? Math.max(...touched) : 0 };
+	});
 }
