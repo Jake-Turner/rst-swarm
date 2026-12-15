@@ -5,7 +5,7 @@ Specs for TTech items: `runs/2026-12-07T00-35-43-scout/shortlist.md` (refined by
 
 ## Harness
 
-Limit: design §7a. Only H1–H4 may be built, then the harness freezes for H5 (M2). `src/` cap 2,702 formatted lines (2,150 until H7, accepted 2026-12-09; see §7a); harness cycles ≤ 25% of the day's spend.
+> **Note (2026-12-15, Founder P8 decision):** Design §7a (H1–H4 freeze and 2,702-line `src/` cap) is **retired**. The table below is kept as historical record of the M2 spike; active multi-repo harness work is tracked in `docs/plans/`, `docs/harness-design-principles.md`, and `harness.config.json`.
 
 | id | item | status | oracle |
 |---|---|---|---|

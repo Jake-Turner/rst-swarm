@@ -230,7 +230,9 @@ Before the decision point, run only three conditions: a single cheap worker, bes
 
 Decision point after M2: if `hub` doesn't beat best-of-N on cost per verified task, stop and write up why before building M3.
 
-### 7a. Good enough: the limit on harness self-improvement (2026-12-07)
+### 7a. Good enough: the limit on harness self-improvement (2026-12-07) — **[RETIRED 2026-12-15, Founder P8 decision]**
+
+> **Retired 2026-12-15 (founder decision, P8):** The M2 spike question was answered (`docs/loop/m2-decision.md`), and `rst-swarm` has graduated into a multi-repo RST operations harness (`TTech-project`, `harness`, `house`, `jobfind`). The H1–H4 freeze and 2,702-line `src/` cap are retired (`src/` was 12,281 Biome-formatted lines at `f8ed1a2`). Rule 5 (slop check on every worker diff) and hexagonal core purity remain in force alongside `docs/harness-design-principles.md` (P9–P14).
 
 The harness exists to give a trustworthy comparison of swarm, best-of-N and solo on real TTech tasks (the M2 decision). It is good enough when it can do that, and no better. The rules guard against slop:
 

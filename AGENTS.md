@@ -4,7 +4,7 @@ Read [`README.md`](README.md) for what this is and how to run it, and [`docs/des
 
 ## Before you change anything
 
-- **Check the loop state.** [`docs/loop/backlog.md`](docs/loop/backlog.md) says what may be built and its oracle; [`docs/loop/journal.md`](docs/loop/journal.md) says what happened last. Design §7a limits harness growth (a line cap on `src/`, and a share of the day's spend); don't add features outside the backlog.
+- **Check the loop state.** [`docs/loop/journal.md`](docs/loop/journal.md) records recent harness milestones and decisions; active plans live in `docs/plans/`. Design §7a (the M2 spike freeze and line cap) was retired on 2026-12-15; keep diffs small, clean, and free of slop (design §7a rule 5).
 - **Know what is proven.** The README's "Evidence it works, and its limits" section links every result. Don't describe the swarm as better than the baselines beyond what those documents show, and add new results there when a decision record lands.
 - **Verify before claiming.** `npm run check` and `npm run typecheck` must pass. Paste their output when you report; never report done from reasoning alone.
 

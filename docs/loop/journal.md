@@ -238,3 +238,14 @@ First TTech run with rst testers and replay. Swarm (2 builders + 2 rst testers, 
 - **Not replayed (tester claims only):** zh-Hant undo/reference oddities, locale-coverage day unit spent on a design publish, translator scope over the English page's design, unescaped `type`/`variant`/image dimensions (latent), unknown variant falls through to a sibling layout, gallery feature notch at 2 images, 1.18:1 divider contrast on list/inline variants. No text contrast breach found by variants tester.
 - **Parity:** all 85 pages equal to a5511909 except the intended CTA hover and dt/h3 fixes (mirrored on /cn twins).
 - **Expected, not defects:** nothing calls `applyPageDesign` yet; the publisher refuses `page-design` as a region kind (S3-5's choice). Both are wave 3.
+
+## 2026-12-12 to 2026-12-15: Graduation from M2 spike & retirement of §7a
+- **Capabilities landed on `main` (2026-12-12 – 2026-12-15):**
+  - PROOF Debrief & Coaching (`src/swarms/debrief.ts`) + FEW HICCUPS oracle classification + HTSM Vault (`vault/`).
+  - Hexagonal Budget & RST Pace Planner (`src/core/budget-pace.ts`, `harness.config.json`) supporting Mistral Vibe subscription (`--backend vibe`) and metered pi API.
+  - Shipping Lane port (`src/core/ship-port.ts`, `src/adapters/ship/ttech-ship.ts`, `git-merge.ts`, `src/swarms/ship-lane.ts`) with explicit human approval (`--approved-by`).
+  - Decision loop (`docs/decision-loop.md`, `src/core/decision-loop.ts`, `src/adapters/vault/decisions.ts`: knotted deferrals with wake triggers + oracle calibrations).
+  - Hexagonal stdio MCP server `rst-swarm` (`b19ef01`: `src/core/mcp-protocol.ts`, `src/adapters/mcp/server.ts`, 6 tools).
+  - Multi-repo onboarding: `TTech-project`, `harness`, `house` (`bb126f4`), and `jobfind`.
+  - Three-tab Cockpit UI redesign (`94f31ff`: `src/core/cockpit-viewmodel.ts` + `src/swarms/ui.ts` — Round Earth Mind Map with SFDIPOT fog petals, colour-coded Attention Cards + slide-over Detail Drawer, Vault Memory, and Pace Burn Bar + SVG Donut; 383/383 tests passing; 6-screenshot `agent-browser` gate verified at `1440×900` and `1024×768`).
+- **Founder decision (P8, 2026-12-15):** Retired `docs/design.md §7a` (H1–H4 freeze and 2,702-line `src/` cap; `src/` at 12,281 Biome-formatted lines at `f8ed1a2`). Proposed P9–P14 invariants recorded in `docs/harness-design-principles.md` (with explicit `[PROPOSED]` / `[ENFORCED]` tags after RST prospective review).

@@ -5,11 +5,9 @@
 
 ---
 
-## Open Founder Decision (P8): Relationship to `docs/design.md §7a`
+## Founder Decision (P8, 2026-12-15): `docs/design.md §7a` Retired
 
-`docs/design.md §7a` and `docs/loop/backlog.md` currently specify *"build H1–H4 only, then freeze; `src/` cap 2,702 formatted lines"* to answer the M2 spike question. As of commit `6a57a98`, `src/` is **~12,281 Biome-formatted lines (~4.5× the cap)** across Vault, Pace, MCP, Cockpit, and `ShipPort`, and `docs/loop/journal.md` stops at `2026-12-11`.
-
-**Status: `[OPEN P8 DECISION]`** — Retiring or restating §7a (and deciding whether `rst-swarm` stays a bounded M2 spike or becomes a multi-repo operations harness) belongs to the founder, not this document. Until recorded, no new P9–P13 mechanisms should be built on top of `src/` without an explicit decision on §7a.
+`docs/design.md §7a` (the H1–H4 freeze and 2,702-line `src/` cap for the M2 spike) was **formally retired by the founder on 2026-12-15** (`src/` at 12,281 Biome-formatted lines at `f8ed1a2`). `rst-swarm` is now a multi-repo RST operations harness (`TTech-project`, `harness`, `house`, `jobfind`) governed by P1–P8, hexagonal core purity, the diff slop check, and the principles below. P9–P13 are unblocked for specification and implementation.
 
 ---
 
