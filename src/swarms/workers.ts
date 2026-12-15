@@ -21,25 +21,30 @@ export function parseBackend(argv: string[], env: Record<string, string | undefi
 
 /**
  * The build swarm's flags: `--backend pi|vibe`, `--root <path>` (the target repo, default TTech) and
- * `--gate <cmd>` (run that command in the worktree instead of TTech's gate) and `--prune` (remove worktrees after a checked capture). Everything else stays positional.
+ * `--gate <cmd>` (run that command in the worktree instead of TTech's gate) and `--prune` (remove worktrees after a checked capture) and `--lab <file>` (a Lab Contract: preflight, then gate with its runner). Everything else stays positional.
  */
 export function parseSwarmArgs(argv: string[], env: Record<string, string | undefined> = process.env) {
 	const rest: string[] = [];
 	let root = TTECH_ROOT;
 	let gate: string | undefined;
 	let prune = false;
+	let lab: string | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]!;
 		if (a === "--root") root = argv[++i] ?? "";
 		else if (a.startsWith("--root=")) root = a.slice("--root=".length);
 		else if (a === "--gate") gate = argv[++i] ?? "";
 		else if (a.startsWith("--gate=")) gate = a.slice("--gate=".length);
+		else if (a === "--lab") lab = argv[++i] ?? "";
+		else if (a.startsWith("--lab=")) lab = a.slice("--lab=".length);
 		else if (a === "--prune") prune = true;
 		else rest.push(a);
 	}
 	if (!root) throw new Error("--root needs a path");
 	if (gate !== undefined && !gate.trim()) throw new Error("--gate needs a command");
-	return { ...parseBackend(rest, env), root, gate, prune };
+	if (lab !== undefined && !lab.trim()) throw new Error("--lab needs a file");
+	if (lab !== undefined && gate !== undefined) throw new Error("use --lab or --gate, not both");
+	return { ...parseBackend(rest, env), root, gate, prune, lab };
 }
 
 /** Loads only the chosen backend adapter, so importing this module never pulls in both. */

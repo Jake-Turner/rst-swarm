@@ -1,5 +1,5 @@
 /**
- * Build & Test swarm. Usage: node src/swarms/build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
+ * Build & Test swarm. Usage: node src/swarms/build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd> | --lab <lab.json>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]
  *  --root: the target repo root (a clone at <root>/clone; worktrees under <root>/wt), default TTECH_ROOT.
  *  --gate: a shell command run in the worktree (via sandboxedShellFor(root)) as the whole gate; default
  *          TTech's pre-commit.mjs --check-only + lint + vitest. It replaces only the checks, not the
@@ -15,14 +15,16 @@ import { join } from "node:path";
 import { Board } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { pickWinner } from "../core/metrics.ts";
+import { gateCommandFor, parseLabContract, preflight, runnerOutside } from "../core/lab-contract.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
+import { sandboxProbeRunner } from "../adapters/sandbox/lab-probe.ts";
 import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import { gateVerifier, makeWorktree, sandboxedShellFor, worktreeDrift } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
-import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
+import { PROTOCOL, runDir, writeLabBroken, writeOutcome } from "./common.ts";
 import { gardenRun, loadVaultBrief } from "./garden.ts";
 import { testerPrompt } from "./prompts.ts";
 import { asWorkerTools, parseSwarmArgs, workerFactory } from "./workers.ts";
@@ -41,11 +43,11 @@ interface Attempt {
 	agent: string;
 	wt: string;
 }
-const { backend, root, gate, prune, args } = parseSwarmArgs(process.argv.slice(2));
+const { backend, root, gate, prune, lab: labFile, args } = parseSwarmArgs(process.argv.slice(2));
 const [file, mode = "swarm", budget = "0.5", nArg = "3"] = args;
 if (!file || !["swarm", "solo", "bestof"].includes(mode))
 	throw new Error(
-		"usage: build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]",
+		"usage: build.ts [--backend pi|vibe] [--root <repo>] [--gate <cmd> | --lab <lab.json>] [--prune] <tasks.json> <swarm|solo|bestof> [budgetUsd] [N]",
 	);
 const specs: Spec[] = JSON.parse(readFileSync(file, "utf8"));
 /** Independent workers in one run, capped so the run stays under 6 concurrent sessions. */
@@ -54,6 +56,19 @@ const chosen = mode === "solo" || mode === "bestof" ? specs.slice(0, 1) : specs;
 const dir = runDir(`build-${mode}`);
 const factory = await workerFactory(backend, dir);
 const trace = new JsonlTrace(join(dir, "trace.jsonl"));
+const lab = labFile ? parseLabContract(JSON.parse(readFileSync(labFile, "utf8"))) : undefined;
+if (lab) {
+	// P11: a broken lab is refused before any worktree or worker exists.
+	if (lab.root !== root) throw new Error(`lab ${lab.project} is for ${lab.root}, but --root is ${root}`);
+	const pf = await preflight(lab, sandboxProbeRunner(root, lab.readOnly));
+	trace.write({ kind: "lab_preflight", project: lab.project, ok: pf.ok, failures: pf.failures });
+	if (!pf.ok) {
+		writeLabBroken(dir, lab.project, pf.failures);
+		console.error(JSON.stringify({ dir, reason: "lab-broken", failures: pf.failures }));
+		process.exit(2);
+	}
+}
+const gateCmd = gate ?? (lab ? gateCommandFor(lab) : undefined);
 const clone = existsSync(`${root}/clone/.git`) ? `${root}/clone` : root;
 const prefix = mode === "solo" ? "baseline" : mode === "bestof" ? "bestof" : "swarm";
 const branchOf = (s: Spec, k?: number) =>
@@ -81,6 +96,8 @@ for (const s of chosen) {
 		});
 	}
 }
+if (lab)
+	for (const a of attempts) if (!runnerOutside(lab, a.wt)) throw new Error(`lab runner is inside worktree ${a.wt}`);
 const testers = mode === "swarm" ? attempts.map((_, i) => `tester-${i + 1}`) : [];
 const names = [...attempts.map((a) => a.agent), ...testers];
 const mailbox = new Mailbox(names, trace);
@@ -91,8 +108,8 @@ const verifiedShas = new Map<string, string>();
 const board = new Board(
 	trace,
 	{
-		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, sandboxedShellFor(root), {
-			gate,
+		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, sandboxedShellFor(root, { roOver: lab?.readOnly }), {
+			gate: gateCmd,
 			onCommit: (taskId, sha) => verifiedShas.set(taskId, sha),
 		}),
 		explore: rstVerifier({
@@ -116,7 +133,7 @@ attempts.forEach((a, i) => {
 			a.spec.spec,
 			`ACCEPTANCE: ${a.spec.acceptance ?? ""}\nSOURCES: ${(a.spec.sources ?? []).join(", ")}`,
 			vaultBrief,
-			gateNote(gate),
+			gateNote(gateCmd),
 		]
 			.filter(Boolean)
 			.join("\n\n"),
@@ -141,7 +158,7 @@ attempts.forEach((a, i) => {
 });
 
 const BUILDER = (s: Spec) =>
-	`You are the BUILDER for task "${s.title}" in ${gate === undefined ? "the TTech/waas repo" : `the repo rooted at ${root}`} (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a test that would fail without your change. Run the relevant ${gate === undefined ? "vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files" : `checks yourself (the harness runs \`${gate}\`)`} before reporting. ONLY if your change alters visible UI/HTML (never for CLI/backend/library repos), serve the built site over http://127.0.0.1:<port> (wait until curl returns 200; never use file://), capture purposeful screenshots into $EVIDENCE_DIR using \`agent-browser\` that specifically demonstrate the fix, verify each PNG is non-blank (> 8 KB), and write $EVIDENCE_DIR/manifest.json as [{"file":"...png","purpose":"One-sentence statement of what this screenshot proves","url":"/path","viewport":"390x844"}]. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
+	`You are the BUILDER for task "${s.title}" in ${gateCmd === undefined ? "the TTech/waas repo" : `the repo rooted at ${root}`} (cwd = your own git worktree, already on its branch). Read CLAUDE.md/AGENTS.md conventions as needed, read the sources, make the smallest correct change, and add or extend a test that would fail without your change. Run the relevant ${gateCmd === undefined ? "vitest unit tests yourself (npx vitest run -p unit <file>) and npx tsc --noEmit on touched files" : `checks yourself (the harness runs \`${gateCmd}\`)`} before reporting. ONLY if your change alters visible UI/HTML (never for CLI/backend/library repos), serve the built site over http://127.0.0.1:<port> (wait until curl returns 200; never use file://), capture purposeful screenshots into $EVIDENCE_DIR using \`agent-browser\` that specifically demonstrate the fix, verify each PNG is non-blank (> 8 KB), and write $EVIDENCE_DIR/manifest.json as [{"file":"...png","purpose":"One-sentence statement of what this screenshot proves","url":"/path","viewport":"390x844"}]. Keep the diff small. If the task turns out to be already done or wrong, report blocked with evidence. After your build task is verified, any further change needs a new report; never commit yourself.`;
 const testerOpening = (s: Spec) =>
 	`You are the TESTER for task "${s.title}" (Rapid Software Testing style). Your builder works in the same worktree (cwd).`;
 
