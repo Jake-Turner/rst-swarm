@@ -551,7 +551,8 @@ export async function chromiumDriver(
 		},
 		async close() {
 			cdp.close();
-			await run(bin, ab(["close", "--all"]), 30_000).catch(() => "");
+			// Only this session: "close --all" would kill every agent-browser session on the host, other tests and workers included.
+			await run(bin, ab(["close"]), 30_000).catch(() => "");
 		},
 	};
 }
