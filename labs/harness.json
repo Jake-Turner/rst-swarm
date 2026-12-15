@@ -1,0 +1,7 @@
+{
+	"project": "harness",
+	"root": "/home/esp/projects/harness",
+	"runner": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "--test", "test/**/*.test.ts"],
+	"readOnly": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation"],
+	"probes": [{ "name": "node", "argv": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "--version"], "timeoutMs": 10000 }]
+}

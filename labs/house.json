@@ -1,0 +1,7 @@
+{
+	"project": "house",
+	"root": "/home/esp/dev/house",
+	"runner": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "--import", "./test/setup.ts", "--test", "--test-concurrency=8", "test/**/*.test.ts"],
+	"readOnly": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation"],
+	"probes": [{ "name": "node", "argv": ["/home/esp/.local/share/fnm/node-versions/v26.13.1/installation/bin/node", "--version"], "timeoutMs": 10000 }]
+}
