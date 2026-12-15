@@ -42,6 +42,28 @@ Times are wall-clock UTC. Notes are first-hand; nothing here is a verified resul
 - Pace & Wave: has `Queue` per item and `Approve & Queue Wave (€14.00)`. The wave leads with *new exploration* (dental, €2.00) while the approved dental *fix* is still being built. The wave does not know about the in-flight fix.
 - Who dispatches? Spec files come from `~/dev/TTech-project/engine/queue-specs/`; some engine outside this repo is launching builds. Not visible from MCP or Cockpit.
 
+## Fixed on `worktree-orchestrate-mcp` (60ee99a, 0aff9ee)
+
+| Before | After | Evidence |
+|---|---|---|
+| Pill "Idle", pulse "live scouts: none" while a build ran 4 h | Pill and pulse read the engine queue + runs/ traces: "1 running", "1 abandoned", dispatcher heartbeat/spend/cap, active min net of suspends | `test/core/live-work.test.ts`, `test/adapters/live-work/*`, agent-browser 1440x900 + 1024x768 `data-layout=ok` |
+| `swarm_pulse` 61 s; UI froze during each scan (sync git on main thread) | Scan on a worker thread behind stale-while-revalidate; cold pulse 2.25 s ("still scanning"), warm 0.05-0.07 s; `/api/state` 0.1 s mid-scan | `time-pulse2.mjs` runs, `test/core/stale-while-revalidate.test.ts`, `test/adapters/health/health-worker.test.ts` |
+| Sweeps never marked done | `sweep.ts` writes `sweep_end`; older sweeps count as done once quiet | adapter test |
+| `RUNS_DIR` cwd-relative, no registration docs | Defaults to checkout's `runs/`; README has `claude mcp add` | README |
+| Health pill green "Health" before the first scan | Neutral "Health: checking" | UI tests |
+
+`npm run check`: 494/494 pass; `npm run typecheck`: exit 0.
+
+## Operating model this points to
+
+- **One launcher.** The TTech engine `queue-runner` (inbox.jsonl -> builds, slots, daily cap) is the only thing that should start work. The orchestrating agent should not shell out `build.ts` itself; it should put approved items on the inbox and let the dispatcher apply caps.
+- **Agent loop = management by exception.** Every cycle: `swarm_pulse` (now cheap). Act only on: health anomalies, `abandoned`/`quiet` runs, `stale`/`paused` dispatcher, spend near cap. Otherwise stay out and log nothing.
+- **Founder dashboard = two pills + one log.** "What's running?" (live pill), "Is the factory OK?" (health pill), and the Vault decision log for ratify/undo. Everything else is drill-down.
+
 ## Open questions for the founder
 
-(filled in as they come up)
+1. Add an MCP `queue_work` tool (append an approved item to the engine inbox, act-then-ratify, bounded by the engine's daily cap)? It is the missing piece for orchestrating purely via MCP, and it spends money.
+2. Link each Vault decision to its run and verdict (today: grep `runs/` by spec id).
+3. Notice Board triage: 501 of 661 cards are "Ship-Blocker"; at that volume the label carries no signal.
+4. The Pace wave ignores in-flight and approved work (it proposed re-exploring dental while the dental fix was building).
+5. The 4710 Cockpit runs ~7 h old code from the main checkout; restart it after this branch is merged.
