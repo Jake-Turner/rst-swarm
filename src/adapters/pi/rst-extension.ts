@@ -7,6 +7,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { checkFinding, type FindingCheck, type LineLint } from "../../core/findings.ts";
 import { pinLine } from "../ttech/rst-verifier.ts";
 import { createRstTester as vendorRstTester } from "../../../vendor/rst/index.ts";
 import { maskQuotes, RULES } from "../../../vendor/rst/sheet.ts";
@@ -22,8 +23,60 @@ export function sheetLineProblem(text: string): string | undefined {
 const GUARDED = new Set(["rst_issue", "rst_not_covered"]);
 type Tool = {
 	name: string;
-	execute: (id: string, p: { text?: unknown }, ...rest: unknown[]) => unknown;
+	description?: string;
+	parameters?: { properties?: Record<string, unknown> } & Record<string, unknown>;
+	execute: (id: string, p: { text?: unknown; check_only?: unknown }, ...rest: unknown[]) => unknown;
 };
+
+/** The line lint vendor/rst's rst_finding applies to each raw field before it records. */
+export const vendorFindingLint: LineLint = (text) => {
+	for (const r of RULES) if (r.kind === "line" && r.re?.test(text)) return `${r.id} (${r.why})`;
+	return undefined;
+};
+
+/**
+ * The verdict a record tool would give, with nothing recorded: the only way to test wording. Without
+ * it, a tester who wants to know whether text passes has to record it, and every probe that passes
+ * becomes a real finding (run 2026-12-14T20-31-58: 33 probe findings shown as ship-blockers).
+ */
+const CHECKS: Record<string, (p: Record<string, unknown>) => FindingCheck> = {
+	rst_finding: (p) => checkFinding(p, vendorFindingLint),
+	rst_issue: (p) => lintText(p.text),
+	rst_not_covered: (p) => lintText(p.text),
+};
+function lintText(text: unknown): FindingCheck {
+	if (String(text ?? "").trim() === "") return { ok: false, reason: "text must not be empty" };
+	const why = sheetLineProblem(String(text));
+	return why ? { ok: false, reason: `text trips ${why}` } : { ok: true };
+}
+
+const CHECK_ONLY_DOC =
+	"Set check_only to true to test the wording: the harness answers whether it would be recorded and records nothing. Without it, every call that passes is recorded for good.";
+
+function withCheckOnly(t: Tool): Tool {
+	const check = CHECKS[t.name];
+	if (!check) return t;
+	return {
+		...t,
+		description: `${t.description ?? ""} ${CHECK_ONLY_DOC}`.trim(),
+		parameters: {
+			...t.parameters,
+			properties: {
+				...t.parameters?.properties,
+				check_only: { type: "boolean", description: "Only check; record nothing." },
+			},
+		},
+		execute: async (id, p, ...rest) => {
+			const { check_only, ...args } = (p ?? {}) as Record<string, unknown>;
+			if (check_only !== true) return t.execute(id, args, ...rest);
+			const verdict = check(args);
+			const text = verdict.ok
+				? "check only: this would be recorded. Nothing was recorded."
+				: `check only: this would be rejected: ${verdict.reason}. Nothing was recorded.`;
+			return { content: [{ type: "text", text }], details: {} };
+		},
+	};
+}
 
 export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}): (pi: ExtensionAPI) => void {
 	const make = vendorRstTester(opts);
@@ -51,7 +104,7 @@ export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}
 			return out;
 		},
 	});
-	const wrap = (t: Tool) => (GUARDED.has(t.name) ? guard(t) : t.name === "rst_end" ? pin(t) : t);
+	const wrap = (t: Tool) => withCheckOnly(GUARDED.has(t.name) ? guard(t) : t.name === "rst_end" ? pin(t) : t);
 	return (pi) =>
 		make(
 			new Proxy(pi, {

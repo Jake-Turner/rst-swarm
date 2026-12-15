@@ -114,3 +114,41 @@ test("RST_TOOLS is the eight tools the extension registers", async () => {
 		agent.dispose();
 	}
 });
+
+/** The text of every tool result the session saw, in order. */
+function resultTexts(agent: FauxAgent): string[] {
+	const messages = (agent.session as unknown as { messages: Array<{ role: string; content: unknown }> }).messages;
+	return messages
+		.filter((m) => m.role === "toolResult")
+		.map((m) =>
+			(m.content as Array<{ type: string; text?: string }>)
+				.filter((b) => b.type === "text")
+				.map((b) => b.text ?? "")
+				.join(""),
+		);
+}
+
+test("check_only: rst_finding answers what it would do and records nothing", async () => {
+	const { agent, rstDir } = await rstAgent("t-check");
+	try {
+		const draft = { problem: "the total drops a line", example: "add two items", oracle: "[Claims] cart" };
+		agent.script([
+			call("rst_mode", { mode: "T", why: "probe" }),
+			call("rst_finding", { ...draft, check_only: true }),
+			call("rst_finding", { ...draft, oracle: "it works", check_only: true }),
+			call("rst_issue", { text: "it works", check_only: true }),
+			call("rst_finding", draft),
+			fauxAssistantMessage("done"),
+		]);
+		await agent.session.prompt("go");
+		const texts = resultTexts(agent);
+		assert.match(texts[1] ?? "", /^check only: this would be recorded\. Nothing was recorded\./);
+		assert.match(texts[2] ?? "", /^check only: this would be rejected: oracle trips certainty-word/);
+		assert.match(texts[3] ?? "", /^check only: this would be rejected: text trips certainty-word/);
+		assert.match(texts[4] ?? "", /^finding recorded \(1\)/, "the one real call is the first finding");
+		assert.equal(file(rstDir, "findings.md").match(/^- \[/gm)?.length, 1, "only the real call reached findings.md");
+		assert.equal(existsSync(join(rstDir, "issues.md")), false, "the checked issue was not recorded");
+	} finally {
+		agent.dispose();
+	}
+});

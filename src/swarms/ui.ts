@@ -11,6 +11,7 @@
  *  GET  /evidence/<runId>/<agent>/<file>   safe static serving from runs/<runId>/evidence/<agent>/<file>
  *  POST /api/image-feedback        append {ts, runId, spec, agent, file, note} to runs/image-feedback.jsonl
  *  POST /api/decision              append {ts, runId, spec, sha, worktree, title, verdict, note, imageNotes}
+ *  POST /api/finding/retract       append a finding_retracted event to runs/<runId>/trace.jsonl (core/findings.ts)
  *  POST /api/decision/knot         append a knotted deferral to vault/<project>/decisions.jsonl
  *  POST /api/decision/refute       append an oracle calibration to vault/<project>/calibrations.jsonl
  *
@@ -49,6 +50,8 @@ import {
 	type RunSummary,
 	runCreatedAt,
 } from "../core/review-queue.ts";
+import { FsFindingStore } from "../adapters/fs/finding-store.ts";
+import { retractFinding, visibleFindings } from "../core/findings.ts";
 import {
 	buildTerritoryGraph,
 	canonicalSubsystemId,
@@ -85,8 +88,10 @@ interface UiRunRow {
 	specs: { spec: string; status: string; images: number }[];
 }
 
-/** One rst_finding tool call from a run's trace, kept uncut (each field capped at FINDING_LIMIT). */
+/** One recorded, unretracted finding (core/findings.ts), each field capped at FINDING_LIMIT. */
 export interface Finding {
+	/** core findingId: what a retraction names. */
+	id: string;
 	agent: string;
 	/** One-line card headline (<= 90 chars) shaped by core/cockpit-viewmodel.ts. */
 	headline: string;
@@ -175,28 +180,20 @@ function readJsonFile<T>(path: string): T | undefined {
 	}
 }
 
-/** Every rst_finding tool call in the run's trace, whole (not clipped to the feed limit), deduplicated. */
+/**
+ * The run's findings as the FindingStore recorded them, minus retractions. Never the raw rst_finding
+ * calls in the trace: a refused call, or a check_only one, is an attempt, not a finding.
+ */
 function findingsOf(runsDir: string, runId: string): Finding[] {
-	const rows = readJsonl<Record<string, unknown>>(join(runsDir, runId, "trace.jsonl"));
-	const seen = new Set<string>();
-	const findings: Finding[] = [];
-	for (const row of rows) {
-		if (row.kind !== "tool" || row.tool !== "rst_finding") continue;
-		const input = (row.input ?? {}) as Record<string, unknown>;
-		const finding: Finding = {
-			agent: str(row.agent),
-			headline: summarizeHeadline(str(input.problem)),
-			problem: str(input.problem).slice(0, FINDING_LIMIT),
-			example: str(input.example).slice(0, FINDING_LIMIT),
-			oracle: str(input.oracle).slice(0, FINDING_LIMIT),
-		};
-		if (!finding.problem && !finding.example) continue;
-		const key = [finding.problem, finding.example, finding.oracle].join("\u0000");
-		if (seen.has(key)) continue;
-		seen.add(key);
-		findings.push(finding);
-	}
-	return findings;
+	const store = new FsFindingStore(runsDir);
+	return visibleFindings(store.recorded(runId), store.retractions(runId)).map((f) => ({
+		id: f.id,
+		agent: f.agent,
+		headline: summarizeHeadline(f.problem),
+		problem: f.problem.slice(0, FINDING_LIMIT),
+		example: f.example.slice(0, FINDING_LIMIT),
+		oracle: f.oracle.slice(0, FINDING_LIMIT),
+	}));
 }
 
 /** `<agent>/<file>` -> size + blank-suspect flag + the purpose/url/viewport the tester declared in manifest.json. */
@@ -742,6 +739,14 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 		return handleDecisionNote(resolveVaultDir(runsDir), pathname, row, res);
 	const runId = str(row.runId);
 	if (!runId || !safeSegment(runId)) return sendJson(res, 400, { error: "runId required" });
+	if (pathname === "/api/finding/retract") {
+		const done = retractFinding(new FsFindingStore(runsDir), runId, {
+			findingId: str(row.findingId),
+			reason: str(row.reason).slice(0, NOTE_LIMIT),
+			by: str(row.by),
+		});
+		return done.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 400, { error: done.error });
+	}
 	const spec = str(row.spec);
 	if (pathname === "/api/image-feedback") {
 		const agent = str(row.agent);
@@ -836,7 +841,13 @@ export async function handle(
 	if (req.method === "GET" && segments[0] === "evidence") return serveEvidence(runsDir, segments, res);
 	if (
 		req.method === "POST" &&
-		["/api/image-feedback", "/api/decision", "/api/decision/knot", "/api/decision/refute"].includes(url.pathname)
+		[
+			"/api/image-feedback",
+			"/api/decision",
+			"/api/decision/knot",
+			"/api/decision/refute",
+			"/api/finding/retract",
+		].includes(url.pathname)
 	) {
 		try {
 			return await handlePost(runsDir, url.pathname, req, res);
@@ -1120,11 +1131,11 @@ state.queue.forEach(function(it){
 var a=it.area||{};
 if(a.project!==project||!it.cockpitArea)return;
 var base={it:it,project:project,area:it.cockpitArea,areaId:slug(it.cockpitArea)};
-function add(kind,headline,problem,example,oracle){
+function add(kind,headline,problem,example,oracle,findingId){
 var key=it.id+"|"+problem;
 if(knotted[key])return;
-out.push({key:key,kind:kind,headline:headline,problem:problem,example:example||"",oracle:oracle||"",it:it,project:project,area:base.area,areaId:base.areaId,weight:kind==="blocker"?0:kind==="wall"?1:2})}
-if(it.state==="pending")(it.findings||[]).forEach(function(f){add(oracleKind(f.oracle),f.headline||clip(f.problem,90),f.problem,f.example,f.oracle)});
+out.push({key:key,kind:kind,headline:headline,problem:problem,example:example||"",oracle:oracle||"",findingId:findingId||null,it:it,project:project,area:base.area,areaId:base.areaId,weight:kind==="blocker"?0:kind==="wall"?1:2})}
+if(it.state==="pending")(it.findings||[]).forEach(function(f){add(oracleKind(f.oracle),f.headline||clip(f.problem,90),f.problem,f.example,f.oracle,f.id)});
 ((it.story&&it.story.story&&it.story.story.howIsTheProduct&&it.story.story.howIsTheProduct.openRisks)||[]).forEach(function(r){add("blocker",clip(r,90),r,"","")})});
 projectData().nodes.forEach(function(n){(n.wallLabels||[]).forEach(function(w){
 var key="wall|"+n.id+"|"+w;if(knotted[key])return;
@@ -1180,6 +1191,7 @@ d.innerHTML='<button class="x" data-act="close-drawer">Close</button><span class
 '<div class="acts"><button class="primary" data-act="'+(c.kind==="blocker"?"fix":c.kind==="wall"?"seam":"spec")+'" data-card="'+i+'">'+PRIMARY[c.kind]+'</button>'+
 '<button data-act="probe" data-card="'+i+'">Probe deeper</button>'+
 '<button data-act="knot" data-card="'+i+'">Knot / Defer&hellip;</button>'+
+(c.findingId&&c.it?'<button data-act="retract" data-card="'+i+'">Retract: not a finding&hellip;</button>':"")+
 '<button data-act="refute" data-card="'+i+'">Refute oracle&hellip;</button></div>'}
 function openLightbox(it,j){
 var im=it.images[j],lb=document.getElementById("lightbox");if(!im)return;
@@ -1213,6 +1225,10 @@ var im=it2.images[Number(b.getAttribute("data-img"))];
 post("/api/image-feedback",{runId:it2.runId,spec:it2.spec,agent:im.agent,file:im.file,note:document.getElementById("imgnote").value})
 .then(function(){msg("feedback saved");document.getElementById("lightbox").hidden=true}).catch(function(e){msg("error: "+e.message)});return}
 if(kind==="ship"){decide("accepted");return}
+if(kind==="retract"){c=cardOf(b);if(!c||!c.findingId||!c.it)return;
+var why=prompt("Why is this not a finding? It stays in the run's record; the board hides it.","");if(!why)return;
+post("/api/finding/retract",{runId:c.it.runId,findingId:c.findingId,reason:why,by:"cockpit reviewer"})
+.then(function(){drawerKey=null;msg("retracted "+c.findingId);refresh()}).catch(function(e){msg("error: "+e.message)});return}
 if(kind==="knot"){c=cardOf(b);if(!c)return;
 var rationale=prompt("Why defer this?","not the top blocker");if(rationale===null)return;
 var wake=prompt("Wake on which paths or milestone?","src/");if(wake===null)return;

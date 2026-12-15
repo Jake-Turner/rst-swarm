@@ -9,12 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startUi, type UiOptions } from "../../src/swarms/ui.ts";
+import { recordFinding } from "../adapters/fs/record-finding.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const RUN = "2026-12-13T12-00-56-explore-solo";
 
 /** A runs dir with one explore run on the ttech portal, whose vault sprawls into wave-*-outlook-* notes. */
-function fixture(): { root: string; vaultDir: string } {
+async function fixture(): Promise<{ root: string; vaultDir: string }> {
 	const root = mkdtempSync(join(tmpdir(), "notice-board-"));
 	const runDir = join(root, RUN);
 	mkdirSync(join(runDir, "evidence", "solo"), { recursive: true });
@@ -48,6 +49,12 @@ function fixture(): { root: string; vaultDir: string } {
 			.map((r) => `${JSON.stringify(r)}\n`)
 			.join(""),
 	);
+	// The trace row above is the call; the finding is what the recorder wrote.
+	await recordFinding(join(runDir, "rst", "solo"), {
+		problem: `Explore [Data]: hero photo shows an archived image after publish. ${"It confuses visitors. ".repeat(12)}`,
+		example: "Publish, reload, see the old hero",
+		oracle: "Realization: Product Consistency",
+	});
 	const vaultDir = join(root, "vault");
 	const elementsDir = join(vaultDir, "ttech", "product-elements");
 	mkdirSync(elementsDir, { recursive: true });
@@ -95,7 +102,7 @@ function fixture(): { root: string; vaultDir: string } {
 }
 
 async function withUi(fn: (base: string, root: string, vaultDir: string) => Promise<void>, options: UiOptions = {}) {
-	const { root, vaultDir } = fixture();
+	const { root, vaultDir } = await fixture();
 	const previous = process.env.HARNESS_VAULT_DIR;
 	process.env.HARNESS_VAULT_DIR = vaultDir;
 	const { url, server } = await startUi(root, 0, options);
@@ -491,5 +498,30 @@ test("ui: the decision-note endpoints refuse a traversal project or an empty cor
 		assert.equal(empty.status, 400);
 		assert.equal(existsSync(join(vaultDir, "ttech", "decisions.jsonl")), false);
 		assert.equal(existsSync(join(vaultDir, "ttech", "calibrations.jsonl")), false);
+	});
+});
+
+test("ui: retracting a finding hides it from the board and keeps it in the run's record", async () => {
+	await withUi(async (base, root) => {
+		const state = await json(await fetch(`${base}api/state`));
+		const item = state.queue[0];
+		const finding = item.findings[0];
+		assert.ok(finding.id, "findings carry the core id a retraction names");
+		const post = (body: object) =>
+			fetch(`${base}api/finding/retract`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		assert.equal((await post({ runId: item.runId, findingId: "nope", reason: "x", by: "me" })).status, 400);
+		assert.equal((await post({ runId: item.runId, findingId: finding.id, reason: "", by: "me" })).status, 400);
+		assert.equal((await post({ runId: item.runId, findingId: finding.id, reason: "a probe", by: "me" })).status, 200);
+		const after = await json(await fetch(`${base}api/state`));
+		const again = after.queue.find((q: { runId: string }) => q.runId === item.runId);
+		assert.ok(again, JSON.stringify(after.queue.map((q: { runId: string; state: string }) => [q.runId, q.state])));
+		assert.equal((again.findings ?? []).length, 0, "the retracted finding is hidden");
+		const md = readFileSync(join(root, item.runId, "rst", "solo", "findings.md"), "utf8");
+		assert.match(md, /hero photo/, "the record is untouched");
+		assert.match(readFileSync(join(root, item.runId, "trace.jsonl"), "utf8"), /"kind":"finding_retracted"/);
 	});
 });

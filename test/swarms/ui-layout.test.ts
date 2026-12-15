@@ -19,12 +19,14 @@ import {
 	findPlaywrightChrome,
 } from "../../src/adapters/sandbox/page-probe.ts";
 
+import { recordFinding } from "../adapters/fs/record-finding.ts";
+
 const UI = fileURLToPath(new URL("../../src/swarms/ui.ts", import.meta.url));
 
 const RUN = "2026-12-13T12-00-56-explore-solo";
 
 /** A runs dir whose one explore run reports enough findings that the board is taller than a phone. */
-function fixture(): string {
+async function fixture(): Promise<string> {
 	const root = mkdtempSync(join(tmpdir(), "ui-layout-"));
 	const runDir = join(root, RUN);
 	mkdirSync(runDir, { recursive: true });
@@ -47,6 +49,7 @@ function fixture(): string {
 		join(runDir, "trace.jsonl"),
 		[{ t: 1, kind: "run_start", agent: "solo" }, ...findings].map((r) => `${JSON.stringify(r)}\n`).join(""),
 	);
+	for (const f of findings) await recordFinding(join(runDir, "rst", "solo"), f.input);
 	return root;
 }
 
@@ -139,7 +142,7 @@ console.log(url);`;
 async function withPage(fn: (driver: BrowserDriver, url: string) => Promise<void>) {
 	const engine = browser();
 	assert.ok(engine);
-	const server = await startServer(fixture());
+	const server = await startServer(await fixture());
 	const driver = await chromiumDriver(engine.bin, `ui-layout-${process.pid}`, engine.chrome);
 	try {
 		await driver.navigate(server.url);

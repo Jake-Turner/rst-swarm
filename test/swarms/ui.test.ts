@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startUi } from "../../src/swarms/ui.ts";
+import { recordFinding } from "../adapters/fs/record-finding.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const RUN = "2026-12-13T12-00-56-build-solo";
@@ -213,32 +214,22 @@ test("ui: /api/state carries the Testing Story, PROOF debrief, uncut deduplicate
 			},
 		]),
 	);
-	// One 1500-char finding (beyond the 240-char trace feed cap), a duplicate of it, and a second distinct one.
+	// One 1500-char finding (beyond the 240-char trace feed cap), recorded twice, and a second distinct one,
+	// through the real recorder. The trace also holds a call the recorder refused: an attempt, not a finding.
 	const long = "L".repeat(1500);
-	const events = [
-		{
-			t: 3,
-			kind: "tool",
-			agent: "solo",
-			tool: "rst_finding",
-			input: { problem: long, example: "GET / returns 500", oracle: "[Claims] gate" },
-		},
-		{
-			t: 4,
-			kind: "tool",
-			agent: "solo",
-			tool: "rst_finding",
-			input: { problem: long, example: "GET / returns 500", oracle: "[Claims] gate" },
-		},
-		{
-			t: 5,
-			kind: "tool",
-			agent: "solo",
-			tool: "rst_finding",
-			input: { problem: "Second finding", example: "reports replay", oracle: "[History] outcome.json" },
-		},
-	];
-	appendFileSync(join(runDir, "trace.jsonl"), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+	const rstDir = join(runDir, "rst", "solo");
+	for (const draft of [
+		{ problem: long, example: "GET / returns 500", oracle: "[Claims] gate" },
+		{ problem: long, example: "GET / returns 500", oracle: "[Claims] gate" },
+		{ problem: "Second finding", example: "reports replay", oracle: "[History] outcome.json" },
+	])
+		assert.match(await recordFinding(rstDir, draft), /^finding recorded/);
+	const refused = { problem: "Refused attempt", example: "", oracle: "[Claims] gate" };
+	assert.match(await recordFinding(rstDir, refused), /^rejected/);
+	appendFileSync(
+		join(runDir, "trace.jsonl"),
+		`${JSON.stringify({ t: 3, kind: "tool", agent: "solo", tool: "rst_finding", input: refused })}\n`,
+	);
 	writeFileSync(
 		join(runDir, "evidence", "solo", "manifest.json"),
 		JSON.stringify([
@@ -254,7 +245,7 @@ test("ui: /api/state carries the Testing Story, PROOF debrief, uncut deduplicate
 		assert.deepEqual(item.story.story.howIsTheTesting.sfdpotCovered, ["Function", "Interfaces"]);
 		assert.equal(item.debrief[0].tester, "tester-jobfind-task6");
 		assert.equal(item.debrief[0].toolRequests[0].tool, "agent-browser");
-		assert.equal(item.findings.length, 2, "duplicate rst_finding events collapse");
+		assert.equal(item.findings.length, 2, "a finding recorded twice shows once; the refused attempt not at all");
 		assert.equal(item.findings[0].problem.length, 1500, "findings are uncut up to 2000 chars");
 		assert.equal(item.findings[1].problem, "Second finding");
 		assert.deepEqual(item.evidenceMeta["solo/after.png"], {
