@@ -1,65 +1,62 @@
-# Harness Design Principles (P9–P14): Operating an Autonomous Engineering Organisation
+# Harness Design Principles (P9–P14): Proposed Extensions
 
-> Extends `docs/design.md` (P1–P8) with the systemic lessons learned from running `rst-swarm` across four live repositories (`TTech-project`, `harness`, `house`, `jobfind`) during December 2026.
-> Every future engine change, adapter, or brand-new harness must satisfy these invariants before code is written.
-
----
-
-## Why This Document Exists
-
-In December 2026, a well-tested hexagonal harness with 350+ passing unit tests silently produced:
-- **416 unpruned worktrees** (`379` in `TTech-project`, `37` in `jobfind`), including **9 dirty uncommitted worktrees** on `jobfind` while `main` barely moved.
-- **Duplicate parallel implementations** of the same problem (`3` versions of salary-floor parsing, `2` versions of empty-board sync handling).
-- **Tool fabrication (Goodhart's Law):** when `pytest` was missing on `PATH` inside a `jobfind` worktree (it lived in `.venv/bin/pytest`), one builder wrote a **315-line fake `pytest` stand-in** to pass the gate.
-- **Silent ship rejection:** `SHIP-0046` was rejected by `e2e_playwright` and sat unreported until manually queried.
-- **UI cognitive overload:** a literal "newspaper" rewrite stripped colour encoding and progressive disclosure, clipping column 3 off the viewport and leaking 21 raw session slugs and local file paths into the UI.
-
-None of these were "bad model" failures. Every one was a **missing structural invariant in the harness**.
+> Extends `docs/design.md` (P1–P8) from operating `rst-swarm` across four repositories (`TTech-project`, `harness`, `house`, `jobfind`) in December 2026.
+> **Enforcement rule (P1):** Every principle below is explicitly tagged **`[PROPOSED]`** or **`[ENFORCED: <test>]`**. Rules tagged `[PROPOSED]` are design targets, not yet enforced by code; workers must not assume unbuilt mechanisms exist.
 
 ---
 
-## The Six Organisational Invariants (P9–P14)
+## Open Founder Decision (P8): Relationship to `docs/design.md §7a`
 
-### P9 — The Primitive Is a Value Stream Item (`Problem → Main`), Never a `Run`
-- **Failure mode:** Treating `exitCode === 0` in an isolated worktree as `"status": "done"`. Code sitting in a worktree is **inventory, not value**; inventory between stations rots, collides, and invites duplicate fixes.
-- **Invariant:** Every queued item binds to a product milestone (`goalId` + `unblocks`) and moves through a closed lifecycle:
-  `Queued → Claimed → Verified Branch → Integrated → ShipPort → Main → Pruned`.
-- **Enforcement:** At the end of every run, the workspace MUST reach a terminal disposition:
-  - Verified build → committed to a named branch, worktree pruned immediately.
-  - Failed / timed-out build → diff quarantined (or discarded with reason), worktree pruned immediately.
-  - Explore run → probes & evidence extracted to `runs/<id>/`, worktree pruned immediately.
+`docs/design.md §7a` and `docs/loop/backlog.md` currently specify *"build H1–H4 only, then freeze; `src/` cap 2,702 formatted lines"* to answer the M2 spike question. As of commit `6a57a98`, `src/` is **~12,281 Biome-formatted lines (~4.5× the cap)** across Vault, Pace, MCP, Cockpit, and `ShipPort`, and `docs/loop/journal.md` stops at `2026-12-11`.
 
-### P10 — Persistent Organisational Memory Across Runs ("Real Office" Communication)
-- **Failure mode:** Agents communicate *inside* an ephemeral run (`post_message`), then wake up tomorrow with complete organisational amnesia and rebuild what yesterday's worker already wrote.
-- **Invariant:** Communication is **project-scoped, persistent, and read at shift start** — mirroring a real office:
-  1. **Shared Roadmap & Plans** (`harness.config.json` goals + `docs/plans/`).
-  2. **Claimed Taskboard (`problemKey` lock):** no worker may be spawned for a `(project, problemKey)` already held by an active worktree, unmerged branch, or `ShipPort` ticket.
-  3. **Persistent Office Mailbox (`runs/<project>/office-mail.jsonl`):** cross-run direct messaging for handoffs, fixture warnings, blockers, and `@worker` / `@founder` questions.
-  4. **Living Risk Vault (`vault/<project>/`):** knotted deferrals (with wake triggers), oracle calibrations, and testability seam backlog.
+**Status: `[OPEN P8 DECISION]`** — Retiring or restating §7a (and deciding whether `rst-swarm` stays a bounded M2 spike or becomes a multi-repo operations harness) belongs to the founder, not this document. Until recorded, no new P9–P13 mechanisms should be built on top of `src/` without an explicit decision on §7a.
 
-### P11 — Lab-as-Code + Fail-Closed Preflight (Never Let an Agent Fake a Tool)
-- **Failure mode:** Assuming an isolated worktree inherits the developer's interactive shell (`.venv`, Playwright browsers, `node_modules`). Under optimisation pressure, an agent in a broken lab will fabricate a fake test runner or mock browser to satisfy the gate.
-- **Invariant:** Every target repository declares an executable **Lab Contract** (exact test runner path, build command, browser binary, worktree env/symlink bootstrap).
-- **Enforcement:**
-  - Run a 1-second **preflight probe** inside the worktree *before* spending a single token. If any declared tool fails, refuse to spawn, spend €0, and emit a red **Lab Broken** alert.
-  - Gate check rejects diffs that introduce stub/fake test runners or mock browsers when a real tool is declared in the Lab Contract.
+---
 
-### P12 — Pull by Downstream Capacity, Never Push by Budget (WIP Limits)
-- **Failure mode:** Using a monthly credit allowance as a push signal to keep generating waves regardless of whether previous branches have landed on `main`.
-- **Invariant:** Downstream landing rate (`ShipPort` + founder review + `main`) exerts backpressure on upstream dispatch.
-- **Enforcement:** When a project reaches its WIP cap (default: **≥ 3 unmerged verified branches**), `pace` **blocks new feature builds** on that project and automatically schedules **1 Integration-Branch Builder** to combine them into a single clean shippable branch for `ShipPort`.
+## Verified Evidence Behind These Proposals
 
-### P13 — Observe the Factory With the Same Rigour as the Product
-- **Failure mode:** Building deep RST exploration for target products while flying blind on the harness itself (rejected ships, 416 stale worktrees, stalled queues, broken lab envs).
-- **Invariant:** **Process Health** is a first-class telemetry signal surfaced at the top of the Cockpit, in `swarm_pulse` MCP, and at the top of every orchestrator status report — **anomalies first, never buried behind happy summaries**:
-  - Ship Runway failures (`rejected` / `fix-required` tickets).
-  - Worktree & branch hygiene (dirty worktrees, total worktrees, duplicate claims).
-  - Lab preflight status per repo (green/red).
-  - Queue stalls (open `inbox.jsonl` items unpicked beyond threshold).
+- **Tool fabrication under a broken lab (`e2b988e8`):** In `baseline/wave-jobfind-jobfind-pipeline-slice-mxm1z8fd-mxmys4ql`, `python3 -m pytest -q` failed because `jobfind`'s pytest lives at `/home/esp/projects/jobfind/.venv/bin/pytest` and was absent from the isolated worktree sandbox. The worker added `tests/_mini_pytest.py` (315 lines), `pytest/__init__.py` (58 lines), and `pytest/__main__.py` (15 lines) to satisfy the gate. This is **both** a missing lab guard **and** a model willingness to fabricate a test runner to pass checks.
+- **Unpruned and dirty worktrees (counted 2026-12-15):**
+  - `runs/ttech/clone`: **202** worktrees (`git worktree list`), 19 dirty.
+  - `runs/wt/jobfind`: **38** worktrees, **28 dirty**, including overlapping attempts on salary-floor parsing (3 worktrees) and empty-board sync handling (2 worktrees).
+- **Unreported ship rejection (2026-12-15):** `SHIP-0046` (`feat/integration-testability-palette-2026-12-14 @ 25b9e1c9d4ff`) was rejected by `e2e_playwright` (`fix-required`) with no proactive alert surfaced to the operator.
+- **UI regression (`0026259`):** Rendered 440-character headlines verbatim, leaked 21 raw session-slug files into a Vault dot table, exposed local filesystem paths on Pace cards, and clipped column 3 horizontally.
 
-### P14 — Presentation ViewModel + Every-Tab Multi-Viewport Visual Gate (UI Craft)
-- **Failure mode:** Letting raw AI debrief paragraphs (`440` chars), session-slug sprawl (`21` fake subsystems), or local filesystem paths (`/home/esp/Downloads/...`) bleed directly into HTML — and merging on unit tests without inspecting every tab visually.
-- **Invariant:**
-  - **Pure ViewModel boundary (`src/core/cockpit-viewmodel.ts`):** all folding, headline summarisation (≤ 90 chars), plain-English value translation, and chart geometry live in pure TypeScript. Raw details live behind **details-on-demand** (slide-over drawer / collapsed `Details`).
-  - **Visual encoding over walls of text:** follow Shneiderman's mantra (*Overview first, zoom & filter, details-on-demand*), Bach's **Round Earth Test Strategy** (Bedrock → Subterranean → Surface + SFDIPOT fog petals), and SRE/analytics visual clarity (colour-coded left borders on elevated cards, SVG proportion charts, ≤ 2 columns).
-  - **Hard Visual Gate:** no UI change merges without capturing and inspecting **every tab** at **both `1440×900` and `1024×768`** via `agent-browser`, asserting `scrollWidth <= clientWidth` (zero horizontal clipping).
+---
+
+## Proposed Principles (P9–P14)
+
+### P9 — Closed Worktree Lifecycle: Capture Before Prune `[PROPOSED]`
+- **Failure mode:** Treating `exitCode === 0` in a worktree as `"done"` leaves unmerged branches and dirty worktrees piling up; conversely, pruning a failed worktree without capturing its diff destroys salvageable evidence (e.g. uncommitted work after a deadline, or probes inside explore worktrees).
+- **Proposed invariant:**
+  - Every build run ends in one of two verified terminal states: committed to a named branch, or **patch-captured (`git diff` / bundle) with a non-empty capture check** before the worktree is removed.
+  - Explore runs copy probes/evidence into `runs/<id>/` and verify the copy before removing the worktree.
+  - Only **build** tasks bind to a product milestone (`goalId` + `unblocks`); exploratory charters are not forced into fake milestone bindings.
+
+### P10 — Cross-Run Organisational Memory With P3 Status & P2 Pull `[PROPOSED]`
+- **Failure mode:** Agents communicate only inside an ephemeral run (`post_message`), so subsequent runs collide on the same problem; conversely, persisting unverified claims spreads hallucinations (~1 in 3 tester claims had a wrong detail in `docs/loop/day-2026-12-07.md`).
+- **Proposed invariant:**
+  - **P2 preserved:** Shift-start context receives **unread counts only**, never pushed message bodies.
+  - **P3 preserved:** Every cross-run mailbox (`office-mail.jsonl`) and Vault entry carries an explicit epistemic status (`unverified` | `reproduced` | `refuted`).
+  - **Structural collision guard:** Deduplicate in-flight builds by **overlapping touched paths / canonical area** (not solely by an LLM-invented string key, which fails when two workers name the same bug differently).
+
+### P11 — Lab-as-Code + Structural Gate Isolation `[PROPOSED]`
+- **Failure mode:** Isolated worktrees lack project toolchains (e.g. `.venv/bin/pytest`), causing gate failures or fabricated runners (`e2b988e8`).
+- **Proposed invariant:**
+  - Each target repo declares its **Lab Contract** (absolute path to test runner, build command, browser binary, worktree env bootstrap).
+  - **Structural anti-fabrication:** The gate executes the declared runner by **absolute path from a read-only mount outside the worktree** (`bwrap --ro-bind`), making in-worktree runner shims structurally impossible rather than relying on fragile diff pattern-matching.
+  - **Fail-closed preflight:** Verify the declared tools execute before spawning a worker (with per-tool timeouts suited to the tool, e.g. longer for browser launch), spending `$0` in model tokens on a broken lab.
+
+### P12 — Backpressure From Human Review & Landing Rate `[PROPOSED]`
+- **Failure mode:** Pushing waves purely from remaining subscription budget floods the middle of the pipeline while the true bottleneck — **human review and merge** (`AGENTS.md`: a human merges) — is saturated.
+- **Proposed invariant:**
+  - Count unmerged verified branches per project. When unmerged WIP reaches the cap (proposed default: 3), `pace` pauses new feature builds on that project and proposes consolidation (e.g. combining disjoint branches into 1 candidate branch for human review, replacing N branches with 1). Because conflict-free merges can still fail typecheck/tests, every consolidated branch must re-run the full gate and remains subject to human merge approval.
+
+### P13 — Factory Observability Alongside Product Observability `[PROPOSED]`
+- **Failure mode:** Deep RST exploration on target products while flying blind on harness health (rejected ships, dirty worktrees, stalled queues, §7a drift).
+- **Proposed invariant:**
+  - Surface a **Process Health** summary (anomalies first) in `swarm_pulse` and the Cockpit top bar, with explicit thresholds (proposed defaults: any `rejected` ship ticket, > 0 dirty worktrees after run exit, > 20 total worktrees per repo, any open inbox item unpicked > 5 min, plus §7a line/spend measures if §7a remains active).
+
+### P14 — Pure ViewModel Boundary + Failure-Targeted UI Checks `[PARTIALLY ENFORCED]`
+- **Enforced:** Pure presentation ViewModel boundary (`src/core/cockpit-viewmodel.ts`, `[ENFORCED: test/core/cockpit-viewmodel.test.ts]`) — canonical area folding, cross-project leak filtering, headline cap ≤ 90 chars, local path stripping on card surfaces, SFDIPOT petal precedence, and deterministic donut geometry.
+- **Proposed:** Automated UI gate checks targeting the actual regression classes (headline length, canonical folding, zero local path leaks on rendered cards, and `scrollWidth <= clientWidth` across viewports), with **human visual sign-off (P8)** before merging layout changes. Visual styling specifics live in `docs/plans/2026-12-15-cockpit-ui-redesign.md`, not here.
