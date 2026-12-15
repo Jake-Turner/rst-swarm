@@ -363,3 +363,37 @@ test("mcp server: an unknown Shipping Lane project is refused rather than guesse
 	assert.equal(resolveShipPort("harness").adapter, "git-merge");
 	assert.equal(resolveShipPort("ttech").adapter, "ttech-ship");
 });
+
+test("mcp server: swarm_pulse leads with process health and lists each anomaly before the live scouts", async () => {
+	const health = async () => ({
+		overall: "blocked" as const,
+		advisory: true as const,
+		checkedAt: "2026-12-15T09:50:00.000Z",
+		anomalies: [
+			{
+				id: "ship:ttech:SHIP-0046",
+				severity: "critical" as const,
+				category: "ship" as const,
+				project: "ttech",
+				headline: "SHIP-0046 rejected on feat/palette",
+				detail: "e2e failed",
+				actionHint: "Ack or supersede",
+				ackId: "SHIP-0046",
+			},
+		],
+		summaryLine: "Process health: blocked (1 critical, 0 warn) - SHIP-0046 rejected on feat/palette",
+		backlog: [],
+	});
+	const text = (await call(deps({ readHealth: health }), "swarm_pulse")).content[0]!.text;
+	assert.match(text, /^Process health: blocked/);
+	assert.ok(text.indexOf("[CRITICAL] ttech/ship: SHIP-0046 rejected") < text.indexOf("live scouts:"));
+	const broken = await call(
+		deps({
+			readHealth: async () => {
+				throw new Error("ship queue down");
+			},
+		}),
+		"swarm_pulse",
+	);
+	assert.match(broken.content[0]!.text, /^live scouts:/, "a failing health reader must not break the pulse");
+});

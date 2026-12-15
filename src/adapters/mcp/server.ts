@@ -37,9 +37,11 @@ import {
 	type SteerDecisionArgs,
 	type TerritoryMapArgs,
 } from "../../core/mcp-protocol.ts";
+import type { ProcessHealthReport } from "../../core/process-health.ts";
 import { classifyShipOutcome, type ShipPort, type ShipRequest } from "../../core/ship-port.ts";
 import { canonicalSubsystemId, type Scout, type TerritoryGraph } from "../../core/territory-map.ts";
 import { readPace, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
+import { collectProcessHealth } from "../health/process-health.ts";
 import { GitMergeShipAdapter } from "../ship/git-merge.ts";
 import { TTechShipAdapter } from "../ship/ttech-ship.ts";
 import { appendCalibration, appendDecision, readCalibrations, readDecisions } from "../vault/decisions.ts";
@@ -63,6 +65,8 @@ export interface McpDeps {
 	readTerritory: () => Promise<TerritoryGraph>;
 	readVault: () => unknown;
 	readPace: () => unknown;
+	/** P13 process health, informational. Optional: a reader that is absent or throws leaves the pulse as it was. */
+	readHealth?: () => Promise<ProcessHealthReport>;
 	/** A local page read as data: what the probe reports about it. */
 	probeUrl: (url: string, viewport?: string) => Promise<string>;
 	now: () => Date;
@@ -309,13 +313,30 @@ export function steerDecision(deps: McpDeps, args: SteerDecisionArgs): string {
 	return "Refuted " + calibration.subsystem + ": " + calibration.note;
 }
 
+async function readHealthSafely(deps: McpDeps): Promise<ProcessHealthReport | undefined> {
+	try {
+		return deps.readHealth ? await deps.readHealth() : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** The swarm pulse: who is live, what is unread, what today costs. */
-export function renderPulse(deps: McpDeps, graph: TerritoryGraph): string {
+export function renderPulse(deps: McpDeps, graph: TerritoryGraph, health?: ProcessHealthReport): string {
 	const scouts = liveScouts(deps.readQueue());
 	const mail = deps.readInbox().length;
 	const names =
 		scouts.length === 0 ? "none" : scouts.map((s) => s.worker + (s.activity ? " " + s.activity : "")).join(", ");
+	const head = health
+		? [
+				health.summaryLine,
+				...health.anomalies.map(
+					(a) => `- [${a.severity.toUpperCase()}] ${a.project}/${a.category}: ${a.headline} -> ${a.actionHint}`,
+				),
+			]
+		: [];
 	return [
+		...head,
 		"live scouts: " + names,
 		"on the map: " + graph.scouts.length + " live scout(s)",
 		"inbox rows: " + mail,
@@ -346,7 +367,8 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 		if (name === "render_view") return textResult(await renderView(deps, parseRenderViewArgs(args)));
 		if (name === "steer_decision") return textResult(steerDecision(deps, parseSteerDecisionArgs(args)));
 		if (name === "ship_lane") return textResult(await callShipLane(deps, parseShipLaneArgs(args)));
-		if (name === "swarm_pulse") return textResult(renderPulse(deps, await deps.readTerritory()));
+		if (name === "swarm_pulse")
+			return textResult(renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps)));
 		throw new McpArgError("unknown tool " + name);
 	} catch (e) {
 		return errorResult((e as Error).message);
@@ -455,6 +477,7 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		readTerritory: () => readTerritoryMap(runsDir),
 		readVault: () => readVault(runsDir, vaultDir),
 		readPace: () => readPace(),
+		readHealth: () => collectProcessHealth({ runsDir }),
 		probeUrl: probeSummary,
 		now: () => new Date(),
 	};
