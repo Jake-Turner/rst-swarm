@@ -29,6 +29,7 @@ import {
 	bedrockLabel,
 	buildRoundEarthModel,
 	computeDisciplineMixDonut,
+	deduplicateCards,
 	factorFromName,
 	foldToCanonicalArea,
 	inferFactor,
@@ -36,6 +37,7 @@ import {
 	type PetalSignal,
 	type RoundEarthNode,
 	type ScoutSignal,
+	stripBackticks,
 	summarizeHeadline,
 	translatePaceValue,
 } from "../core/cockpit-viewmodel.ts";
@@ -814,6 +816,15 @@ export interface UiOptions {
 	readHealth?: () => Promise<ProcessHealthReport>;
 }
 
+/** The page HTML with the core helpers' source pasted in after its opening script tag, so the browser runs the real dedupe. */
+function renderPage(): string {
+	let source = "";
+	for (const fn of PAGE_HELPERS) source += fn.toString() + "\n";
+	const tags = PAGE.split("<script>");
+	const at = tags[0]!.length + "<script>\n".length;
+	return `${PAGE.slice(0, at)}${source}${PAGE.slice(at)}`;
+}
+
 export async function handle(
 	runsDir: string,
 	req: IncomingMessage,
@@ -827,7 +838,7 @@ export async function handle(
 		.map((s) => decodeURIComponent(s));
 	if (req.method === "GET" && url.pathname === "/") {
 		res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-		return void res.end(PAGE);
+		return void res.end(renderPage());
 	}
 	if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, readState(runsDir));
 	if (req.method === "GET" && url.pathname === "/api/vault") return sendJson(res, 200, readVault(runsDir));
@@ -870,6 +881,9 @@ export async function startUi(runsDir: string, port = 4710, options: UiOptions =
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 	return { url, server };
 }
+
+/** The pure core helpers the inline script inlines by name (it can't import); keep this list in sync. */
+const PAGE_HELPERS = [deduplicateCards, stripBackticks];
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>rst-swarm cockpit</title>
@@ -981,7 +995,8 @@ h3{font-size:13px;margin:0}
 .wavehd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
 .top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .top .cost{margin-left:auto;font-weight:700}
-.value{font-size:14px;font-weight:600;margin:6px 0}
+.value{font-size:14px;font-weight:400;color:var(--dim);margin:6px 0}
+.seen{display:inline-block;margin-left:6px;font-size:11px;font-weight:400;color:var(--dim)}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
 details summary{cursor:pointer;color:var(--dim);list-style:none}
 details summary::-webkit-details-marker{display:none}
@@ -1079,7 +1094,7 @@ var health=null;
 function fetchHealth(){return getJson("/api/health").then(function(h){health=h;renderHealth()}).catch(function(){})}
 function renderHealth(){
 var p=document.getElementById("health-pill"),o=health?health.overall:"healthy",n=health?health.anomalies.length:0;
-p.className=o;p.textContent=o==="healthy"?"Healthy":cap1(o)+" · "+n;
+p.className=o;p.textContent=o==="healthy"?"Factory: OK":o==="degraded"?(n?n+" warn":"Factory: warn"):n?n+" blocked":"Factory: blocked";
 var rows=(health?health.anomalies:[]).map(function(a){
 return '<div class="hrow '+esc(a.severity)+'"><b>'+esc(a.project)+'</b> '+esc(a.headline)+'<div>'+esc(a.actionHint)+'</div>'+(a.ackId?'<button data-act="health-ack" data-id="'+esc(a.ackId)+'">Acknowledge</button>':"")+'</div>'});
 var bl=(health?health.backlog:[]).map(function(b){return esc(b.project)+": "+b.total+" worktrees, "+b.capturedKept+" captured"+(b.delta24h==null?"":" ("+(b.delta24h>=0?"+":"")+b.delta24h+" in 24h)")});
@@ -1095,7 +1110,9 @@ var el=document.getElementById("runway");var runway=[];
 if(!runway.length){el.hidden=true;el.innerHTML="";return}
 el.hidden=false;
 el.innerHTML='<span class="t">Shipping Runway</span>'+runway.map(function(t){
-return '<span class="tk">'+esc(t.id)+' · '+esc(t.state)+' · '+esc(t.branch)+(t.shippable===false?'':'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button>')+'</span>'}).join("")}
+return '<span class="tk">'+esc(t.id)+' · <span class="chip">'+esc(t.state)+'</span> · '+esc(t.branch)+(shippable(t)?'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button>':'<span class="muted">in flight</span>')+'</span>'}).join("")}
+/** Only a verified ticket ships; a queued or merging one is still in flight and shows its state alone. */
+function shippable(t){return t.shippable!==false&&t.state==="verified"}
 function petalFill(s){return s==="risk"?"#dc2626":s==="clear"?"#059669":s==="wall"?"#fffbeb":"#f1f5f9"}
 function petalStroke(s){return s==="risk"?"#991b1b":s==="clear"?"#047857":s==="wall"?"#d97706":"#cbd5e1"}
 function nodePositions(nodes){
@@ -1113,11 +1130,11 @@ p.push('<defs><marker id="arr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="
 p.push('<ellipse cx="320" cy="260" rx="250" ry="200" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="2 4"></ellipse>');
 p.push('<text class="sub" x="320" y="38" text-anchor="middle">Surface — where people live</text>');
 p.push('<ellipse cx="320" cy="260" rx="150" ry="115" fill="#eef2ff" stroke="#c7d2fe" stroke-dasharray="2 4"></ellipse>');
-p.push('<text class="sub" x="320" y="362" text-anchor="middle">Subterranean — submarines</text>');
+p.push('<text class="sub" x="185" y="452" text-anchor="middle">Subterranean —<tspan x="185" dy="11">platform &amp; plumbing</tspan></text>');
 p.push('<circle cx="320" cy="260" r="62" fill="#e2e8f0" stroke="#94a3b8"></circle>');
 p.push('<text x="320" y="252" text-anchor="middle" font-size="11" font-weight="700">Bedrock</text>');
 var bl=String(data.bedrock||"").split(" · ");
-bl.forEach(function(w,i){p.push('<text class="sub" x="320" y="'+(266+i*11)+'" text-anchor="middle">'+esc(w)+'</text>')});
+bl.forEach(function(w,i){p.push('<text class="sub" x="320" y="'+(266+i*13)+'" text-anchor="middle">'+esc(w)+'</text>')});
 nodes.forEach(function(n){(n.connectsTo||[]).forEach(function(id){
 var a=pos[n.id],b=pos[id];if(!a||!b)return;
 var mx=(a.x+b.x)/2,my=(a.y+b.y)/2,cx=mx+(320-mx)*0.45,cy=my+(260-my)*0.45;
@@ -1158,22 +1175,33 @@ var base={it:it,project:project,area:it.cockpitArea,areaId:slug(it.cockpitArea)}
 function add(kind,headline,problem,example,oracle,findingId){
 var key=it.id+"|"+problem;
 if(knotted[key])return;
-out.push({key:key,kind:kind,headline:headline,problem:problem,example:example||"",oracle:oracle||"",findingId:findingId||null,it:it,project:project,area:base.area,areaId:base.areaId,weight:kind==="blocker"?0:kind==="wall"?1:2})}
+out.push({key:key,kind:kind,headline:headline,problemText:problem,oracleKind:kind,problem:problem,example:example||"",oracle:oracle||"",findingId:findingId||null,it:it,project:project,area:base.area,areaId:base.areaId,weight:kind==="blocker"?0:kind==="wall"?1:2})}
 if(it.state==="pending")(it.findings||[]).forEach(function(f){add(oracleKind(f.oracle),f.headline||clip(f.problem,90),f.problem,f.example,f.oracle,f.id)});
 ((it.story&&it.story.story&&it.story.story.howIsTheProduct&&it.story.story.howIsTheProduct.openRisks)||[]).forEach(function(r){add("blocker",clip(r,90),r,"","")})});
 projectData().nodes.forEach(function(n){(n.wallLabels||[]).forEach(function(w){
 var key="wall|"+n.id+"|"+w;if(knotted[key])return;
-out.push({key:key,kind:"wall",headline:w,problem:w,example:"",oracle:"Testability",it:null,project:project,area:n.title,areaId:n.id,weight:1})})});
+out.push({key:key,kind:"wall",headline:w,problemText:w,oracleKind:"wall",problem:w,example:"",oracle:"Testability",it:null,project:project,area:n.title,areaId:n.id,weight:1})})});
 out.sort(function(a,b){return a.weight-b.weight});
-return out}
+return localDedupe(out)}
+/** Same project+area+kind and the same problem ("Try A:"/"Try B:" ignored): only the newest card stays, plus a seen count. */
+function localDedupe(cards){
+// The oracle is part of the claim: the same words read under a different oracle are a different finding.
+var folded=deduplicateCards(cards.map(function(c){return {project:c.project,areaId:c.areaId,kind:c.kind,problem:String(c.problemText||"")+" oracle:"+String(c.oracleKind||""),ts:String(c.it&&c.it.createdAt||""),card:c}}));
+var byCard={};
+folded.forEach(function(f){byCard[f.card.key]={card:f.card,seenCount:f.seenCount}});
+var out=[];
+cards.forEach(function(c){var f=byCard[c.key];if(f){out.push({card:f.card,seenCount:f.seenCount});delete byCard[c.key]}});
+return out.map(function(f){f.card.seenCount=f.seenCount;return f.card})}
+function seenHtml(c){return c.seenCount>1?' <span class="seen" title="seen '+c.seenCount+' times">&times;'+c.seenCount+'</span>':""}
 function chipsFor(c){
 var n=nodeByTitle(c.area),chips=[c.area];
 if(n)chips.push(cap1(n.ring));
-if(c.it&&(c.it.images||[]).length)chips.push(c.it.images.length+" screenshot"+(c.it.images.length===1?"":"s"));
+var imgs=(c.it&&c.it.images)||[];
+if(imgs.length)chips.push(imgs.length+" screenshot"+(imgs.length===1?"":"s"));
 if(c.oracle)chips.push("Oracle: "+clip(c.oracle,28));
 return chips.map(function(t){return '<span class="chip">'+esc(t)+'</span>'}).join("")}
 function cardHtml(c,i){
-return '<article class="card k-'+c.kind+'" data-card="'+i+'"><div class="l1"><span class="badge '+c.kind+'">'+KINDS[c.kind]+'</span><h3>'+esc(c.headline)+'</h3></div>'+
+return '<article class="card k-'+c.kind+'" data-card="'+i+'"><div class="l1"><span class="badge '+c.kind+'">'+KINDS[c.kind]+'</span><h3>'+esc(c.headline)+seenHtml(c)+'</h3></div>'+
 '<div class="l2">'+chipsFor(c)+'</div>'+
 '<div class="l3"><button class="primary" data-act="'+(c.kind==="blocker"?"fix":c.kind==="wall"?"seam":"spec")+'" data-card="'+i+'">'+PRIMARY[c.kind]+'</button><button data-act="inspect" data-card="'+i+'">Inspect &rarr;</button></div></article>'}
 function runwayItems(){var out=[];(territory.projects||[]).forEach(function(p){(p.runway||[]).forEach(function(t){out.push(t)})});return out}
@@ -1188,7 +1216,7 @@ f.innerHTML=labels.map(function(l){return '<button class="'+(filter===l[0]?"on":
 var host=document.getElementById("front");
 if(filter==="runway"){
 var rw=runwayItems();
-host.innerHTML=rw.length?rw.map(function(t){return '<article class="card k-runway"><div class="l1"><span class="badge runway">RUNWAY</span><h3>'+esc(t.branch)+'</h3></div><div class="l2"><span class="chip">'+esc(t.id)+'</span><span class="chip">'+esc(t.state)+'</span><span class="chip">'+esc(t.sha||"no sha")+'</span></div><div class="l3">'+(t.shippable===false?'<span class="muted">In flight — not shippable yet.</span>':'<button class="primary" data-act="ship" data-id="'+esc(t.id)+'">Ship &rarr;</button>')+'</div></article>'}).join(""):'<div class="empty">Nothing on the runway.</div>';
+host.innerHTML=rw.length?rw.map(function(t){return '<article class="card k-runway"><div class="l1"><span class="badge runway">RUNWAY</span><h3>'+esc(t.branch)+'</h3></div><div class="l2"><span class="chip">'+esc(t.id)+'</span><span class="chip">'+esc(t.state)+'</span><span class="chip">'+esc(t.sha||"no sha")+'</span></div><div class="l3">'+(t.shippable!==false&&t.state==="verified"?'<button class="primary" data-act="ship" data-id="'+esc(t.id)+'">Ship &rarr;</button>':'<span class="muted">In flight — not shippable yet.</span>')+'</div></article>'}).join(""):'<div class="empty">Nothing on the runway.</div>';
 lastCards=[];return}
 lastCards=all.filter(function(c){return (filter==="all"||c.kind===filter)&&(!areaFilter||c.area===areaFilter)});
 host.innerHTML=lastCards.length?lastCards.map(cardHtml).join(""):'<div class="empty">No headline here. Quiet ground is not safe ground — check the fog on the map.</div>';
@@ -1208,6 +1236,8 @@ if(!c){d.className="";d.setAttribute("aria-hidden","true");b.hidden=true;d.inner
 d.className="open";d.setAttribute("aria-hidden","false");b.hidden=false;
 var i=lastCards.indexOf(c);
 d.innerHTML='<button class="x" data-act="close-drawer">Close</button><span class="badge '+c.kind+'">'+KINDS[c.kind]+'</span><h2>'+esc(c.headline)+'</h2><div class="l2" style="max-height:none">'+chipsFor(c)+'</div>'+
+'<div class="kv"><b>Run</b>'+esc(c.it&&c.it.runId||"")+(c.it&&c.it.sha?' · '+esc(c.it.sha):"")+'</div>'+
+(c.seenCount>1?'<div class="kv"><b>Seen</b>&times;'+c.seenCount+' times</div>':"")+
 '<div class="kv"><b>Problem</b>'+esc(c.problem)+'</div>'+
 (c.example?'<div class="kv"><b>Example</b>'+esc(c.example)+'</div>':"")+
 (c.oracle?'<div class="kv"><b>Oracle</b>'+esc(c.oracle)+'</div>':"")+
@@ -1286,7 +1316,7 @@ return memCard("wall",x.area,x.headline,[x.rationale],'<span class="wake">wake: 
 h+='<div class="sect"><h2>Oracle Calibrations<small>'+c.length+'</small></h2>'+(c.length?c.map(function(x){
 return memCard("spec",x.area,x.claim,["Corrected: "+x.correction])}).join(""):'<div class="empty">No oracle has been refuted yet.</div>')+'</div>';
 h+='<div class="sect"><h2>Testability Seam Backlog<small>'+m.seams.length+'</small></h2>'+(m.seams.length?m.seams.map(function(x){
-return memCard("wall","SEAM",x.tool,[x.why].concat(x.payoff?["Payoff: "+x.payoff]:[]),'<div class="l3" style="margin-top:6px"><button class="primary" data-act="queue-seam" data-tool="'+esc(x.tool)+'">Queue seam &rarr;</button></div>')}).join(""):'<div class="empty">No testability gaps reported.</div>')+'</div>';
+return memCard("wall","SEAM",stripBackticks(x.tool),[x.why].concat(x.payoff?["Payoff: "+x.payoff]:[]),'<div class="l3" style="margin-top:6px"><button class="primary" data-act="queue-seam" data-tool="'+esc(x.tool)+'">Queue seam &rarr;</button></div>')}).join(""):'<div class="empty">No testability gaps reported.</div>')+'</div>';
 body.innerHTML=h}
 function donutHtml(donut){
 var r=45,sl=donut.slices||[];
@@ -1316,9 +1346,14 @@ var t=e.target;if(!t||!t.closest)return;
 var el=t.closest("[data-act]");if(!el)return;
 if(el.getAttribute("data-act")==="vproj"){vaultProj=el.getAttribute("data-p");renderVault();return}
 act(el)});
+document.addEventListener("click",function(e){
+var t=e.target;
+if(t&&t.closest&&t.closest("#health-pop,#health-pill"))return;
+var hp=document.getElementById("health-pop");if(!hp.hidden)hp.hidden=true},true);
 document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;
 var lb=document.getElementById("lightbox");
 if(!lb.hidden){lb.hidden=true;return}
+var hp=document.getElementById("health-pop");if(!hp.hidden){hp.hidden=true;return}
 if(drawerKey){drawerKey=null;renderDrawer()}});
 var LAYOUT_CONTAINERS="#app,header,header nav,main,.split,.pane,#mapwrap,#runway,#projects,.legend,.filters,#front,.card,.l1,.l2,.l3,.page,.pills,.strip,.panel,.sect,.mix,.wavehd,.top,.foot,.acts,.thumbs";
 function layoutName(el){if(el.id)return "#"+el.id;var p=el.parentElement,c=(el.getAttribute("class")||"").trim().split(/\\s+/)[0];

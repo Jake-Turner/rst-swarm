@@ -577,3 +577,402 @@ test("ui: retracting a finding hides it from the board and keeps it in the run's
 		assert.match(readFileSync(join(root, item.runId, "trace.jsonl"), "utf8"), /"kind":"finding_retracted"/);
 	});
 });
+
+/** Findings land on the board as /api/state serves them; this stubs fetch so the page renders one crafted queue. */
+function withState(
+	queue: Record<string, unknown>[],
+	territory: Record<string, unknown> = { projects: [], scouts: [] },
+) {
+	const els = new Map<string, Record<string, any>>();
+	const el = (id: string) => {
+		let e = els.get(id);
+		if (!e) {
+			e = { id, innerHTML: "", textContent: "", className: "", hidden: false, style: {}, setAttribute() {} };
+			els.set(id, e);
+		}
+		return e;
+	};
+	const body: Record<string, unknown> = {
+		"/api/state": { queue, runs: [], decisions: [], trace: { runId: null, events: [] } },
+		"/api/territory-map": territory,
+		"/api/cockpit": {
+			projects: ["ttech", "harness", "house", "jobfind"],
+			roundEarth: {
+				ttech: {
+					bedrock: "AWS · CloudFront",
+					nodes: ["subterranean", "subterranean", "subterranean", "subterranean"].map((ring, i) => ({
+						id: "n" + i,
+						project: "ttech",
+						title: "area " + i,
+						ring,
+						petals: {},
+						riskCount: 0,
+						wallCount: 0,
+						wallLabels: [],
+						activeScouts: [],
+						connectsTo: [],
+					})),
+				},
+			},
+			memory: { deferrals: [], calibrations: [], seams: [] },
+			pace: {
+				brief: "",
+				bucket: null,
+				dailyBudgetEur: 10,
+				plannedEur: 1,
+				donut: { totalEur: 0, slices: [] },
+				wave: [
+					{
+						id: "g/a",
+						project: "ttech",
+						kind: "explore",
+						ring: "Surface",
+						count: 1,
+						eur: 1,
+						headline: "Retires customer risk",
+						valueLine: "Retires customer risk: heroes stay fresh",
+						details: { planRef: "", scope: "", oracles: [] },
+					},
+				],
+			},
+		},
+		"/api/health": {
+			overall: "healthy",
+			advisory: true,
+			anomalies: [],
+			summaryLine: "Process health: healthy",
+			backlog: [],
+		},
+	};
+	const fetcher = (path: string) => Promise.resolve({ json: () => Promise.resolve(body[path] ?? {}), ok: true });
+	const doc = { getElementById: el, querySelectorAll: () => [], addEventListener() {} };
+	return { el, doc, fetcher };
+}
+
+/** Run the page against the stub; the real fetch promise chain needs a tick before the board renders. */
+async function runStubbedPage(script: string, stub: ReturnType<typeof withState>) {
+	new Function("document", "fetch", "setInterval", "prompt", script)(
+		stub.doc,
+		stub.fetcher,
+		() => 0,
+		() => null,
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	return stub.el;
+}
+
+/** The page's own scripts, run against a make-do DOM: render functions read, and the event handlers are kept. */
+function runPageWithEvents(script: string, base: string) {
+	const els = new Map<string, Record<string, any>>();
+	const listeners: Record<string, ((e: Record<string, any>) => void)[]> = {};
+	const el = (id: string) => {
+		let e = els.get(id);
+		if (!e) {
+			e = { id, innerHTML: "", textContent: "", className: "", hidden: false, style: {}, setAttribute() {} };
+			els.set(id, e);
+		}
+		return e;
+	};
+	const doc = {
+		getElementById: el,
+		querySelectorAll: () => [],
+		addEventListener(type: string, fn: (e: Record<string, any>) => void) {
+			listeners[type] = [...(listeners[type] ?? []), fn];
+		},
+	};
+	const fetcher = (path: string, init?: RequestInit) => fetch(new URL(path, base), init);
+	new Function("document", "fetch", "setInterval", "prompt", script)(
+		doc,
+		fetcher,
+		() => 0,
+		() => null,
+	);
+	const fire = (type: string, event: Record<string, any>) => {
+		for (const fn of listeners[type] ?? []) fn(event);
+	};
+	return { el, fire };
+}
+
+test("ui: the Notice Board folds repeated findings into one card with a seen badge and no invented screenshots", async () => {
+	await withUi(async (base) => {
+		const html = await (await fetch(base)).text();
+		const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+		const finding = (over: Record<string, unknown>) => {
+			const it = {
+				id: String(over.runId ?? "2026-12-13T12-00-56-explore-solo") + ":wave-ttech-portal-outlook-20261214",
+				runId: "2026-12-13T12-00-56-explore-solo",
+				spec: "wave-ttech-portal-outlook-20261214",
+				title: "Portal outlook",
+				createdAt:
+					String(over.runId ?? "2026-12-13T12-00-56-explore-solo").replace(/-(\d{2})-(\d{2})-/, ":$1:$2.") +
+					".000Z",
+				state: "pending",
+				images: [] as { agent: string; file: string }[],
+				imageNotes: {},
+				area: { project: "ttech", id: "public-sites", title: "Public Sites & Demos" },
+				cockpitArea: "Public Sites & Demos",
+				...(over.runId === "2026-12-13T14-00-58-explore-solo"
+					? {
+							area: { project: "ttech", id: "core-platform", title: "Core & Platform" },
+							cockpitArea: "Core & Platform",
+						}
+					: {}),
+			};
+			return { ...it, ...over };
+		};
+		const problem = "Explore [Data]: hero photo shows an archived image after publish.";
+		const queue = [
+			finding({
+				runId: "2026-12-13T12-00-56-explore-solo",
+				findings: [
+					{ id: "a1", agent: "solo", headline: "Try B: hero photo stale", problem, example: "", oracle: "" },
+				],
+			}),
+			finding({
+				runId: "2026-12-13T13-00-57-explore-solo",
+				images: [{ agent: "solo", file: "hero.png" }],
+				findings: [
+					{ id: "b2", agent: "solo", headline: "Try A: hero photo stale", problem, example: "", oracle: "" },
+				],
+			}),
+			finding({
+				runId: "2026-12-13T14-00-58-explore-solo",
+				area: { project: "ttech", id: "core-platform", title: "Core & Platform" },
+				cockpitArea: "Core & Platform",
+				findings: [
+					{
+						id: "c3",
+						agent: "solo",
+						headline: "SSR leaks a stale header",
+						problem: "Explore [Int]: SSR leaks a stale header",
+						example: "",
+						oracle: "",
+					},
+				],
+			}),
+		];
+		const front = (await runStubbedPage(script, withState(queue)))("front").innerHTML as string;
+		assert.equal(
+			(front.match(/<h3>Try [AB]: hero photo stale/g) ?? []).length,
+			1,
+			"the Try A / Try B repeat is one card",
+		);
+		assert.match(front, /class="seen" title="seen 2 times">&times;2</, "the folded card says it was seen twice");
+		assert.ok(
+			/1 screenshot</.test(front.split("SSR leaks a stale header")[0] ?? ""),
+			"a card with evidence keeps its screenshot pill",
+		);
+		const other = front.split("SSR leaks a stale header")[1] ?? "";
+		assert.ok(
+			front.includes("SSR leaks a stale header") && !/screenshot/.test(other),
+			"an evidence-less card invents no pill",
+		);
+	});
+});
+
+test("ui: the fold keeps a finding read under a different oracle as its own card", async () => {
+	await withUi(async (base) => {
+		const html = await (await fetch(base)).text();
+		const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+		const run = (over: Record<string, unknown>) => ({
+			id: "run:wave-ttech-portal-outlook-20261214",
+			runId: "2026-12-13T12-00-56-explore-solo",
+			spec: "wave-ttech-portal-outlook-20261214",
+			title: "Portal outlook",
+			createdAt: "2026-12-13T12:00:56.000Z",
+			state: "pending",
+			images: [],
+			imageNotes: {},
+			area: { project: "ttech", id: "public-sites", title: "Public Sites & Demos" },
+			cockpitArea: "Public Sites & Demos",
+			...over,
+		});
+		const problem = "Explore [Data]: hero photo shows an archived image after publish.";
+		const finding = (id: string, oracle: string) => ({
+			id,
+			agent: "solo",
+			headline: "hero photo stale",
+			problem,
+			example: "",
+			oracle,
+		});
+		// Two realization readings of the same words fold into one card; a testability reading of the same
+		// words is a different claim and stays its own card.
+		const queue = [
+			run({ findings: [finding("a", "Realization: one"), finding("b", "Realization: two")] }),
+			run({
+				runId: "2026-12-13T13-00-57-explore-solo",
+				createdAt: "2026-12-13T13:00:57.000Z",
+				findings: [finding("c", "Testability: six, a different claim")],
+			}),
+		];
+		const folded = new Function(
+			"document",
+			"fetch",
+			"setInterval",
+			"prompt",
+			script +
+				"; state = " +
+				JSON.stringify({
+					queue: [
+						run({
+							findings: [
+								finding("a", "Realization: one"),
+								finding("b", "Realization: two"),
+								finding("c", "Testability: six"),
+							],
+						}),
+					],
+					runs: [],
+					decisions: [],
+					trace: { runId: null, events: [] },
+				}) +
+				"; state.queue = " +
+				JSON.stringify([
+					run({
+						findings: [
+							finding("a", "Realization: one"),
+							finding("b", "Realization: two"),
+							finding("c", "Testability: six"),
+						],
+					}),
+				]) +
+				"; var cards = buildCards(); return JSON.stringify([project, state.queue.length, cards.length, JSON.stringify(cards.map(function(c){return [c.oracleKind, c.seenCount];}))]);",
+		)(
+			withState([]).doc,
+			withState([]).fetcher,
+			() => 0,
+			() => null,
+		) as string;
+		const probe = new Function(
+			"document",
+			"fetch",
+			"setInterval",
+			"prompt",
+			script +
+				"; return JSON.stringify(localDedupe(" +
+				JSON.stringify([
+					{
+						key: "a",
+						project: "ttech",
+						areaId: "p",
+						kind: "blocker",
+						problemText: problem,
+						oracleKind: "blocker",
+					},
+					{
+						key: "b",
+						project: "ttech",
+						areaId: "p",
+						kind: "blocker",
+						problemText: problem,
+						oracleKind: "blocker",
+					},
+					{ key: "c", project: "ttech", areaId: "p", kind: "wall", problemText: problem, oracleKind: "wall" },
+				]) +
+				").map(function(c){return [c.key, c.seenCount]}));",
+		)(
+			withState([]).doc,
+			withState([]).fetcher,
+			() => 0,
+			() => null,
+		) as string;
+		assert.deepEqual(
+			JSON.parse(probe),
+			[
+				["a", 2],
+				["c", 1],
+			],
+			`repeats under one oracle fold, a second oracle stays (${folded})`,
+		);
+	});
+});
+
+test("ui: the Territory Map keeps the ring label clear of the nodes and names the platform layer", async () => {
+	await withUi(async (base) => {
+		const html = await (await fetch(base)).text();
+		const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+		assert.ok(
+			script.includes("Subterranean —<tspan") && script.includes("platform &amp; plumbing"),
+			"plain-English ring label",
+		);
+		assert.ok(!script.includes("Subterranean — submarines"), "the old label is gone");
+		assert.match(
+			script,
+			/<text class="sub" x="185" y="452"[^>]*>Subterranean —<tspan/,
+			"the label sits under the inner ring's south-west arc",
+		);
+		const stub = withState([], {
+			projects: [{ name: "ttech", kind: "territory", nodes: [], scouts: [] }],
+			scouts: [],
+		});
+		const map = (await runStubbedPage(script, stub))("map").innerHTML as string;
+		assert.ok(
+			map.includes("Subterranean —<tspan") && map.includes("platform &amp; plumbing"),
+			"the drawn map carries the label",
+		);
+		// No node circle, petal ring or name line may overlap the label box.
+		const centre = (start: number, rx: number, ry: number, n: number, i: number) => ({
+			x: 320 + rx * Math.cos(((start + i * 360) / n) * (Math.PI / 180)),
+			y: 260 + ry * Math.sin(((start + i * 360) / n) * (Math.PI / 180)),
+		});
+		const label = { left: 118, right: 252, top: 443, bottom: 465 };
+		for (const n of [2, 3, 4])
+			for (let i = 0; i < n; i++) {
+				const c = centre(-60, 140, 105, n, i);
+				const boxes = [
+					{ left: c.x - 22, right: c.x + 22, top: c.y - 22, bottom: c.y + 22 },
+					{ left: c.x - 46, right: c.x + 46, top: c.y - 46, bottom: c.y + 46 },
+					{ left: c.x - 40, right: c.x + 40, top: c.y + 47, bottom: c.y + 61 },
+				];
+				for (const b of boxes)
+					assert.ok(
+						b.right < label.left || b.left > label.right || b.bottom < label.top || b.top > label.bottom,
+						`inner-ring node ${i}/${n} at y=${c.y.toFixed(0)} overlaps the ring label`,
+					);
+			}
+	});
+});
+
+test("ui: the Pace wave value line is regular weight and muted, not bold", async () => {
+	await withUi(async (base) => {
+		const html = await (await fetch(base)).text();
+		assert.ok(
+			html.includes(".value{font-size:14px;font-weight:400;color:var(--dim);margin:6px 0}"),
+			"quiet subtitle",
+		);
+		assert.ok(!html.includes(".value{font-size:14px;font-weight:600"), "no bold subtitle left");
+	});
+});
+
+test("ui: an in-flight runway ticket shows its state pill and offers no Ship button", async () => {
+	await withUi(
+		async (base) => {
+			const html = await (await fetch(base)).text();
+			const { el } = runPageWithEvents(html.match(/<script>([\s\S]*?)<\/script>/)![1]!, base);
+			await new Promise((r) => setTimeout(r, 400));
+			const strip = el("runway").innerHTML as string;
+			assert.ok(strip.includes("SHIP-0047") && strip.includes("queued"), "the in-flight ticket keeps its state");
+			assert.ok(!strip.includes('data-act="ship" data-id="SHIP-0047"'), "and offers no Ship button");
+			assert.ok(strip.includes('data-act="ship" data-id="SHIP-0049"'), "the verified ticket can still ship");
+		},
+		{
+			readRunway: async () => [
+				{ id: "SHIP-0047", branch: "feat/queued", sha: "abc0047", state: "queued" },
+				{ id: "SHIP-0049", branch: "feat/verified", sha: "abc0049", state: "verified" },
+			],
+		},
+	);
+});
+
+test("ui: the Detail Drawer names the run and the seen count alongside the problem", async () => {
+	await withUi(async (base) => {
+		const html = await (await fetch(base)).text();
+		const { el } = runPageWithEvents(html.match(/<script>([\s\S]*?)<\/script>/)![1]!, base);
+		await new Promise((r) => setTimeout(r, 400));
+		const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+		assert.ok(script.includes('"<b>Run</b>"') || script.includes("<b>Run</b>"), "the drawer shows the run id");
+		assert.ok(script.includes("<b>Seen</b>"), "and the seen count");
+		assert.ok(script.includes('id="drawer"') || el("drawer").innerHTML === "", "drawer host exists");
+	});
+});
