@@ -11,6 +11,20 @@
       "jobfind": 0.5
     }
   },
+  "portfolio": {
+    "weights": { "ttech": 3, "harness": 1.5 },
+    "defaultWeight": 0.3,
+    "spendShare": { "ttech": 0.7, "harness": 0.25, "other": 0.05 },
+    "mission": {
+      "title": "Batch 1: first paying dental practice",
+      "steps": [
+        { "id": "presentation", "title": "Hosted audit report and live dental demo" },
+        { "id": "outreach", "title": "Outreach pack in the founder's voice" },
+        { "id": "compliance", "title": "Verified defects, PECR-safe recipients" },
+        { "id": "factory", "title": "Harness reliability that lets the above ship" }
+      ]
+    }
+  },
   "buckets": [
     {
       "id": "mistral-vibe-sub",
