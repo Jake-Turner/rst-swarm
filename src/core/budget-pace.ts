@@ -7,6 +7,8 @@
  * Platform) paired with iterative value builds and prospect audits across projects.
  */
 import { canonicalSubsystem } from "./decision-loop.ts";
+import { canonicalSubsystemId } from "./territory-map.ts";
+import type { ItemValue } from "./work-ledger.ts";
 import type { Backend } from "./worker-port.ts";
 
 export type BillingKind = "subscription" | "metered";
@@ -46,6 +48,10 @@ export interface PaceActivity {
 	/** Named heuristic oracles used to recognise problems (never just "the spec"). */
 	oracles?: string[];
 	repeatable?: boolean;
+	/** What the work is worth: which mission step it serves, who benefits, what waiting costs. */
+	value?: ItemValue;
+	/** Canonical area ids this activity would unblock (Task 3: testability work names its area). */
+	unlocks?: string[];
 }
 
 export interface PaceGoal {
@@ -493,6 +499,8 @@ export function deriveFeedbackGoals(input: {
 					scope: seam.obstacle.slice(0, 260),
 					oracles: [seam.obstacle.slice(0, 120)],
 					repeatable: false,
+					// The seam is worth building because it unlocks this area for deeper exploration.
+					unlocks: [canonicalSubsystemId(project, seam.subsystem)],
 				})),
 			});
 		}

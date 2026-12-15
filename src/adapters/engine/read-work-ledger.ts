@@ -7,12 +7,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ItemValue } from "../../core/work-ledger.ts";
 import {
 	type DecisionRow,
 	foldWorkLedger,
 	type InboxRow,
 	type LedgerItem,
+	parseItemValue,
+	parseUnlocks,
 	type QueueItemState,
 	type RunRow,
 } from "../../core/work-ledger.ts";
@@ -64,10 +65,8 @@ function readInbox(file: string): InboxRow[] {
 		const source = str(raw.source);
 		const estCostEur = num(raw.estCostEur);
 		const priority = num(raw.priority);
-		const value = raw.value && typeof raw.value === "object" ? (raw.value as ItemValue) : undefined;
-		const unlocks = Array.isArray(raw.unlocks)
-			? raw.unlocks.filter((u): u is string => typeof u === "string")
-			: undefined;
+		const value = parseItemValue(raw.value);
+		const unlocks = parseUnlocks(raw.unlocks);
 		rows.push({
 			id,
 			...(project === undefined ? {} : { project }),

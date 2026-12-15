@@ -10,7 +10,7 @@ import { LIVE_WORK_THRESHOLDS } from "./live-work.ts";
 
 export type LedgerState = "held" | "queued" | "running" | "exited" | "failed" | "dismissed" | "accepted" | "rejected";
 
-/** Value of a work item. The parsers land in a later task; the ledger only carries it through. */
+/** Value of a work item: which mission step it serves, who benefits, and what waiting costs. */
 export interface ItemValue {
 	missionStep?: string;
 	beneficiary?: string;
@@ -82,6 +82,46 @@ export interface LedgerTotals {
 
 const STATES: LedgerState[] = ["held", "queued", "running", "exited", "failed", "dismissed", "accepted", "rejected"];
 
+const COSTS_OF_DELAY = new Set<ItemValue["costOfDelay"]>(["low", "med", "high"]);
+const MAX_UNLOCKS = 8;
+
+const trimmedText = (v: unknown): string | undefined => {
+	if (typeof v !== "string") return undefined;
+	const text = v.trim();
+	return text === "" ? undefined : text;
+};
+
+/**
+ * A work item's declared value, from whatever the inbox row carried. Unknown keys and a bad
+ * costOfDelay are dropped rather than guessed, so a typo lowers the score instead of inventing one.
+ */
+export function parseItemValue(raw: unknown): ItemValue | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const row = raw as Record<string, unknown>;
+	const value: ItemValue = {};
+	const missionStep = trimmedText(row.missionStep);
+	if (missionStep !== undefined) value.missionStep = missionStep;
+	const beneficiary = trimmedText(row.beneficiary);
+	if (beneficiary !== undefined) value.beneficiary = beneficiary;
+	const costOfDelay = trimmedText(row.costOfDelay)?.toLowerCase();
+	if (costOfDelay !== undefined && COSTS_OF_DELAY.has(costOfDelay as ItemValue["costOfDelay"]))
+		value.costOfDelay = costOfDelay as ItemValue["costOfDelay"];
+	return Object.keys(value).length === 0 ? undefined : value;
+}
+
+/** The areas a work item would unblock: trimmed, non-empty strings, deduped, at most 8. */
+export function parseUnlocks(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Set<string>();
+	for (const entry of raw) {
+		const area = trimmedText(entry);
+		if (area === undefined) continue;
+		seen.add(area);
+		if (seen.size === MAX_UNLOCKS) break;
+	}
+	return seen.size === 0 ? undefined : [...seen];
+}
+
 /** The queue-runner's safeId: what a decision's spec is keyed by. */
 export function engineSafeId(id: string): string {
 	return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
@@ -121,6 +161,8 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 	for (const [id, row] of rows) {
 		const project = inferProject(row);
 		const kind = row.kind ?? "-";
+		const value = parseItemValue(row.value);
+		const unlocks = parseUnlocks(row.unlocks);
 		const item: LedgerItem = {
 			id,
 			project,
@@ -129,8 +171,8 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 			state: "held",
 			...(row.frame === undefined ? {} : { frame: row.frame }),
 			...(row.estCostEur === undefined ? {} : { estCostEur: row.estCostEur }),
-			...(row.value === undefined ? {} : { value: row.value }),
-			...(row.unlocks === undefined ? {} : { unlocks: row.unlocks }),
+			...(value === undefined ? {} : { value }),
+			...(unlocks === undefined ? {} : { unlocks }),
 		};
 		const entry = input.queue[id];
 		if (!entry) item.state = autoDispatches(row) ? "queued" : "held";
