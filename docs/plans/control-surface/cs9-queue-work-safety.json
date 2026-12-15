@@ -1,0 +1,6 @@
+{
+  "id": "cs9-queue-work-safety",
+  "title": "queue_work: enforce share and cap in the write path, bound approvedBy, heal a torn inbox tail",
+  "spec": "Findings proven by the charter explore runs/2026-12-15T23-27-22-explore-f97274 (debrief.md there has the probes; read them first). (1) planQueueWork/the MCP and Cockpit approve paths append a row without re-checking the move's cost against spendHeadroomEur for its share key and the daily cap at write time; re-rank against live spend (spendTodayByShareKey + readEngineTodaySpendUsd) and refuse 'blocked' if either would be exceeded, in core, so no caller can skip it. (2) approvedBy is unbounded: trim and refuse empty or longer than 120 characters ('no-approver' / a new 'bad-approver' reason). (3) The fs EngineInbox adapter does not heal a torn trailing line before appending, so a crash-interrupted write corrupts the next row; before appending, if the file does not end in a newline, append one; read() keeps skipping a torn line. Extend the EngineInbox contract test to cover the torn tail for both the fake and the fs adapter.",
+  "acceptance": "a move over its share or the cap is never appended by any path; each listed case has a test that fails without the change; npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
