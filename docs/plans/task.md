@@ -38,3 +38,24 @@ Deviations from the plan:
 - Task 7: sweep's header comment reworded (`*/` inside a glob closed the comment).
 - Task 12 Steps 1-3 skipped (no open spec); no money spent.
 - Worktree needed symlinks `node_modules` and `vendor` to the main checkout (both untracked, ignored); `runDir()` writes to the main checkout's `runs/` (hardcoded path), including the sweep dry-run output.
+
+## P11 + P13 (2026-12-15)
+
+| Task | Title | Status | Commit | Verification |
+|---|---|---|---|---|
+| 1 | `labs/{ttech,harness,house}.json`, `lab-check --all [--record]` | done | b71b49c | `lab-contracts-all.test.ts` 3/3; `lab-check --all` exit 0, 4 labs ok |
+| 2 | Pure `core/process-health.ts` | done | 1dfdf20 | `process-health.test.ts` 6/6; purity 1/1 |
+| 3 | `adapters/health/process-health.ts` + real-state acceptance | done | 652aa13 | `adapters/health/process-health.test.ts` 4/4; real runs/ + live ship queue: healthy |
+| 4 | `GET /api/health`, `POST /api/health/ack`, Cockpit pill and popover | done | 5fb390d | `ui-process-health.test.ts` 1/1, `ui-layout.test.ts` pass |
+| 5 | `swarm_pulse` leads with process health | done | 1ce97de | `mcp/server.test.ts` 12/12 |
+| 6 | Gate, agent-browser visual gate, P11/P13 tags | done | see git log | popover at 1440x900 and 1024x768: scrollWidth = clientWidth, data-layout ok |
+
+Deviations from the plan:
+- Worktree needed symlinks `node_modules` and `vendor` to the main checkout (untracked, ignored).
+- Task 1: purity test is `test/core/purity.test.ts` (plan said `core-purity`); lab-check run without `--record` because `runDir()` writes to the main checkout's `runs/`.
+- Task 2: supersession compares SHIP numbers; `ship.mjs list` carries no `updatedAt`, so the plan's timestamp comparison never fired on real data. Timestamp stays the fallback for non-numbered ids.
+- Task 3: `project` defaults to `ttech` (type error); kept worktrees whose path no longer exists are ignored (the real `/tmp/base-parity` entry was a permanent warn); `ship.mjs list` shows open tickets only, so a rejected ticket vanishes from the list once superseded.
+- Task 4: health polls every 60s, not the 5s board loop (each read spawns `ship.mjs list`); the ack test also asserts the append and a 400 on a missing id.
+- Task 5: anomaly line format is `[CRITICAL] ttech/ship: ...` as the plan's own code renders it (its prose said `ttech: ...`); a throwing health reader leaves the pulse unchanged.
+- Task 6: agent-browser needs `--args "--no-sandbox"` here (same flags as `page-probe.ts`); P13 tag set to ENFORCED with an "as built" line saying inbox-stall and Section 7a measures are not built.
+

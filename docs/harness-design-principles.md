@@ -42,7 +42,7 @@
 ### P11 — Lab-as-Code + Structural Gate Isolation `[PARTIALLY ENFORCED]`
 - **Failure mode:** Isolated worktrees lack project toolchains (e.g. `.venv/bin/pytest`), causing gate failures or fabricated runners (`e2b988e8`).
 - **Proposed invariant:**
-  - Each target repo declares its **Lab Contract** (absolute path to test runner, build command, browser binary, worktree env bootstrap). `[PROPOSED]` for other repos until each has a `labs/*.json`; `labs/jobfind.json` exists.
+  - Each target repo declares its **Lab Contract** (absolute path to test runner, build command, browser binary, worktree env bootstrap). `labs/{jobfind,ttech,harness,house}.json` exist; `node src/swarms/lab-check.ts --all [--record]` preflights all four in the sandbox ($0).
   - **Structural anti-fabrication:** The gate executes the declared runner by **absolute path from a read-only mount outside the worktree** (`bwrap --ro-bind`), making in-worktree runner shims structurally impossible rather than relying on fragile diff pattern-matching. `[ENFORCED: test/adapters/sandbox/lab-sandbox.test.ts]` (jobfind only; the overlay is `bwrap --ro-bind` after the writable binds.)
   - **Fail-closed preflight:** Verify the declared tools execute before spawning a worker (with per-tool timeouts suited to the tool, e.g. longer for browser launch), spending `$0` in model tokens on a broken lab. `[ENFORCED: test/core/lab-contract.test.ts]` (jobfind only, via `--lab`.)
 
@@ -51,10 +51,11 @@
 - **Proposed invariant:**
   - Count unmerged verified branches per project. When unmerged WIP reaches the cap (proposed default: 3), `pace` pauses new feature builds on that project and proposes consolidation (e.g. combining disjoint branches into 1 candidate branch for human review, replacing N branches with 1). Because conflict-free merges can still fail typecheck/tests, every consolidated branch must re-run the full gate and remains subject to human merge approval.
 
-### P13 — Factory Observability Alongside Product Observability `[PROPOSED]`
+### P13 — Factory Observability Alongside Product Observability `[ENFORCED: test/core/process-health.test.ts, test/adapters/health/process-health.test.ts, test/swarms/ui-process-health.test.ts]`
 - **Failure mode:** Deep RST exploration on target products while flying blind on harness health (rejected ships, dirty worktrees, stalled queues, §7a drift).
 - **Proposed invariant:**
   - Surface a **Process Health** summary (anomalies first) in `swarm_pulse` and the Cockpit top bar, with explicit thresholds (proposed defaults: any `rejected` ship ticket, > 0 dirty worktrees after run exit, > 20 total worktrees per repo, any open inbox item unpicked > 5 min, plus §7a line/spend measures if §7a remains active).
+  - **As built (informational, no dispatch halt):** `GET /api/health`, the Cockpit pill and `swarm_pulse` report un-superseded, un-acknowledged ship rejections, failed `lab_preflight` events, and uncaptured or failed-capture worktrees (P9), plus the worktree backlog as a daily trend rather than a fixed ceiling. The inbox-stall and §7a measures are not built.
 
 ### P14 — Pure ViewModel Boundary + Failure-Targeted UI Checks `[PARTIALLY ENFORCED]`
 - **Enforced:** Pure presentation ViewModel boundary (`src/core/cockpit-viewmodel.ts`, `[ENFORCED: test/core/cockpit-viewmodel.test.ts]`) — canonical area folding, cross-project leak filtering, headline cap ≤ 90 chars, local path stripping on card surfaces, SFDIPOT petal precedence, and deterministic donut geometry.
