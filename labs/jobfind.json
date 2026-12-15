@@ -1,0 +1,9 @@
+{
+	"project": "jobfind",
+	"root": "/home/esp/projects/jobfind",
+	"runner": ["/home/esp/projects/jobfind/.venv/bin/pytest", "-q"],
+	"readOnly": ["/home/esp/projects/jobfind/.venv"],
+	"probes": [
+		{ "name": "pytest", "argv": ["/home/esp/projects/jobfind/.venv/bin/pytest", "--version"], "timeoutMs": 30000 }
+	]
+}
