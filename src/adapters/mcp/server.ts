@@ -30,6 +30,7 @@ import {
 	parseReviewDecideArgs,
 	parseReviewQueueArgs,
 	parseTerritoryMapArgs,
+	parseTestingStoryArgs,
 	RPC_INTERNAL_ERROR,
 	RPC_METHOD_NOT_FOUND,
 	rpcError,
@@ -47,15 +48,18 @@ import {
 	type ShipLaneArgs,
 	type SteerDecisionArgs,
 	type TerritoryMapArgs,
+	type TestingStoryArgs,
 } from "../../core/mcp-protocol.ts";
 import type { ProcessHealthReport } from "../../core/process-health.ts";
 import { classifyShipOutcome, type ShipPort, type ShipRequest } from "../../core/ship-port.ts";
 import { canonicalSubsystemId, type Scout, type TerritoryGraph } from "../../core/territory-map.ts";
+import type { ProductElementNote } from "../../core/htsm-vault.ts";
 import { readPace, readReviewQueue, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
 import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
+import { renderTestingStory, testingStory } from "../../core/testing-story.ts";
 import { readToolsmithCards } from "../fs/read-toolsmith-runs.ts";
 import { type Portfolio, spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../../core/portfolio.ts";
 import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
@@ -646,6 +650,35 @@ async function viewTerritoryMap(deps: McpDeps, args: TerritoryMapArgs): Promise<
 	return renderTerritoryMap(await deps.readTerritory(), args.project?.toLowerCase());
 }
 
+/**
+ * testing_story: the three stories per canonical area, joined from the readers this server already
+ * holds — the Territory Map's graph, the Vault's notes and the ranked moves. The coverage is the
+ * same core fold next_moves ranks against, so an area is never described differently by the two.
+ * A server without a ledger has no coverage to read, so it says so rather than inventing one.
+ */
+async function viewTestingStory(deps: McpDeps, args: TestingStoryArgs): Promise<string> {
+	const graph = await deps.readTerritory();
+	const vault = deps.readVault() as { notes?: ProductElementNote[] };
+	const notes = (vault?.notes ?? []).filter((note) => (note.project ?? "").toLowerCase() === args.project);
+	if (notes.length === 0) return "no testing story: the Vault has no note for " + args.project;
+	if (!deps.readNextMoves) return "no testing story: this server has no engine ledger to rank moves";
+	const moves = await deps.readNextMoves();
+	const coverage = areaCoverage({
+		graph,
+		notes: notes as unknown as NodeInput[],
+		ledger: readWorkLedger({ runsDir: deps.runsDir }),
+	});
+	const report = testingStory({
+		notes,
+		coverage,
+		moves: moves.moves,
+		project: args.project,
+		...(args.area ? { area: args.area } : {}),
+		limit: args.limit,
+	});
+	return renderTestingStory(report, args.area, args.limit);
+}
+
 /** A built-in view, or a loopback page read by the injected probe. */
 async function renderView(deps: McpDeps, args: RenderViewArgs): Promise<string> {
 	if (args.url) return deps.probeUrl(args.url, args.viewport);
@@ -670,6 +703,7 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 			if (!deps.readNextMoves) return textResult("no next moves: this server has no engine ledger to rank");
 			return textResult(renderNextMoves(await deps.readNextMoves(), moves.project, moves.limit));
 		}
+		if (name === "testing_story") return textResult(await viewTestingStory(deps, parseTestingStoryArgs(args)));
 		if (name === "queue_work") {
 			const work = parseQueueWorkArgs(args);
 			if (!deps.queueWork) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");

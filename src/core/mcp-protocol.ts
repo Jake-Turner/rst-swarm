@@ -105,7 +105,8 @@ export type McpToolName =
 	| "queue_release"
 	| "review_queue"
 	| "review_decide"
-	| "integrate_accepted";
+	| "integrate_accepted"
+	| "testing_story";
 
 export interface McpObjectSchema {
 	type: "object";
@@ -228,6 +229,21 @@ export const MCP_TOOLS: readonly McpToolSchema[] = [
 				project: PROJECT,
 				limit: { type: "integer", minimum: 1, maximum: 50, description: "Moves to return; 8 by default." },
 			},
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "testing_story",
+		description:
+			"One project's testing story per canonical area, in RST's three parts: how the product stands (open risks by evidence grade, stale and refuted), how we know (sessions, last tested sha, what was never looked at) and how good the testing was (depth, obstacles, setup drag), then the area's next moves. An area with no proven evidence says so instead of claiming it was tested. Read-only.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project id in the Vault whose story to tell. Required."),
+				area: str("One canonical subsystem id as the Territory Map shows it; a raw note name is folded."),
+				limit: { type: "integer", minimum: 1, maximum: 20, description: "Next moves kept per area; 3 by default." },
+			},
+			required: ["project"],
 			additionalProperties: false,
 		},
 	},
@@ -465,6 +481,19 @@ export function parseNextMovesArgs(args: Record<string, unknown>): NextMovesArgs
 			throw new McpArgError("limit must be an integer between 1 and 50");
 	}
 	return { ...(project ? { project } : {}), limit: limitOf(args, 8) };
+}
+
+export interface TestingStoryArgs {
+	project: string;
+	area?: string;
+	limit: number;
+}
+
+/** `testing_story`: a project is required, and an area and a per-area move limit are optional. */
+export function parseTestingStoryArgs(args: Record<string, unknown>): TestingStoryArgs {
+	requireFields(args, ["project"]);
+	const area = text(args, "area");
+	return { project: text(args, "project").toLowerCase(), ...(area ? { area } : {}), limit: limitOf(args, 3) };
 }
 
 export interface QueueWorkArgs {

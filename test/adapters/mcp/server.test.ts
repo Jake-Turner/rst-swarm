@@ -147,7 +147,8 @@ test("mcp server: initialize and tools/list answer over the line protocol", asyn
 	});
 	const list = await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
 	const names = (list as { result: { tools: { name: string }[] } }).result.tools.map((tool) => tool.name);
-	assert.equal(names.length, 13);
+	assert.equal(names.length, 14);
+	assert.ok(names.includes("testing_story"), "the server lists the testing story");
 	assert.ok(
 		names.includes("queue_hold") && names.includes("queue_release"),
 		"the server lists the queue hold and release",
@@ -509,6 +510,40 @@ test("mcp server: next_moves answers over tools/call, filters by project and ref
 	assert.match(
 		(await call(deps(), "next_moves")).content[0]!.text,
 		/no next moves: this server has no engine ledger to rank/,
+	);
+});
+
+test("mcp server: testing_story tells the project's story from the Vault, the map and the moves", async () => {
+	const d = deps({ readNextMoves: async () => moveView() });
+	const story = await call(d, "testing_story", { project: "TTech" });
+	assert.equal(story.isError, false, story.content[0]!.text);
+	const text = story.content[0]!.text;
+	assert.match(text, /^testing story: ttech \| 1 area\(s\)/);
+	assert.match(
+		text,
+		/# portal-and-editor \[skimmed\] Portal & Editor/,
+		"a claimed deep with no proven risk is a skim",
+	);
+	assert.match(text, /- product: 1 open risk\(s\) \(unknown 1\)/);
+	assert.match(
+		text,
+		/- how we know: unknown at best, never proven, 0 session\(s\)/,
+		"x carries no evidence, so nothing is proven",
+	);
+	assert.match(text, /- next: \[build\] Wave the portal \| score 4\.5/, "the area keeps its own move");
+	assert.ok(!text.includes("Explore ATS adapters"), "another project's move stays out");
+	assert.ok(!text.includes("Wave the portal | score 4.5; "), "one move for one area");
+	const only = await call(d, "testing_story", { project: "ttech", area: "wave-ttech-portal-outlook-1" });
+	assert.match(only.content[0]!.text, /# portal-and-editor /, "a raw wave name folds onto the map's area");
+	assert.equal(
+		(await call(d, "testing_story", { project: "nope" })).content[0]!.text,
+		"no testing story: the Vault has no note for nope",
+	);
+	assert.equal((await call(d, "testing_story")).isError, true, "a story names its project");
+	assert.equal((await call(d, "testing_story", { project: "ttech", limit: 0 })).isError, true);
+	assert.match(
+		(await call(deps(), "testing_story", { project: "ttech" })).content[0]!.text,
+		/no testing story: this server has no engine ledger to rank moves/,
 	);
 });
 

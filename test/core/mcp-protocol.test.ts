@@ -16,6 +16,7 @@ import {
 	parseRequest,
 	parseShipLaneArgs,
 	parseSteerDecisionArgs,
+	parseTestingStoryArgs,
 	parseTerritoryMapArgs,
 	PROTOCOL_VERSION,
 	RPC_INVALID_REQUEST,
@@ -35,7 +36,7 @@ test("mcp-protocol: initialize answers the 2024-11-05 handshake with the rst-swa
 	assert.equal(PROTOCOL_VERSION, "2024-11-05");
 });
 
-test("mcp-protocol: tools/list carries exactly the thirteen tools, each with a closed object schema", () => {
+test("mcp-protocol: tools/list carries exactly the fourteen tools, each with a closed object schema", () => {
 	const { tools } = toolsListResult() as { tools: { name: string; inputSchema: Record<string, unknown> }[] };
 	assert.deepEqual(tools.map((tool) => tool.name).sort(), [
 		"integrate_accepted",
@@ -49,6 +50,7 @@ test("mcp-protocol: tools/list carries exactly the thirteen tools, each with a c
 		"ship_lane",
 		"steer_decision",
 		"swarm_pulse",
+		"testing_story",
 		"view_notice_board",
 		"view_territory_map",
 	]);
@@ -77,7 +79,9 @@ test("mcp-protocol: tools/list carries exactly the thirteen tools, each with a c
 		"project",
 		"why",
 	]);
-	assert.equal(MCP_TOOLS.length, 13);
+	assert.deepEqual(named("testing_story").required, ["project"], "a testing story names its project");
+	assert.deepEqual(Object.keys(named("testing_story").properties as object).sort(), ["area", "limit", "project"]);
+	assert.equal(MCP_TOOLS.length, 14);
 });
 
 test("mcp-protocol: parseQueueHoldArgs needs a project, a holder and a reason, and reads ids either way", () => {
@@ -131,6 +135,24 @@ test("mcp-protocol: parseQueueWorkArgs needs the move and a name, and trims both
 	for (const bad of [{}, { id: "wave-portal" }, { approvedBy: "founder" }, { id: "wave-portal", approvedBy: "  " }])
 		assert.throws(() => parseQueueWorkArgs(bad), McpArgError, JSON.stringify(bad));
 	assert.throws(() => parseQueueWorkArgs({}), /missing required argument\(s\): id, approvedBy/);
+});
+
+test("mcp-protocol: parseTestingStoryArgs needs a project, and trims and bounds the rest", () => {
+	assert.deepEqual(
+		parseTestingStoryArgs({ project: " TTech " }),
+		{ project: "ttech", limit: 3 },
+		"three moves per area",
+	);
+	assert.deepEqual(parseTestingStoryArgs({ project: "ttech", area: " Portal & Editor ", limit: 5 }), {
+		project: "ttech",
+		area: "Portal & Editor",
+		limit: 5,
+	});
+	for (const bad of [{}, { project: " " }, { area: "portal-and-editor" }])
+		assert.throws(() => parseTestingStoryArgs(bad), McpArgError, JSON.stringify(bad));
+	assert.throws(() => parseTestingStoryArgs({}), /missing required argument\(s\): project/);
+	assert.throws(() => parseTestingStoryArgs({ project: "ttech", limit: 0 }), McpArgError);
+	assert.throws(() => parseTestingStoryArgs({ project: "ttech", limit: 201 }), McpArgError);
 });
 
 test("mcp-protocol: parseRequest separates requests, notifications and malformed lines", () => {
