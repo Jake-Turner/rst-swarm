@@ -141,11 +141,24 @@ export function worktreeDrift(wt: string, verifiedSha: string | null | undefined
 	};
 }
 
-/** Vitest projects for the changed tests: tests/component/** is the `component` project, everything else `unit` (H-fix-6). */
-const projects = (tests: string[]) =>
-	[...new Set(tests.map((t) => (t.startsWith("tests/component/") ? "component" : "unit")))]
-		.map((p) => `-p ${p}`)
-		.join(" ");
+/** The component tests TTech's astro project claims (vitest.astro.config.ts), not its component project. */
+const ASTRO_COMPONENT_TESTS = new Set(["tests/component/social-links.test.ts", "tests/component/LiveImage.test.ts"]);
+
+/**
+ * The TTech vitest project a test file belongs to (vitest.config.ts and vitest.astro.config.ts). A test
+ * run under the wrong project is "No test files found", which fails the check whatever the change does
+ * (H-fix-6 for component; tests/astro refused two builds on 2026-12-16).
+ */
+export function vitestProject(test: string): "unit" | "component" | "integration" | "astro" {
+	if (test.startsWith("tests/astro/") || test.startsWith("tests/build/") || ASTRO_COMPONENT_TESTS.has(test))
+		return "astro";
+	if (test.startsWith("tests/component/")) return "component";
+	if (test.startsWith("tests/integration/")) return "integration";
+	return "unit";
+}
+
+/** Vitest project flags for the changed tests. */
+const projects = (tests: string[]) => [...new Set(tests.map(vitestProject))].map((p) => `-p ${p}`).join(" ");
 
 const quoteAll = (files: string[]) => files.map((f) => `'${f}'`).join(" ");
 

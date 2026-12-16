@@ -16,6 +16,7 @@ import {
 	sandboxedShellFor,
 	sandboxUnder,
 	TTECH_ROOT,
+	vitestProject,
 	worktreeDrift,
 	type GateShell,
 } from "../../../src/adapters/ttech/gate.ts";
@@ -464,5 +465,32 @@ test(
 			}
 		}
 		assert.equal(notRunReason('npm error Missing script: "wcag"'), 'Missing script: "wcag"');
+	},
+);
+
+test("vitestProject: each TTech test dir runs under the project that includes it", () => {
+	assert.equal(vitestProject("tests/unit/a.test.ts"), "unit");
+	assert.equal(vitestProject("tests/component/A.test.tsx"), "component");
+	assert.equal(vitestProject("tests/component/social-links.test.ts"), "astro");
+	assert.equal(vitestProject("tests/astro/onboarding-complete-claims.test.ts"), "astro");
+	assert.equal(vitestProject("tests/build/a.test.ts"), "astro");
+	assert.equal(vitestProject("tests/integration/a.test.ts"), "integration");
+	const cmd = checkCommands(["targeted-unit"], ["src/a.ts"], ["tests/astro/a.test.ts"])[0]!.command;
+	assert.match(cmd, /vitest run -p astro 'tests\/astro\/a\.test\.ts'/);
+});
+
+test(
+	"vitestProject: every project it names is one TTech's vitest configs define",
+	{ skip: !existsSync(join(TTECH_ROOT, "clone", "vitest.config.ts")) },
+	() => {
+		const configs = ["vitest.config.ts", "vitest.astro.config.ts"]
+			.map((f) => readFileSync(join(TTECH_ROOT, "clone", f), "utf8"))
+			.join("\n");
+		for (const p of ["unit", "component", "integration", "astro"]) {
+			assert.match(configs, new RegExp(`name: '${p}'`), `TTech defines no vitest project ${p}`);
+		}
+		for (const f of ["tests/component/social-links.test.ts", "tests/component/LiveImage.test.ts"]) {
+			assert.match(configs, new RegExp(f.replace(/[./]/g, "\\$&")), `the astro project no longer claims ${f}`);
+		}
 	},
 );
