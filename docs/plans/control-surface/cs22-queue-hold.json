@@ -1,0 +1,11 @@
+{
+  "id": "cs22-queue-hold",
+  "title": "Hold and release engine queue items from the harness (MCP tools and Cockpit), with who and why",
+  "spec": "Problem: the founder decided on 2026-12-16 to hold all TTech builds so slots go to exploration; the only way was appending hand-made 'closed' rows to the engine's inbox.jsonl (last row wins), with no record a reader can find and no release. Build on the existing engine inbox port (src/core/engine-inbox-port.ts) and work ledger: (1) pure rules in src/core: holdRows(rows, filter {kind?, ids?, project?}, by, why) returns the rows to append (a copy of each matching open, not-started item with status 'held', heldBy, heldWhy, heldAt) and releaseRows(...) the reverse (status 'open', releasedBy). The work ledger shows held items as 'held', next_moves ranks them as blockedBy 'held'. (2) The engine treats any status other than open as not runnable (it skips done/closed today; document that 'held' needs the engine to skip it too, and fall back to writing status 'closed' with held fields if the engine is not yet updated, so it works today). (3) MCP tools queue_hold(project, kind?, ids?, by, why) and queue_release(project, kind?, ids?, by), 'by' required (P8). (4) A Cockpit control on the queue panel: hold builds / release builds, showing how many are held and why.",
+  "acceptance": [
+    "Tests: holdRows picks only open, not-started items matching the filter; releaseRows restores them; both carry by/why/at",
+    "The work ledger reports a held item as held and next_moves marks it blockedBy held",
+    "queue_hold and queue_release are listed by the MCP server and refuse without 'by'",
+    "npm run check and npm run typecheck pass"
+  ]
+}

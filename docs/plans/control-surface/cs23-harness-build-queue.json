@@ -1,0 +1,11 @@
+{
+  "id": "cs23-harness-build-queue",
+  "title": "A harness build queue for its own specs: build in order, merge only self-gate-verified work after check and typecheck, retry the signer, continue past an unverified build (replaces the PM's driver scripts)",
+  "spec": "Problem: the PM drives harness builds with ad-hoc shell scripts (stack.sh, resume4.sh). They broke today: one captured log lines as branch names and silently skipped cs14 and cs15; another stops the whole chain on the first unverified build. Build src/swarms/harness-queue.ts: node src/swarms/harness-queue.ts --into <branch> <spec.json[:budgetUsd]>... For each spec in order: run the existing harness-task build (vibe backend) based on the current tip of --into; if verified, merge --no-ff into --into, run npm run typecheck and npm run check, and revert the merge if either fails; if a merge fails because the commit signer is unavailable, retry every 60 s up to 60 times; an unverified or reverted build is recorded and the queue continues with the next spec. Every step is a trace event through core/trace.ts (P5), with cost from the build's outcome (P6), and the run writes runs/harness-queue/<stamp>/summary.json and summary.md. Pure parts (ordering, result classification from a harness-task result line, summary) live in src/core with tests; git and process are adapters behind a port with a contract test. Never push to main; pushing --into is an explicit --push flag.",
+  "acceptance": [
+    "Tests: an unverified build is recorded and the next spec still runs; a check failure after merge reverts that merge only",
+    "Test: a signer error triggers retry, any other merge error does not",
+    "Test: a harness-task result line that is not JSON is classified as an error, never used as a branch name",
+    "npm run check and npm run typecheck pass"
+  ]
+}

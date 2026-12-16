@@ -1,0 +1,11 @@
+{
+  "id": "cs20-replay-whole-command",
+  "title": "RST verifier: a cited fragment that is not valid shell on its own replays as its whole ledger command, and a replay syntax error is the verifier's fault, not the tester's",
+  "spec": "Defect (proven 2026-12-16, run 2026-12-16T09-50-40-explore-154f53, two failed explores): commandSegments in src/adapters/ttech/rst-verifier.ts splits a ledger bash call into lines and && / ; parts. A tester who wrote a for loop and cited one line got the fragment `do echo \"== $p\"` replayed alone; bash reported a syntax error, the verifier graded it as 'your run exited 0, the replay failed' and refused the debrief three times, so a real exploration was lost. Fix: (1) a pure helper in src/core (no process imports) cannot decide shell syntax, so add a GateShell-style port call in the adapter: before replaying a segment that is not the whole command, check it with `bash -n -c <segment>` (cheap, no execution); if that fails, replay the whole ledger command the segment came from instead and grade it as a whole-command cite (status must match the ledger's), and say so in the disclosure line ('fragment not valid shell alone; replayed its whole call'). (2) Any replay whose output shows a shell syntax error (bash: -c: line N: syntax error) on a segment is never a refusal reason: disclose it as not replayable and do not count it against the tester. (3) Keep navigation-only segments excluded and keep the replay cap. Contract test the shell port with the fake and the real bash.",
+  "acceptance": [
+    "A test with a ledger call containing a multi-line for loop and a sheet citing its `do ...` line: the verifier replays the whole call, accepts when the whole call reproduces, and its detail names the fallback",
+    "A test where a cited segment's replay prints a bash syntax error: the debrief is not refused for that cite; the detail discloses it as not replayable",
+    "Existing rst-verifier tests still pass unchanged",
+    "npm run check and npm run typecheck pass"
+  ]
+}

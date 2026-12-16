@@ -1,0 +1,13 @@
+{
+  "id": "cs21-land-many",
+  "title": "Land many verified builds onto one integration worktree, then run the target repo's full check once (replaces one-off integration scripts)",
+  "spec": "Problem: src/swarms/land.ts lands one run per call, runs `git checkout -b` inside the target repo's own working tree (switching the human's checkout), fails on a second call with the same branch, and leaves a conflicting cherry-pick half-done. Accepting a lane of 18 builds needs a reusable harness capability, which the Cockpit review lane (cs17) will call. Build: (1) src/core/integration-plan.ts, pure: given accepted items {runId, spec, sha, lane, ranAt}, return them in landing order (lane order as given, then oldest run first) and, given per-item outcomes, a summary {landed, conflicted, missing} and one markdown report. (2) an IntegrationPort (src/core) with a git adapter (src/adapters/git/integration.ts) and a fake, plus a contract test run against both on a temp repo: createWorktree(repo, branch, base) creates a NEW worktree under <repo>/../<repoName>-wt/<branch-slug> on a new branch from base without touching the repo's checkout; fetchCommit(repo, sourceRepo, shortOrFullSha) resolves a short sha by fetching the source repo's branches into refs/swarm/<name>/* and falls back to an allowAnySHA1InWant fetch; pick(worktree, sha) cherry-picks with -x and on conflict aborts and returns conflict (never leaves a half-done pick). Commit signing follows the repo's own config (do not pass -c commit.gpgsign=false). (3) Checks once: the target repo declares its full check list (for TTech: its Taskfile 'gate' task's subtasks, run one by one via node scripts/run-task.mjs <task>); a check that fails because a tool or the network is missing reports 'not run' with the reason, not FAIL; record duration and a log path per check. (4) CLI: node src/swarms/land.ts --many <file.json> --repo <path> --branch <name> [--base main] [--checks] writes runs/integrations/<branch-slug>/report.json and report.md and prints the report path. Keep the single-run form working but make it use a worktree too. Never push, never merge to a main branch, never run ship.",
+  "acceptance": [
+    "Contract test (fake and real git on a temp repo): createWorktree leaves the repo's own HEAD and checked-out branch unchanged",
+    "Contract test: a conflicting pick is aborted, reported as conflict, and the next item still lands",
+    "Contract test: a short sha present only in the source repo's branches is resolved and landed",
+    "Test: a check whose log shows a missing tool or EAI_AGAIN is reported 'not run', not FAIL",
+    "land.ts single-run form no longer runs checkout in the target repo's working tree",
+    "npm run check and npm run typecheck pass"
+  ]
+}
