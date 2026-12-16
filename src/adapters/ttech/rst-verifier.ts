@@ -144,6 +144,13 @@ const browserRun = /(?:^|[\s'"`/;&|(])(?:serve-dist|agent-browser)(?:\s|$)/m;
  * of a shell construct, which replaying in isolation cannot check.
  */
 const syntaxError = /\bsyntax error\b|unexpected end of file from|unexpected EOF while looking for matching/;
+/**
+ * A ledger call that runs its commands inside a wrapper (`serve-dist dist -- sh -c '…'`, or any
+ * `… -- sh -c`): a segment of it depends on what the wrapper sets up (the server, $BASE_URL), so it
+ * replays as the whole call, never alone (2026-12-16: a cited `agent-browser open "$BASE_URL/…"`
+ * replayed bare hit ERR_INTERNET_DISCONNECTED).
+ */
+const wrappedCall = /^\s*serve-dist\b|\s--\s+(?:ba)?sh\s+-c\s/;
 /** Extra runs a browser command gets before the verdict. */
 export const browserExtraReplays = 2;
 
@@ -316,7 +323,10 @@ export function rstVerifier(opts: {
 				if (c.whole && replays.some((r) => r.replayed === "call" && r.command === c.command)) continue;
 				// A cite the shell cannot parse alone replays as the ledger call it was cut from: that
 				// is the smallest thing a shell can run, and its recorded status is what must reproduce.
-				if (!c.whole && !parses(worktree, c.command)) {
+				if (
+					!c.whole &&
+					((wrappedCall.test(c.call) && !wrappedCall.test(c.command)) || !parses(worktree, c.command))
+				) {
 					// The call may also be cited: it is one replay slot, not two.
 					if (
 						ordered.slice(0, considered).some((seen) => seen.command === c.call) ||

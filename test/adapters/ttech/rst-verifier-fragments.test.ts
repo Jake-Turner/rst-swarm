@@ -220,3 +220,19 @@ test("cs20 rst verifier: when nothing a shell can run was cited, the refusal is 
 	// The branch line and its `;;`-split prefix are both segments; each is disclosed, none is graded.
 	assert.deepEqual(commands, [cite.trim(), "a) echo aaa"]);
 });
+
+test("rst verifier: a valid-shell cite cut from a serve-dist wrapper replays as its whole call, never bare", async () => {
+	const call = ["serve-dist dist -- sh -c '", 'agent-browser open "$BASE_URL/onboard"', "agent-browser read'"].join(
+		"\n",
+	);
+	const cite = `agent-browser open "$BASE_URL/onboard"`;
+	const s = session({ sheet: sheetCiting(cite), ledger: [{ command: call, error: false }] });
+	const { commands, shell } = fakeShell({
+		[call]: { ok: true, out: "onboard page" },
+		[cite]: { ok: false, out: "✗ Navigation failed: net::ERR_INTERNET_DISCONNECTED" },
+	});
+	const v = await verifier(s, shell, realParser).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.ok(!commands.includes(cite), "the segment is never replayed outside its wrapper");
+	assert.ok(commands.includes(call));
+});
