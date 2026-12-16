@@ -120,3 +120,16 @@ test("git IntegrationPort: when dependencies cannot be prepared, every check is 
 	assert.match(checks[0]!.reason!, /dependencies not installed \(npm ci failed: offline\)/);
 	assert.match(readFileSync(checks[1]!.logPath!, "utf8"), /not run/);
 });
+
+test("git IntegrationPort: a rerun into the same log dir never keeps the last run's log", () => {
+	const top = mkdtempSync(join(tmpdir(), "integration-relog-"));
+	const repo = join(top, "target");
+	initRepo(repo, { "a.txt": "a\n" });
+	const logs = join(top, "logs");
+	mkdirSync(logs, { recursive: true });
+	writeFileSync(join(logs, "check-unit.log"), "stale: Cannot find package 'yaml'\n");
+	const port = gitIntegrationPort(runnerOf({ "check:unit": { exitCode: 0, log: "fresh ok\n" } }));
+	const wt = port.createWorktree(repo, "land/relog", "main");
+	const [unit] = port.runChecks(wt, logs);
+	assert.equal(readFileSync(unit!.logPath!, "utf8"), "fresh ok\n");
+});
