@@ -1,14 +1,16 @@
 /**
  * Verifier for TTech build tasks. The worker's claim is only a hypothesis (P3): this stages
- * the worktree, requires a diff that includes a unit test, runs the repo's own pre-commit gate
- * (--check-only) and the unit tests related to the change, all inside the sandbox, and commits
- * to the task branch only if everything passes.
+ * the worktree, requires a diff that includes a unit test, runs the checks the diff and the task's
+ * named risks call for (core/check-selection.ts) inside the sandbox, and commits to the task branch
+ * only if they pass. A check the environment cannot run (missing tool, no network) is `not run`, not
+ * a failed attempt.
  */
 import { execFileSync, execSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
+import { type CheckId, type CheckSelection, CHECKS, type NotRun, selectChecks } from "../../core/check-selection.ts";
 import type { TraceSink } from "../../core/trace.ts";
 import { q, sandboxCommand } from "../sandbox/bwrap.ts";
 
@@ -119,10 +121,110 @@ const projects = (tests: string[]) =>
 		.map((p) => `-p ${p}`)
 		.join(" ");
 
+const quoteAll = (files: string[]) => files.map((f) => `'${f}'`).join(" ");
+
 /**
- * The build gate. With `opts.gate` it runs that one shell command in the worktree instead of TTech's
- * pre-commit + lint + vitest chain, so the swarm can build any repo (a Python repo runs pytest, say);
- * the diff must still be non-empty and no test-file path convention is required.
+ * What a check's output says it could not see: a tool the sandbox does not have, or a host it cannot
+ * reach. That is the environment, not the change, so the check is not run rather than failed.
+ */
+const NOT_RUN = [
+	/command not found/i,
+	/not installed/i,
+	/no such file or directory/i,
+	/\bENOENT\b/,
+	/\bEAI_AGAIN\b/,
+	/ENOTFOUND|ECONNREFUSED|network is unreachable/i,
+];
+export const notRunReason = (out: string): string | undefined =>
+	NOT_RUN.map((p) => out.match(p)?.[0]).find((m) => m !== undefined);
+
+const isNotRun = (out: string): boolean => notRunReason(out) !== undefined;
+
+/** One shell command that runs one selected check, by id. */
+export interface CheckCommand {
+	id: CheckId;
+	command: string;
+}
+
+/**
+ * The commands the selected checks run: the same shell commands TTech's pre-commit hook and lint
+ * script run, but one per check and scoped to the changed files, so an attempt never re-runs the whole
+ * chain. A check with no command here has already been deferred (it was not selected).
+ */
+export function checkCommands(
+	ids: readonly CheckId[],
+	files: readonly string[],
+	testFiles: readonly string[],
+): CheckCommand[] {
+	const sourceFiles = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
+	const commands: CheckCommand[] = [];
+	for (const id of ids) {
+		switch (id) {
+			case "targeted-unit":
+				commands.push({
+					id,
+					command: `npx vitest run ${projects([...testFiles])} ${quoteAll([...testFiles])} 2>&1`,
+				});
+				break;
+			case "related-unit":
+				commands.push({
+					id,
+					command: `npx vitest related --run -p unit -p component ${quoteAll(sourceFiles)} 2>&1`,
+				});
+				break;
+			case "syntax":
+				commands.push({
+					id,
+					command: `node scripts/hooks/pre-commit.mjs --check-only ${quoteAll([...files])} 2>&1`,
+				});
+				break;
+			case "lint-changed":
+				commands.push({ id, command: `npx eslint ${quoteAll([...files])} 2>&1` });
+				break;
+			case "raw-writes":
+				commands.push({ id, command: `node scripts/hooks/raw-writes.mjs ${quoteAll(sourceFiles)} 2>&1` });
+				break;
+			case "typecheck":
+				commands.push({ id, command: "npx tsc --noEmit 2>&1" });
+				break;
+			case "design-system":
+				commands.push({ id, command: "npm run -s design-system 2>&1" });
+				break;
+			case "astro-check":
+				commands.push({ id, command: "npm run -s astro:check 2>&1" });
+				break;
+			case "astro-build":
+				commands.push({ id, command: "npm run -s build 2>&1" });
+				break;
+			case "wcag":
+				commands.push({ id, command: "npm run -s wcag 2>&1" });
+				break;
+			case "lockfile":
+				commands.push({ id, command: "npm run -s lockfile 2>&1" });
+				break;
+			case "audit":
+				commands.push({ id, command: "npm audit --audit-level=high 2>&1" });
+				break;
+			case "terraform":
+				commands.push({ id, command: "terraform validate 2>&1" });
+				break;
+			case "mutation":
+				commands.push({ id, command: "npm run -s mutation 2>&1" });
+				break;
+			case "integration":
+				commands.push({ id, command: "npm run -s integration 2>&1" });
+				break;
+		}
+	}
+	return commands;
+}
+
+/**
+ * The build gate. Without `opts.gate` it runs the checks the diff and the task's named risks select
+ * (core/check-selection.ts) by id; with `opts.gate` it runs that one shell command instead, so the
+ * swarm can build any repo (a Python repo runs pytest, say), still on a non-empty diff with no
+ * test-file path convention. `opts.risksOf` is how a task's spec or inbox row carries its risks and
+ * oracles; without it only the diff selects checks.
  */
 export function gateVerifier(
 	trace: TraceSink,
@@ -131,9 +233,19 @@ export function gateVerifier(
 	opts: {
 		onCommit?: (taskId: string, sha: string) => void;
 		gate?: string;
+		/** The risks and oracles the task names: they select the heavy checks its change is exposed to. */
+		risksOf?: (task: Task) => string[];
 	} = {},
 ): Verifier {
-	const commit = (wt: string, task: Task, report: Report) => {
+	// The commit this gate last passed for a task, by task id: a follow-up report on it has nothing new to run.
+	const passed = new Map<string, string>();
+	const commit = (
+		wt: string,
+		task: Task,
+		report: Report,
+		selected: CheckSelection | undefined,
+		notRun: NotRun[] = [],
+	) => {
 		git(
 			wt,
 			"-c",
@@ -146,12 +258,17 @@ export function gateVerifier(
 			`${task.title}\n\nSwarm task ${task.id} (local only).\n\n${report.summary}`,
 		);
 		const sha = git(wt, "rev-parse", "--short", "HEAD");
+		// P5: what this pass ran, what waits for integration, and what the environment could not run.
 		trace.write({
 			kind: "gate_pass",
 			id: task.id,
 			sha,
 			stat: git(wt, "diff", "--cached", "--shortstat"),
+			checks_run: selected?.run ?? [],
+			checks_deferred: selected?.deferred ?? [],
+			checks_not_run: notRun,
 		});
+		passed.set(task.id, git(wt, "rev-parse", "HEAD"));
 		opts.onCommit?.(task.id, sha);
 		return sha;
 	};
@@ -164,10 +281,31 @@ export function gateVerifier(
 		},
 		async verify(task: Task, report: Report) {
 			const wt = worktreeOf(task);
+			// A report on a verified task is a follow-up fix, gated once already: re-running the checks here
+			// would spend an attempt on the same change, so the gate lets it through without invoking the shell.
+			if (task.status === "verified") {
+				const head = git(wt, "rev-parse", "HEAD");
+				if (passed.get(task.id) === head && git(wt, "diff", "--cached", "--quiet") === "")
+					return {
+						ok: true,
+						detail: `already verified at ${head.slice(0, 7)}; this report changes nothing, so no check ran again.`,
+					};
+			}
 			git(wt, "add", "-A");
 			const files = git(wt, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
 			const stat = git(wt, "diff", "--cached", "--shortstat");
-			trace.write({ kind: "gate_start", id: task.id, files, stat });
+			const risks = opts.risksOf?.(task) ?? [];
+			const selected = selectChecks({ files, risks });
+			trace.write({
+				kind: "gate_start",
+				id: task.id,
+				files,
+				stat,
+				checks_run: selected.run,
+				checks_deferred: selected.deferred,
+				checks_not_run: [],
+				checks_why: selected.why,
+			});
 			if (!files.length)
 				return {
 					ok: false,
@@ -176,12 +314,19 @@ export function gateVerifier(
 				};
 			if (opts.gate !== undefined) {
 				const run = shell(wt, `${opts.gate} 2>&1`);
+				// The custom gate is one check: if its tool is missing the sandbox cannot judge the change at all.
+				if (!run.ok && isNotRun(run.out))
+					return {
+						ok: false,
+						retryable: true,
+						detail: `gate not run (${opts.gate}): ${notRunReason(run.out)}. The environment lacks the tool or the network, so nothing about the change was checked.`,
+					};
 				if (!run.ok)
 					return {
 						ok: false,
 						detail: `gate FAILED (${opts.gate}):\n${tail(run.out)}`,
 					};
-				const sha = commit(wt, task, report);
+				const sha = commit(wt, task, report, selected);
 				return {
 					ok: true,
 					detail: `gate passed (${opts.gate}); committed ${sha} (${stat})\n${tail(run.out, 8)}`,
@@ -194,24 +339,34 @@ export function gateVerifier(
 					retryable: true,
 					detail: `diff has no unit test file (tests/**/*.test.ts). Files: ${files.join(", ")}`,
 				};
-			const pre = shell(wt, "node scripts/hooks/pre-commit.mjs --check-only 2>&1");
-			if (!pre.ok)
+			const commands = checkCommands(selected.run, files, tests);
+			const notRun: NotRun[] = [];
+			let ran = "";
+			for (const step of commands) {
+				const r = shell(wt, step.command);
+				ran = r.out;
+				if (r.ok) continue;
+				// A tool the sandbox lacks or a host it cannot reach checked nothing: not run, not failed.
+				const reason = notRunReason(r.out);
+				if (reason !== undefined) {
+					notRun.push({ id: step.id, reason });
+					continue;
+				}
 				return {
 					ok: false,
-					detail: `pre-commit gate FAILED:\n${tail(pre.out)}`,
+					detail: `${CHECKS[step.id].reveals}: ${step.id} FAILED:\n${tail(r.out)}\n(${step.command})`,
 				};
-			const lint = shell(wt, "npm run -s lint 2>&1");
-			if (!lint.ok) return { ok: false, detail: `lint FAILED:\n${tail(lint.out)}` };
-			const src = files.filter((f) => /^src\/.*\.(ts|tsx|mjs|astro)$/.test(f));
-			const unit = shell(
-				wt,
-				`npx vitest run ${projects(tests)} ${tests.map((t) => `'${t}'`).join(" ")} 2>&1 && ${src.length ? `npx vitest related --run -p unit -p component ${src.map((s) => `'${s}'`).join(" ")} 2>&1` : "true"}`,
-			);
-			if (!unit.ok) return { ok: false, detail: `unit tests FAILED:\n${tail(unit.out)}` };
-			const sha = commit(wt, task, report);
+			}
+			const sha = commit(wt, task, report, selected, notRun);
 			return {
 				ok: true,
-				detail: `gate passed; committed ${sha} (${stat})\n${tail(unit.out, 8)}`,
+				detail: [
+					`gate passed; committed ${sha} (${stat})`,
+					notRun.length ? `not run: ${notRun.map((n) => `${n.id} (${n.reason})`).join(", ")}` : "",
+					tail(ran, 8),
+				]
+					.filter(Boolean)
+					.join("\n"),
 			};
 		},
 	};

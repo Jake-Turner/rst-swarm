@@ -65,34 +65,41 @@ test("ttech gate: refuses a diff without a test file", async () => {
 	assert.deepEqual(commands, []);
 });
 
-test("ttech gate: runs lint after pre-commit and before vitest", async () => {
+test("ttech gate: runs the selected checks by id, not the whole pre-commit hook and whole-repo lint", async () => {
 	const { d, g } = repo();
 	mkdirSync(join(d, "tests"));
 	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
 	const { commands, shell } = fakeShell();
-	const v = await gateVerifier(new MemoryTrace(), () => d, shell).verify(task, rep);
+	const trace = new MemoryTrace();
+	const v = await gateVerifier(trace, () => d, shell).verify(task, rep);
 	assert.equal(v.ok, true, v.detail);
-	assert.equal(commands.length, 3, commands.join(" | "));
-	assert.match(commands[0], /pre-commit\.mjs --check-only/);
-	assert.match(commands[1], /npm run -s lint/);
-	assert.match(commands[2], /vitest/);
+	assert.match(commands[0], /npx vitest run -p unit 'tests\/x\.test\.ts'/, "the targeted test first");
+	assert.match(commands[1], /pre-commit\.mjs --check-only 'tests\/x\.test\.ts'/, "syntax on the changed files");
+	for (const c of commands) assert.doesNotMatch(c, /npm run -s lint/, "never the whole-repo lint script");
+	const start = trace.events.find((e) => e.kind === "gate_start")!;
+	assert.deepEqual(start.checks_run, ["targeted-unit", "syntax", "lint-changed"]);
+	assert.ok((start.checks_deferred as string[]).includes("astro-build"), "the heavy checks wait for integration");
+	const pass = trace.events.find((e) => e.kind === "gate_pass")!;
+	assert.deepEqual(pass.checks_run, ["targeted-unit", "syntax", "lint-changed"]);
+	assert.deepEqual(pass.checks_deferred, start.checks_deferred);
+	assert.deepEqual(pass.checks_not_run, []);
 	assert.equal(g("rev-list", "--count", "HEAD").trim(), "2");
 });
 
-test("ttech gate: a lint failure returns ok:false and does not commit", async () => {
+test("ttech gate: a failing check returns ok:false, names what it reveals, and does not commit", async () => {
 	const { d, g } = repo();
 	mkdirSync(join(d, "tests"));
 	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
 	const { commands, shell } = fakeShell([
-		{ ok: true, out: "pre-commit ok" },
-		{ ok: false, out: "src/a.ts:1:1 no-unused-vars" },
+		{ ok: true, out: "1 passed" },
+		{ ok: false, out: "tests/x.test.ts:1:1 no-unused-vars" },
 	]);
 	const v = await gateVerifier(new MemoryTrace(), () => d, shell).verify(task, rep);
 	assert.equal(v.ok, false);
 	assert.equal(v.retryable, undefined, "a failed check is an attempt, not a precondition");
-	assert.match(v.detail, /lint FAILED/);
+	assert.match(v.detail, /syntax FAILED/);
 	assert.match(v.detail, /no-unused-vars/);
-	assert.equal(commands.length, 2, "lint failure must stop before vitest");
+	assert.equal(commands.length, 2, "a failure stops the checks after it");
 	assert.equal(g("rev-list", "--count", "HEAD").trim(), "1");
 });
 
@@ -204,6 +211,104 @@ test("ttech gate: a component test runs under the component project, not unit (H
 	assert.doesNotMatch(run, /vitest run -p unit 'tests\/component/);
 });
 
+test("ttech gate: a check whose tool is missing is 'not run', not a failed attempt", async () => {
+	const { d, g } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	writeFileSync(join(d, "a.ts"), "export const a = 1;\n");
+	// The targeted test and the file-scoped checks pass; every later check, terraform first, is missing.
+	const { commands, shell } = fakeShell();
+	const missing = (cwd: string, command: string) => {
+		commands.push(command);
+		return /terraform/.test(command)
+			? { ok: false, out: "bash: terraform: command not found" }
+			: { ok: true, out: "" };
+	};
+	const trace = new MemoryTrace();
+	const v = await gateVerifier(trace, () => d, missing, { risksOf: () => ["the terraform module is renamed"] }).verify(
+		task,
+		rep,
+	);
+	assert.equal(v.ok, true, v.detail);
+	assert.match(v.detail, /not run: terraform \(command not found\)/);
+	const pass = trace.events.find((e) => e.kind === "gate_pass")!;
+	assert.ok((pass.checks_run as string[]).includes("terraform"), "a named infra risk runs terraform");
+	assert.deepEqual(pass.checks_not_run, [{ id: "terraform", reason: "command not found" }]);
+	assert.equal(
+		g("rev-list", "--count", "HEAD").trim(),
+		"2",
+		"a check that could not run does not throw the commit away",
+	);
+});
+
+test("ttech gate: a check output with EAI_AGAIN is 'not run'; a real failure after it still fails", async () => {
+	const { d, g } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	writeFileSync(join(d, "package.json"), '{ "name": "x" }\n');
+	const { shell } = fakeShell();
+	const offline = (cwd: string, command: string) =>
+		/lockfile/.test(command)
+			? { ok: false, out: "npm error code EAI_AGAIN\nnpm error network request failed" }
+			: { ok: true, out: "1 passed" };
+	const trace = new MemoryTrace();
+	const v = await gateVerifier(trace, () => d, offline).verify(task, rep);
+	assert.equal(v.ok, true, v.detail);
+	const pass = trace.events.find((e) => e.kind === "gate_pass")!;
+	assert.deepEqual(pass.checks_not_run, [{ id: "lockfile", reason: "EAI_AGAIN" }]);
+	assert.equal(g("rev-list", "--count", "HEAD").trim(), "2");
+
+	// A later check whose real failure is not the environment: that one fails the attempt.
+	writeFileSync(join(d, "tests/x.test.ts"), "// t, changed\n");
+	writeFileSync(join(d, "package.json"), '{ "name": "y" }\n');
+	const failing = (cwd: string, command: string) =>
+		/lockfile/.test(command) ? { ok: false, out: "npm error lockfile out of date" } : { ok: true, out: "1 passed" };
+	const bad = await gateVerifier(new MemoryTrace(), () => d, failing).verify(task, rep);
+	assert.equal(bad.ok, false);
+	assert.match(bad.detail, /lockfile FAILED/);
+});
+
+test("ttech gate: a report on an already-verified task does not invoke the gate shell", async () => {
+	const { d } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	const { commands, shell } = fakeShell();
+	const trace = new MemoryTrace();
+	const verifier = gateVerifier(trace, () => d, shell);
+	const verified = { ...task, status: "verified" } as Task;
+	assert.equal((await verifier.verify(verified, rep)).ok, true, "first report gates and commits");
+	const shellCalls = commands.length;
+	const events = trace.events.length;
+	const followUp = await verifier.verify(verified, {
+		by: "w",
+		status: "done",
+		summary: "fix a typo in the commit message",
+		evidence: "e",
+		at: 0,
+	});
+	assert.equal(followUp.ok, true, followUp.detail);
+	assert.equal(commands.length, shellCalls, "the gate shell must not run again");
+	assert.equal(trace.events.length, events, "no gate_pass is recorded for a report that checked nothing new");
+});
+
+test("ttech gate: a build task's named risks pass through to the selection", async () => {
+	const { d } = repo();
+	mkdirSync(join(d, "tests"));
+	writeFileSync(join(d, "tests/x.test.ts"), "// t\n");
+	writeFileSync(join(d, "src-page.astro"), "<h1>x</h1>\n");
+	const { commands, shell } = fakeShell();
+	const trace = new MemoryTrace();
+	await gateVerifier(trace, () => d, shell, { risksOf: () => ["the new form's contrast fails accessibility"] }).verify(
+		task,
+		rep,
+	);
+	const start = trace.events.find((e) => e.kind === "gate_start")!;
+	assert.ok((start.checks_run as string[]).includes("wcag"), String(start.checks_run));
+	assert.ok(
+		commands.some((c) => /wcag/.test(c)),
+		"the wcag command runs",
+	);
+});
 test(
 	"makeWorktree & sandboxedShellFor: support a non-TTech repo root without astro-check",
 	{ skip: needsBwrap },
