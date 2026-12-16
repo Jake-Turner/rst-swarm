@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import type { GateShell, SyntaxCheck } from "../../../src/adapters/ttech/gate.ts";
 import { sandboxedSyntaxCheck, sandboxedSyntaxCheckFor } from "../../../src/adapters/ttech/gate.ts";
-import { pinLine, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
+import { commandSegments, pinLine, rstVerifier } from "../../../src/adapters/ttech/rst-verifier.ts";
 import type { Report, Task } from "../../../src/core/board.ts";
 import { needsBwrap } from "../sandbox/capability.ts";
 
@@ -235,4 +235,37 @@ test("rst verifier: a valid-shell cite cut from a serve-dist wrapper replays as 
 	assert.equal(v.ok, true, v.detail);
 	assert.ok(!commands.includes(cite), "the segment is never replayed outside its wrapper");
 	assert.ok(commands.includes(call));
+});
+
+const HEREDOC_CALL = [
+	"cat > tests/probes/p.probe.test.ts <<'PROBEEOF'",
+	"function fakeNotifier() {",
+	"  return {",
+	"    send() {},",
+	"  };",
+	"}",
+	"PROBEEOF",
+	"npx vitest run tests/probes/p.probe.test.ts",
+].join("\n");
+
+test("rst verifier: a heredoc's body and opener are not segments: only lines outside it are", () => {
+	const segs = commandSegments(HEREDOC_CALL);
+	assert.ok(!segs.includes("return {"), "a body line is data, not a command");
+	assert.ok(
+		!segs.some((s) => s !== HEREDOC_CALL && s.startsWith("cat > tests/probes")),
+		"the opener alone would truncate the file",
+	);
+	assert.ok(segs.includes("npx vitest run tests/probes/p.probe.test.ts"), "a line after the delimiter still is");
+	assert.ok(segs.includes(HEREDOC_CALL), "the whole call still is");
+	const dashed = ["cat <<-EOF", "\treturn {", "\tEOF", "echo after-the-heredoc"].join("\n");
+	assert.deepEqual(commandSegments(dashed).slice(1), ["echo after-the-heredoc"]);
+});
+
+test("rst verifier: a cite from inside a heredoc body is never replayed alone", async () => {
+	const cite = "return {";
+	const s = session({ sheet: sheetCiting(cite), ledger: [{ command: HEREDOC_CALL, error: false }] });
+	const { commands, shell } = fakeShell({ [cite]: { ok: false, out: "bash: return: {: numeric argument required" } });
+	const v = await verifier(s, shell, realParser).verify(s.task, report());
+	assert.ok(!commands.includes(cite), `the body line is never replayed alone (${v.detail})`);
+	assert.doesNotMatch(v.detail ?? "", /numeric argument required/);
 });
