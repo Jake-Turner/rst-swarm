@@ -287,6 +287,7 @@ export async function gardenRun(runDir: string, opts: { vaultDir?: string } = {}
 			...(debriefs.length ? ["debrief.md"] : []),
 			...evidenceFiles.map((e) => e.file),
 		],
+		debriefs,
 	});
 
 	writeFileSync(noteJsonPath, `${JSON.stringify(updated, null, 2)}\n`);
