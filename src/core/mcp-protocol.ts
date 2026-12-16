@@ -100,7 +100,10 @@ export type McpToolName =
 	| "ship_lane"
 	| "swarm_pulse"
 	| "next_moves"
-	| "queue_work";
+	| "queue_work"
+	| "review_queue"
+	| "review_decide"
+	| "integrate_accepted";
 
 export interface McpObjectSchema {
 	type: "object";
@@ -237,6 +240,56 @@ export const MCP_TOOLS: readonly McpToolSchema[] = [
 				approvedBy: str("Who approves this move. Required: nothing is queued anonymously."),
 			},
 			required: ["id", "approvedBy"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "review_queue",
+		description:
+			"The review queue laid out in lanes (testability, claims, look, other projects), oldest first, each item with its size, its age and why it sits where it does. Read-only.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project asking for the review: items of another project go to the other-projects lane."),
+			},
+			required: ["project"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "review_decide",
+		description:
+			"Record the reviewer's verdict on one or more pending queue items. A verdict names the human who made it; an unknown or already judged item is refused. Appends to the decision ledger.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project the review belongs to."),
+				ids: {
+					type: "array",
+					items: { type: "string" },
+					description: "The queue item ids (runId:spec), or one comma-separated string.",
+				},
+				verdict: enumOf(["accept", "reject"], "What the reviewer decided."),
+				note: str("The reviewer's words, kept with the verdict."),
+				by: str("Required: who judged. Never inferred."),
+			},
+			required: ["project", "ids", "verdict", "by"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "integrate_accepted",
+		description:
+			"Land the accepted, not yet landed builds of a project onto a branch, with the repo's checks, and record the outcome in the trace. Never pushes, never merges to main.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project whose accepted builds to integrate."),
+				branch: str("Integration branch to land onto."),
+				by: str("Required: who asked for this integration. Never inferred."),
+				base: str("Branch or commit the integration branch starts from; main by default."),
+			},
+			required: ["project", "branch", "by"],
 			additionalProperties: false,
 		},
 	},
@@ -380,6 +433,71 @@ export interface QueueWorkArgs {
 export function parseQueueWorkArgs(args: Record<string, unknown>): QueueWorkArgs {
 	requireFields(args, ["id", "approvedBy"]);
 	return { id: text(args, "id"), approvedBy: text(args, "approvedBy") };
+}
+
+export type ReviewDecideVerdict = "accept" | "reject";
+
+export interface ReviewQueueArgs {
+	project: string;
+}
+
+/** `review_queue`: whose queue to lay out in lanes. Required: the lanes depend on which project asked. */
+export function parseReviewQueueArgs(args: Record<string, unknown>): ReviewQueueArgs {
+	requireFields(args, ["project"]);
+	return { project: text(args, "project").toLowerCase() };
+}
+
+export interface ReviewDecideArgs {
+	project: string;
+	/** The queue item ids, `runId:spec`, in the order asked. */
+	ids: string[];
+	verdict: ReviewDecideVerdict;
+	/** Who judged. Required and never inferred: no verdict is recorded anonymously. */
+	by: string;
+	note?: string;
+}
+
+/**
+ * `review_decide`: one verdict over one or more items, and the reviewer's name. `ids` may be a list or
+ * one comma-separated string; an empty list is refused here, and what happens to an unknown or already
+ * judged id is core/review-decisions.ts's decision.
+ */
+export function parseReviewDecideArgs(args: Record<string, unknown>): ReviewDecideArgs {
+	requireFields(args, ["project", "verdict", "by"]);
+	const verdict = text(args, "verdict").toLowerCase();
+	if (verdict !== "accept" && verdict !== "reject") throw new McpArgError("verdict must be accept or reject");
+	const raw = args.ids;
+	const list = typeof raw === "string" ? raw.split(",") : Array.isArray(raw) ? raw : [];
+	const ids = list.map((id) => (typeof id === "string" ? id.trim() : "")).filter((id) => id !== "");
+	if (ids.length === 0) throw new McpArgError("missing required argument(s): ids");
+	const note = text(args, "note");
+	return {
+		project: text(args, "project").toLowerCase(),
+		ids,
+		verdict,
+		by: text(args, "by"),
+		...(note ? { note } : {}),
+	};
+}
+
+export interface IntegrateAcceptedArgs {
+	project: string;
+	branch: string;
+	/** Who asked for the integration. Required: nothing lands anonymously. */
+	by: string;
+	/** The base the branch starts from; main, never a branch to merge into. */
+	base: string;
+}
+
+/** `integrate_accepted`: the lane, the branch and who asked. `base` defaults to main. */
+export function parseIntegrateAcceptedArgs(args: Record<string, unknown>): IntegrateAcceptedArgs {
+	requireFields(args, ["project", "branch", "by"]);
+	return {
+		project: text(args, "project").toLowerCase(),
+		branch: text(args, "branch"),
+		by: text(args, "by"),
+		base: text(args, "base") || "main",
+	};
 }
 
 export type ShipLaneAction = "list" | "status" | "submit";

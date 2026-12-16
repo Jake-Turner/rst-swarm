@@ -11,7 +11,7 @@
  *
  * Pure TypeScript: zero Node or adapter imports.
  */
-import type { CheckResult, PickOutcome } from "./integration-plan.ts";
+import type { AcceptedItem, CheckResult, CheckStatus, PickOutcome } from "./integration-plan.ts";
 
 export interface PickResult {
 	/** The commit the item landed as, when it landed. */
@@ -38,4 +38,63 @@ export function worktreePathFor(repo: string, branchSlug: string): string {
 	const name = trimmed.slice(trimmed.lastIndexOf("/") + 1);
 	const parent = trimmed.slice(0, Math.max(0, trimmed.lastIndexOf("/"))) || "/";
 	return `${parent}/${name}-wt/${branchSlug}`;
+}
+
+/** One check as the lander reported it. */
+export interface LandCheck {
+	name: string;
+	status: CheckStatus;
+	/** Why it is not a plain pass: the failure's tail, or why it did not run. */
+	reason?: string;
+}
+
+/** What one accepted item did on the branch. `missing` means its commit could not be resolved. */
+export type LandItemOutcome = "landed" | "conflicted" | "missing";
+
+/** The facts one integration leaves behind: what the lander's report.json holds, plus the project. */
+export interface LandReport {
+	project: string;
+	repo: string;
+	branch: string;
+	/** The base the branch started from; never a main branch this merges into. */
+	base?: string;
+	worktree?: string;
+	items?: AcceptedItem[];
+	outcomes: { item: AcceptedItem; outcome: LandItemOutcome; detail: string }[];
+	/** Absent when checks were not run (a lander started without --checks). */
+	checks?: LandCheck[];
+	/** Set only when the lander died before writing a report: the last line it printed. */
+	failure?: string;
+}
+
+export interface IntegrateResult {
+	/** Where the lander's report was written, and what it says. */
+	reportPath: string;
+	report: LandReport;
+}
+
+/**
+ * Integrating the accepted builds of one lane onto a branch in the project's repo, by running the
+ * repo's own lander with the repo's own check list and reporting what happened.
+ *
+ * No tool reimplements landing: core/integration-run.ts, the worktree, the cherry-pick and the checks
+ * all stay behind IntegrationPort, driven by src/swarms/land.ts --many. This port only hands that CLI
+ * the accepted items it has not landed yet, and reads back the report it writes (report.json) as
+ * facts a Commander can act on. Contract: test/adapters/git/land-accepted.test.ts back to the real
+ * lander over a scratch repo, test/adapters/mcp/server.test.ts against the fake. Never pushes, never
+ * merges to main, never ships; a conflict names its item; a check the repo never ran is 'not run'.
+ */
+export interface AcceptedIntegrationPort {
+	/**
+	 * Write `items` as the land --many file, then run the lander on `branch` in `repo` with --checks,
+	 * starting from `base`. `items` are already the accepted, not yet landed ones: the port never
+	 * decides what is accepted.
+	 */
+	integrate(input: {
+		project: string;
+		repo: string;
+		branch: string;
+		base: string;
+		items: readonly AcceptedItem[];
+	}): IntegrateResult;
 }

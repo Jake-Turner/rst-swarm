@@ -143,7 +143,7 @@ test("mcp server: initialize and tools/list answer over the line protocol", asyn
 		serverInfo: { name: "rst-swarm", version: "0.1.0" },
 	});
 	const list = await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
-	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 8);
+	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 11);
 	assert.equal(await handleLine(d, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);
 	assert.equal(((await handleLine(d, "{oops")) as { error: { code: number } }).error.code, -32700);
 	const unknown = (await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }))) as {
