@@ -5,6 +5,9 @@
  * decides the shape, the fog-of-war fill and the satellite risk beacons. No fs, http or process code.
  */
 
+import { type EvidenceGrade, riskFreshness, type VaultRisk } from "./htsm-vault.ts";
+import { DEFAULT_RISK_STALE_SESSIONS } from "./portfolio.ts";
+
 /** Fog of war: how much of a subsystem has actually been examined. */
 export type KnowledgeDepth = "untouched" | "skimmed" | "deep" | "blocked";
 
@@ -50,6 +53,8 @@ export interface TerritoryNode {
 	id: string;
 	title: string;
 	depth: KnowledgeDepth;
+	/** Unresolved risks no session has re-checked for a while (see riskFreshness). */
+	staleRisks: number;
 	beacons: Beacon[];
 	scouts: Scout[];
 }
@@ -106,7 +111,15 @@ export interface NodeInput {
 	project: string;
 	title: string;
 	status?: string;
-	openRisks?: { risk: string; oracle?: string; status?: string }[];
+	openRisks?: {
+		risk: string;
+		oracle?: string;
+		status?: string;
+		evidence?: EvidenceGrade;
+		lastCheckedRun?: string;
+	}[];
+	/** The sessions this area has had, oldest first: only the stale count reads them. */
+	sessions?: string[];
 	story?: {
 		howIsTheTesting?: { depth?: string; tests?: { depth?: string }; obstacles?: string[] };
 	};
@@ -122,6 +135,8 @@ export interface TerritoryInput {
 	runway?: RunwayTicket[];
 	/** Epoch ms, so elapsed times stay replayable. */
 	nowMs: number;
+	/** Later sessions before a risk reads as stale; the portfolio's riskStaleSessions by default. */
+	riskStaleSessions?: number;
 }
 
 /**
@@ -205,11 +220,35 @@ export function canonicalSubsystemTitle(project: string, name: string): string {
 
 const DEPTH_RANK: Record<KnowledgeDepth, number> = { untouched: 0, skimmed: 1, deep: 2, blocked: 3 };
 
-/** Fog of war from a testing depth plus the obstacles that stopped observation. */
-export function knowledgeDepth(input: { depth?: string; obstacles?: string[]; status?: string }): KnowledgeDepth {
+/** A note risk in the shape the freshness rule reads; freshness only needs status and lastCheckedRun. */
+const toVaultRisk = (risk: NonNullable<NodeInput["openRisks"]>[number]): VaultRisk => ({
+	id: risk.risk,
+	risk: risk.risk,
+	oracle: risk.oracle ?? "",
+	status: (risk.status === "watching" ? "watching" : "open") as VaultRisk["status"],
+	evidence: risk.evidence ?? "unknown",
+	lastCheckedRun: risk.lastCheckedRun ?? "",
+	lastCheckedAt: "",
+	firstSeen: "",
+	lastSeen: "",
+});
+
+/**
+ * Fog of war from a testing depth plus the obstacles that stopped observation. A self-reported
+ * depth alone is only a claim: 'deep' needs at least one risk proven, or the latest session's
+ * debrief to have proven a finding (the prompt's provenClaims already enforce the latter).
+ */
+export function knowledgeDepth(input: {
+	depth?: string;
+	obstacles?: string[];
+	status?: string;
+	/** The area's risks; evidence 'proven' is the only grade that earns 'deep'. */
+	risks?: { status?: string; evidence?: EvidenceGrade }[];
+}): KnowledgeDepth {
 	if (input.status === "blocked" || input.status === "blocked-by-testability") return "blocked";
 	if ((input.obstacles?.length ?? 0) > 0) return "blocked";
-	if (input.depth === "deep") return "deep";
+	if ((input.risks ?? []).some((r) => r.status !== "resolved" && r.evidence === "proven")) return "deep";
+	if (input.depth === "deep") return "skimmed";
 	if (input.depth === "moderate" || input.depth === "shallow") return "skimmed";
 	return "untouched";
 }
@@ -250,6 +289,7 @@ export function buildTerritoryGraph(input: TerritoryInput): TerritoryGraph {
 			id,
 			title: canonicalSubsystemTitle(p, areaName),
 			depth: "untouched",
+			staleRisks: 0,
 			beacons: [],
 			scouts: [],
 		};
@@ -257,18 +297,22 @@ export function buildTerritoryGraph(input: TerritoryInput): TerritoryGraph {
 		return node;
 	};
 
+	const staleAfter = input.riskStaleSessions ?? DEFAULT_RISK_STALE_SESSIONS;
 	for (const note of input.notes) {
 		const node = nodeFor(note.project, note.title || note.id);
 		const depth = knowledgeDepth({
 			depth: note.story?.howIsTheTesting?.depth,
 			obstacles: note.story?.howIsTheTesting?.obstacles,
 			status: note.status,
+			risks: note.openRisks,
 		});
 		if (DEPTH_RANK[depth] > DEPTH_RANK[node.depth]) node.depth = depth;
+		const sessions = { sessions: note.sessions ?? [] };
 		for (const risk of note.openRisks ?? []) {
 			if (risk.status === "resolved") continue;
 			const kind = /testab|observe|cannot/i.test(risk.risk) ? "discipline" : "realization";
 			pushBeacon(node.beacons, { kind, label: risk.risk });
+			if (riskFreshness(toVaultRisk(risk), sessions, staleAfter) === "stale") node.staleRisks += 1;
 		}
 	}
 

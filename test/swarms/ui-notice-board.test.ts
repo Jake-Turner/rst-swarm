@@ -67,7 +67,10 @@ async function fixture(): Promise<{ root: string; vaultDir: string }> {
 		status: "risks-open",
 		sfdpot: {},
 		qualityCriteria: {},
-		openRisks: [{ id: "hero", risk: "hero photo stale", oracle: "[Claims] copy", status: "open" }],
+		// A self-reported deep area is only deep if a live probe proved something: grade its risk.
+		openRisks: [
+			{ id: "hero", risk: "hero photo stale", oracle: "[Claims] copy", status: "open", evidence: "proven" },
+		],
 		sessions: [RUN],
 		story: { howIsTheTesting: { depth, obstacles } },
 	});
@@ -308,7 +311,7 @@ test("ui: /api/territory-map folds wave sprawl into canonical areas with fog, be
 			assert.ok(!ids.some((id: string) => id.startsWith("wave-")), "no wave node survives");
 			const portal = ttech.nodes.find((n: { id: string }) => n.id === "portal-and-editor");
 			assert.equal(portal.title, "Portal & Editor");
-			assert.equal(portal.depth, "deep");
+			assert.equal(portal.depth, "deep", "the proven risk is what earns the deep fog");
 			assert.deepEqual(
 				portal.beacons.map((b: { kind: string }) => b.kind),
 				["realization"],

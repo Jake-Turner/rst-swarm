@@ -68,6 +68,8 @@ export interface TestingStory {
 	};
 }
 
+import { DEFAULT_RISK_STALE_SESSIONS } from "./portfolio.ts";
+
 export const EVIDENCE_GRADES = ["proven", "code-read", "weak-oracle", "refuted", "unknown"] as const;
 
 /** How strongly the evidence behind a risk was established (from the run's debrief verdicts). */
@@ -83,6 +85,24 @@ export interface VaultRisk {
 	lastCheckedAt: string;
 	firstSeen: string;
 	lastSeen: string;
+}
+
+/**
+ * Derived on read, never written: a non-resolved risk goes stale once its area has seen
+ * `staleAfterSessions` or more later sessions without the risk being re-checked. The sessions a
+ * risk was checked in are the note's sessions up to and including `lastCheckedRun`; a risk no
+ * run ever checked (no lastCheckedRun) is measured from the note's first session.
+ */
+export function riskFreshness(
+	risk: VaultRisk,
+	note: { sessions: readonly string[] },
+	staleAfterSessions: number,
+): "fresh" | "stale" {
+	if (risk.status === "resolved") return "fresh";
+	// An unchecked risk is fresh for its first session and measured from there, like a checked one.
+	const checkedAt = risk.lastCheckedRun ? note.sessions.lastIndexOf(risk.lastCheckedRun) : 0;
+	const laterSessions = Math.max(0, note.sessions.length - (checkedAt + 1));
+	return laterSessions >= Math.max(1, staleAfterSessions) ? "stale" : "fresh";
 }
 
 /** Target grade an LLM claimed for a risk; anything outside the enum is 'unknown'. */
@@ -532,9 +552,13 @@ export function parseGardenResponse(
 	};
 }
 
-export function renderProductElementMarkdown(note: ProductElementNote): string {
+export function renderProductElementMarkdown(
+	note: ProductElementNote,
+	staleAfterSessions = DEFAULT_RISK_STALE_SESSIONS,
+): string {
 	const s = note.story;
 	const openOnly = note.openRisks.filter((r) => r.status !== "resolved");
+	const stale = (r: VaultRisk) => riskFreshness(r, note, staleAfterSessions) === "stale";
 	const resolvedOnly = note.openRisks.filter((r) => r.status === "resolved");
 
 	const lines: string[] = [
@@ -630,7 +654,7 @@ export function renderProductElementMarkdown(note: ProductElementNote): string {
 		lines.push("### Open / Watching");
 		for (const r of openOnly) {
 			lines.push(
-				`- **[${r.status} · ${r.evidence ?? "unknown"}] \`${r.id}\`:** ${r.risk}${r.oracle ? ` *(${r.oracle})*` : ""} — first: \`${r.firstSeen}\`, last: \`${r.lastSeen}\``,
+				`- **[${r.status} · ${r.evidence ?? "unknown"}${stale(r) ? " · stale" : ""}] \`${r.id}\`:** ${r.risk}${r.oracle ? ` *(${r.oracle})*` : ""} — first: \`${r.firstSeen}\`, last: \`${r.lastSeen}\``,
 			);
 		}
 		lines.push("");

@@ -55,6 +55,7 @@ import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
 import { planQueueWork, queueWorkLine, refusalLine } from "../core/queue-work.ts";
 import { heldSummary, type HoldableRow } from "../core/queue-hold.ts";
 import { spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../core/portfolio.ts";
+import { riskFreshness } from "../core/htsm-vault.ts";
 import { defaultEngineInbox } from "../adapters/engine/fs-engine-inbox.ts";
 import { liveQueueHold, liveQueueRelease } from "../adapters/mcp/server.ts";
 import type { Portfolio } from "../core/portfolio.ts";
@@ -533,6 +534,7 @@ export async function readTerritoryMap(
 	readRunway: RunwayReader = async () => [],
 	vaultDir = resolveVaultDir(runsDir),
 	nowMs = Date.now(),
+	riskStaleSessions?: number,
 ): Promise<TerritoryGraph> {
 	const vault = readVault(runsDir, vaultDir);
 	const queue = readQueueState(runsDir);
@@ -569,6 +571,7 @@ export async function readTerritoryMap(
 		calibrations: notes.flatMap((n) => n.calibrations.map((r) => ({ project: n.project, ...(r as object) }))),
 		runway,
 		nowMs,
+		...(riskStaleSessions === undefined ? {} : { riskStaleSessions }),
 	});
 }
 
@@ -642,7 +645,8 @@ export async function readCockpit(
 	nowMs = Date.now(),
 ): Promise<CockpitState> {
 	const vault = readVault(runsDir, vaultDir);
-	const graph = await readTerritoryMap(runsDir, readRunway, vaultDir, nowMs);
+	const staleAfter = loadPortfolio().riskStaleSessions;
+	const graph = await readTerritoryMap(runsDir, readRunway, vaultDir, nowMs, staleAfter);
 	const queue = readState(runsDir).queue;
 	const signals = new Map<string, PetalSignal[]>();
 	const push = (project: string, signal: PetalSignal) => {
@@ -659,8 +663,15 @@ export async function readCockpit(
 			if (factor) push(project, { area, factor, state: "clear" });
 		}
 		for (const risk of note.openRisks ?? []) {
+			// The grade rides along, and a risk no session re-checked reads stale even while it stays open.
 			if (risk.status !== "resolved")
-				push(project, { area, factor: inferFactor(risk.risk), state: "risk", label: risk.risk });
+				push(project, {
+					area,
+					factor: inferFactor(risk.risk),
+					state: "risk",
+					label: `${risk.evidence ?? "unknown"}${riskFreshness(risk, note, staleAfter) === "stale" ? " · stale" : ""}`,
+					stale: riskFreshness(risk, note, staleAfter) === "stale",
+				});
 		}
 		for (const obstacle of testing?.obstacles ?? [])
 			push(project, {

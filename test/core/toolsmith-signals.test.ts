@@ -13,6 +13,7 @@ const PORTFOLIO: Portfolio = {
 	defaultWeight: 0.3,
 	spendShare: { ttech: 1 },
 	mission: { title: "m", steps: [] },
+	riskStaleSessions: 3,
 };
 
 /** A run whose ledger is `setup` logins, then a command on the charter's portal, then a probe. */

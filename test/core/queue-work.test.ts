@@ -26,6 +26,7 @@ const PORTFOLIO: Portfolio = {
 	defaultWeight: 0.3,
 	spendShare: { ttech: 0.7, other: 0.1 },
 	mission: { title: "", steps: [] },
+	riskStaleSessions: 3,
 };
 
 /** Room to spend, so the cap tests say what they mean: €28 of ttech's €28 share, nothing else. */
