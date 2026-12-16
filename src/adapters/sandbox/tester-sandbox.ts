@@ -4,7 +4,7 @@
  * On 2026-12-16 five explore refusals came from the two specs drifting apart (the replay lacked
  * $EVIDENCE_DIR). So the spec is built here, by one function, and the replay derives from it.
  */
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SandboxSpec } from "./bwrap.ts";
 
@@ -37,6 +37,8 @@ export function testerSandbox(o: {
 	evidenceDir: string;
 	browsersCache?: string | undefined;
 }): SandboxSpec {
+	// bwrap binds only a source that exists: a missing evidence dir would leave $EVIDENCE_DIR unbound.
+	mkdirSync(o.evidenceDir, { recursive: true });
 	const spec: SandboxSpec = {
 		ro: o.browsersCache && existsSync(o.browsersCache) ? [o.browsersCache] : [],
 		rw: [o.worktree, o.gitDir, ...(o.nodeModulesDir && existsSync(o.nodeModulesDir) ? [o.nodeModulesDir] : [])],
@@ -46,20 +48,6 @@ export function testerSandbox(o: {
 	// The repo itself stays readable even when the worktree is not inside it.
 	if (!o.worktree.startsWith(`${o.root}/`)) spec.ro = [...(spec.ro ?? []), o.root];
 	return spec;
-}
-
-/**
- * A tester's shell cwd: a scratch dir of its own inside the evidence root. Its worktree stays writable
- * (it runs the repo's tests), but a tester that never changes dir writes probes beside its screenshots
- * instead of into the repo, where a stray file lives until the worktree is archived.
- */
-export function testerShellCwd(evidence: RunEvidence, tester: string): string {
-	const dir = join(evidence.root, "shell", tester);
-	mkdirSync(dir, { recursive: true });
-	// The worktree's node_modules is read inside the sandbox as the tester, so the tmpfs cwd has to be
-	// writable by it: bwrap mounts the host dirs as they are.
-	chmodSync(dir, 0o777);
-	return dir;
 }
 
 /** The tester's spec with its shell cwd moved: same binds, same evidence dir, one cwd. */

@@ -2,7 +2,7 @@
 // five explores on 2026-12-16, the last because the replay lacked $EVIDENCE_DIR.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -55,12 +55,19 @@ test("replaySandbox: the replay spec is the tester's, except the evidence dir", 
 test("bwrapArgs: a tester's bind set and its replay's differ in one thing, the evidence bind", () => {
 	const r = run();
 	const tester = testerSandbox({ ...r, worktree: r.wt, evidenceDir: testerEvidenceDir(r.evidence, "tester-c1") });
+	// A real run makes the replay dir up front (explore.ts), so both evidence dirs exist and are bound.
+	mkdirSync(r.evidence.replayDir, { recursive: true });
 	const replay = replaySandbox(tester, r.evidence.replayDir);
+	const evidenceDirs = [tester.evidenceDir, replay.evidenceDir].map((d) => realpathSync(d!));
 	const strip = (args: string[]) => {
 		const out: string[] = [];
 		for (let i = 0; i < args.length; i++) {
-			// The evidence bind is the only `--bind <a> <b>` pair whose destinations differ.
+			// The evidence bind and its $EVIDENCE_DIR are the only args that may differ.
 			if (args[i] === "--setenv" && args[i + 1] === "EVIDENCE_DIR") {
+				i += 2;
+				continue;
+			}
+			if (args[i] === "--bind" && evidenceDirs.includes(args[i + 1]!)) {
 				i += 2;
 				continue;
 			}
@@ -124,6 +131,25 @@ test(
 		assert.equal(replayRun.ok, testerRun.ok, `tester: ${testerRun.out}\nreplay: ${replayRun.out}`);
 		// And the replay's own evidence dir is the scratch one, not the tester's.
 		assert.ok(replayRun.out.includes(r.wt), replayRun.out);
+	},
+);
+
+test(
+	"contract: the tester's own spec, unchanged, runs a command in its worktree with $EVIDENCE_DIR bound",
+	{ skip: needsBwrap },
+	() => {
+		// 2026-12-16: explore moved the shell cwd outside every bind and bwrap refused every command.
+		const r = run();
+		const evidenceDir = join(r.dir, "evidence", "tester-c1");
+		const tester = testerSandbox({ ...r, worktree: r.wt, evidenceDir });
+		assert.ok(existsSync(evidenceDir), "the evidence dir exists, so bwrap binds it");
+		const res = sandboxedShellFor(r.root, { sandbox: tester, timeoutMs: 60_000 })(
+			tester.cwd,
+			'pwd && test -d "$EVIDENCE_DIR" && touch "$EVIDENCE_DIR/probe"',
+		);
+		assert.equal(res.ok, true, res.out);
+		assert.ok(res.out.includes(r.wt), res.out);
+		assert.ok(existsSync(join(evidenceDir, "probe")), "a write to $EVIDENCE_DIR lands on the host");
 	},
 );
 

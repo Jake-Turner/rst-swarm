@@ -21,8 +21,6 @@ import {
 	replaySandbox,
 	testerEvidenceDir,
 	testerSandbox,
-	testerShellCwd,
-	withShellCwd,
 } from "../adapters/sandbox/tester-sandbox.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import {
@@ -144,7 +142,10 @@ if (import.meta.main) {
 			const wt = wtOf.get(`X-${c.id}`)!;
 			const rstDir = join(dir, "rst", name);
 			const peers = names.filter((n) => n !== name);
-			const spec = withShellCwd(sandboxOf(c), testerShellCwd(evidence, name));
+			// The shell runs in the worktree, as the replay does: a cwd outside every bind cannot be entered
+			// (bwrap refused every tester command on 2026-12-16), and a different cwd makes a relative
+			// cite exit differently on replay.
+			const spec = sandboxOf(c);
 			return factory.create({
 				name,
 				cwd: spec.cwd,
