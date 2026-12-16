@@ -20,6 +20,18 @@ export interface ItemValue {
 /** One row of the engine's append-only inbox.jsonl. */
 export interface InboxRow {
 	id: string;
+	/**
+	 * The row's own status, when it carries one: every queued row says "open", and a hold or a close
+	 * says otherwise. Absent on rows written before the inbox carried a status.
+	 */
+	status?: string;
+	/** Who held the item, with when and why (core/queue-hold.ts). A held row is never queued. */
+	heldBy?: string;
+	heldWhy?: string;
+	heldAt?: string;
+	/** Who released a held item, and when: the row that says open again. */
+	releasedBy?: string;
+	releasedAt?: string;
 	project?: string;
 	kind?: string;
 	frame?: string;
@@ -82,6 +94,10 @@ export interface LedgerItem {
 	finishedAt?: string;
 	value?: ItemValue;
 	unlocks?: string[];
+	/** Who held it, when a person did (core/queue-hold.ts): a recorded hold, not a wait for approval. */
+	heldBy?: string;
+	heldWhy?: string;
+	heldAt?: string;
 }
 
 export interface LedgerInput {
@@ -173,6 +189,15 @@ function autoDispatches(row: InboxRow): boolean {
 	return row.source === "pace-wave" || row.source === "explore-findings" || row.priority === 0;
 }
 
+/**
+ * The last row for an id closed or held it: the engine dispatches nothing but "open" (core/queue-hold.ts
+ * writes a hold), so such a row is held whatever its source or priority would have done.
+ */
+function heldByItsRow(row: InboxRow): boolean {
+	if (typeof row.heldBy === "string" && row.heldBy.trim() !== "") return true;
+	return typeof row.status === "string" && row.status !== "open";
+}
+
 function emptyStates(): Record<LedgerState, number> {
 	const counts = {} as Record<LedgerState, number>;
 	for (const state of STATES) counts[state] = 0;
@@ -217,9 +242,12 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 			...(row.estCostEur === undefined ? {} : { estCostEur: row.estCostEur }),
 			...(value === undefined ? {} : { value }),
 			...(unlocks === undefined ? {} : { unlocks }),
+			...(trimmedText(row.heldBy) === undefined ? {} : { heldBy: trimmedText(row.heldBy) as string }),
+			...(trimmedText(row.heldWhy) === undefined ? {} : { heldWhy: trimmedText(row.heldWhy) }),
+			...(trimmedText(row.heldAt) === undefined ? {} : { heldAt: trimmedText(row.heldAt) }),
 		};
 		const entry = input.queue[id];
-		if (!entry) item.state = autoDispatches(row) ? "queued" : "held";
+		if (!entry) item.state = !heldByItsRow(row) && autoDispatches(row) ? "queued" : "held";
 
 		// A run that names this item carried it, whatever the stamps say: several specs in one run start
 		// together, so stamps alone cannot tell which item a run belongs to. The queue's own runId is the

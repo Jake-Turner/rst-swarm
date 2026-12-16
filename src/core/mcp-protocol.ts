@@ -101,6 +101,8 @@ export type McpToolName =
 	| "swarm_pulse"
 	| "next_moves"
 	| "queue_work"
+	| "queue_hold"
+	| "queue_release"
 	| "review_queue"
 	| "review_decide"
 	| "integrate_accepted";
@@ -240,6 +242,47 @@ export const MCP_TOOLS: readonly McpToolSchema[] = [
 				approvedBy: str("Who approves this move. Required: nothing is queued anonymously."),
 			},
 			required: ["id", "approvedBy"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "queue_hold",
+		description:
+			"Hold engine queue items so the engine does not run them, on record with who held them and why. It appends one row per open, not-started item the filters name. A hold names its holder and its reason, or is refused.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project whose queue items to hold: only its items match. Required."),
+				kind: str("Only items of this kind, as the inbox spells it (e.g. build). Omit for every kind."),
+				ids: {
+					type: "array",
+					items: { type: "string" },
+					description: "The work item ids to hold, or one comma-separated string. Omit for every match.",
+				},
+				by: str("Who holds this work. Required: nothing is held anonymously."),
+				why: str("Why it is held, in the holder's words. Required: a hold without a reason cannot be revisited."),
+			},
+			required: ["project", "by", "why"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "queue_release",
+		description:
+			"Release held engine queue items so the engine may run them again. It appends one open row per held item the filters name, stamped with who released it and when.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				project: str("Project whose held queue items to release: only its items match. Required."),
+				kind: str("Only items of this kind, as the inbox spells it (e.g. build). Omit for every kind."),
+				ids: {
+					type: "array",
+					items: { type: "string" },
+					description: "The work item ids to release, or one comma-separated string. Omit for every match.",
+				},
+				by: str("Who releases this work. Required: nothing is released anonymously."),
+			},
+			required: ["project", "by"],
 			additionalProperties: false,
 		},
 	},
@@ -433,6 +476,60 @@ export interface QueueWorkArgs {
 export function parseQueueWorkArgs(args: Record<string, unknown>): QueueWorkArgs {
 	requireFields(args, ["id", "approvedBy"]);
 	return { id: text(args, "id"), approvedBy: text(args, "approvedBy") };
+}
+
+/** One filter both queue tools share: a project (required by the tool), a kind, and ids. */
+export interface QueueFilterArgs {
+	project: string;
+	kind?: string;
+	/** The ids named, from a list or one comma-separated string; empty means every item the filter matches. */
+	ids?: string[];
+}
+
+/** `ids` as the caller wrote it: a list or one comma-separated string, trimmed, empties dropped. */
+function idsOf(raw: unknown): string[] {
+	const list = typeof raw === "string" ? raw.split(",") : Array.isArray(raw) ? raw : [];
+	const ids = list.map((id) => (typeof id === "string" ? id.trim() : "")).filter((id) => id !== "");
+	return [...new Set(ids)];
+}
+
+export interface QueueHoldArgs extends QueueFilterArgs {
+	/** Who holds the work. Required: nothing is held anonymously (P8). */
+	by: string;
+	/** Why it is held. Required: a hold nobody can revisit is a stall with no owner. */
+	why: string;
+}
+
+/** `queue_hold`: which items to hold, who holds them and why; `by` and `why` are required. */
+export function parseQueueHoldArgs(args: Record<string, unknown>): QueueHoldArgs {
+	requireFields(args, ["project", "by", "why"]);
+	const kind = text(args, "kind");
+	const ids = idsOf(args.ids);
+	return {
+		project: text(args, "project").toLowerCase(),
+		...(kind ? { kind } : {}),
+		...(ids.length > 0 ? { ids } : {}),
+		by: text(args, "by"),
+		why: text(args, "why"),
+	};
+}
+
+export interface QueueReleaseArgs extends QueueFilterArgs {
+	/** Who releases the work. Required: nothing is released anonymously (P8). */
+	by: string;
+}
+
+/** `queue_release`: which held items to release, and who; `by` is required. */
+export function parseQueueReleaseArgs(args: Record<string, unknown>): QueueReleaseArgs {
+	requireFields(args, ["project", "by"]);
+	const kind = text(args, "kind");
+	const ids = idsOf(args.ids);
+	return {
+		project: text(args, "project").toLowerCase(),
+		...(kind ? { kind } : {}),
+		...(ids.length > 0 ? { ids } : {}),
+		by: text(args, "by"),
+	};
 }
 
 export type ReviewDecideVerdict = "accept" | "reject";

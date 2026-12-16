@@ -363,3 +363,65 @@ describe("ledgerTotals", () => {
 		assert.deepEqual(totals.acceptRate["harness/explore/-"], { accepted: 0, rejected: 0 });
 	});
 });
+
+describe("a held row", () => {
+	it("reads as held even when its source would have auto-dispatched it", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [
+					row({ id: "paced", source: "pace-wave", kind: "build", project: "ttech" }),
+					row({ id: "priority", priority: 0, kind: "build", project: "ttech" }),
+					row({
+						id: "held",
+						source: "pace-wave",
+						kind: "build",
+						project: "ttech",
+						status: "closed",
+						heldBy: "founder",
+						heldWhy: "slots go to exploration",
+						heldAt: iso(T0),
+					}),
+				],
+			}),
+		);
+		const state = (id: string) => items.find((i) => i.id === id)?.state;
+		assert.equal(state("paced"), "queued");
+		assert.equal(state("priority"), "queued");
+		assert.equal(state("held"), "held", "the row that holds it is the row that stands");
+	});
+
+	it("carries the hold's who, why and when, so the ranking can name it", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [
+					row({
+						id: "held",
+						project: "ttech",
+						kind: "build",
+						status: "closed",
+						heldBy: "founder",
+						heldWhy: "slots go to exploration",
+						heldAt: iso(T0),
+					}),
+				],
+			}),
+		);
+		assert.equal(items[0]?.heldBy, "founder");
+		assert.equal(items[0]?.heldWhy, "slots go to exploration");
+		assert.equal(items[0]?.heldAt, iso(T0));
+	});
+
+	it("is held whatever status the engine was told, and a released row is queued again", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [
+					row({ id: "a", source: "pace-wave", status: "held", heldBy: "founder", heldAt: iso(T0) }),
+					row({ id: "b", source: "pace-wave" }),
+					row({ id: "b", source: "pace-wave", status: "open", releasedBy: "founder", releasedAt: iso(T0 + 1) }),
+				],
+			}),
+		);
+		assert.equal(items.find((i) => i.id === "a")?.state, "held");
+		assert.equal(items.find((i) => i.id === "b")?.state, "queued", "the release is the last row, so it stands");
+	});
+});

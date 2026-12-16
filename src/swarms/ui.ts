@@ -19,6 +19,8 @@
  *  GET  /api/next-moves            the ranked, explained moves (core/next-moves.ts) over the ledger and coverage
  *  POST /api/next-moves/veto       append {ts, id, by, reason} to runs/next-moves-vetoes.jsonl (P8: the founder says no)
  *  POST /api/next-moves/approve    queue {id, by} into the engine inbox through core/queue-work.ts, within the caps
+ *  POST /api/queue/hold            hold {project, kind?, by, why} through core/queue-hold.ts, so the engine runs none of them
+ *  POST /api/queue/release         release {project, kind?, by} through core/queue-hold.ts: open rows the engine may run
  *  GET  /api/review                pending reviews as lanes (core/review-lanes.ts), for the Review tab
  *  POST /api/review/decide         accept/reject item ids, through core/review-decisions.ts; `by` required
  *  POST /api/review/integrate      land the accepted, unlanded builds through the integration port; `by` required
@@ -51,8 +53,10 @@ import { formatPaceBrief, type PacePlan, planPace, selectActiveBucket } from "..
 import { areaCoverage } from "../core/coverage.ts";
 import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
 import { planQueueWork, queueWorkLine, refusalLine } from "../core/queue-work.ts";
+import { heldSummary, type HoldableRow } from "../core/queue-hold.ts";
 import { spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../core/portfolio.ts";
 import { defaultEngineInbox } from "../adapters/engine/fs-engine-inbox.ts";
+import { liveQueueHold, liveQueueRelease } from "../adapters/mcp/server.ts";
 import type { Portfolio } from "../core/portfolio.ts";
 import { readWorkLedger, readEngineTodaySpendUsd } from "../adapters/engine/read-work-ledger.ts";
 import { buildNote, type NoteKind, validateNote } from "../core/decision-notes.ts";
@@ -875,6 +879,22 @@ async function handlePost(
 		// A refusal is an answer, not a fault: the panel shows the line and the ranking stays as it was.
 		return sendJson(res, 200, { ok: answer.startsWith("queued"), answer });
 	}
+	if (pathname === "/api/queue/hold" || pathname === "/api/queue/release") {
+		const project = str(row.project).trim().toLowerCase();
+		if (!project) return sendJson(res, 400, { error: "project required" });
+		const by = str(row.by).trim() || "cockpit reviewer";
+		const kind = str(row.kind).trim();
+		const filter = { project, ...(kind ? { kind } : {}) };
+		// The hold's reason is the founder's words, so the panel asks for one; a release needs no reason.
+		const why = str(row.why).trim();
+		const answer =
+			pathname === "/api/queue/hold" ? liveQueueHold({ ...filter, by, why }) : liveQueueRelease({ ...filter, by });
+		return sendJson(res, 200, {
+			ok: !answer.startsWith("refused:"),
+			answer,
+			held: heldSummary(defaultEngineInbox().read() as HoldableRow[]),
+		});
+	}
 	if (pathname === "/api/health/ack") {
 		const id = str(row.id);
 		if (!id) return sendJson(res, 400, { error: "id required" });
@@ -1096,8 +1116,11 @@ export async function handle(
 		const report = options.readHealth ? await options.readHealth() : await cachedProcessHealth(runsDir, force);
 		return sendJson(res, 200, report);
 	}
-	if (req.method === "GET" && url.pathname === "/api/next-moves")
-		return sendJson(res, 200, await readNextMoves(runsDir, options.readRunway));
+	if (req.method === "GET" && url.pathname === "/api/next-moves") {
+		// The holds the queue carries, so the panel says how many and why before a hold is asked for.
+		const held = heldSummary(defaultEngineInbox().read() as HoldableRow[]);
+		return sendJson(res, 200, { ...(await readNextMoves(runsDir, options.readRunway)), held });
+	}
 	if (req.method === "GET" && url.pathname === "/api/review") return sendJson(res, 200, readReview(runsDir, url));
 	if (req.method === "GET" && url.pathname === "/api/live") {
 		const live = options.readLive
@@ -1118,6 +1141,8 @@ export async function handle(
 			"/api/health/ack",
 			"/api/next-moves/veto",
 			"/api/next-moves/approve",
+			"/api/queue/hold",
+			"/api/queue/release",
 			"/api/review/decide",
 			"/api/review/integrate",
 		].includes(url.pathname)
@@ -1384,8 +1409,9 @@ var view=nextMoves;
 if(!view){body.innerHTML='<div class="sect"><h2>Next moves</h2><div class="empty">Loading the ranking.</div></div>';return}
 var moves=view.moves||[];
 var spend=Object.keys(view.spentTodayByKey||{}).sort().map(function(k){return k+" "+money(view.spentTodayByKey[k])}).join(", ");
+var held=heldCard(view);
 var h='<div class="sect"><h2>Next moves<small>'+moves.length+'</small></h2>'+
-'<div class="muted">Spent today: '+(spend?esc(spend):"nothing")+' of '+esc(money(view.dailyCapEur))+' cap. Ranked by weight × value × risk × unlock / cost.</div>'+
+'<div class="muted">Spent today: '+(spend?esc(spend):"nothing")+' of '+esc(money(view.dailyCapEur))+' cap. Ranked by weight × value × risk × unlock / cost.</div>'+held+
 (moves.length?moves.map(function(m){
 var s=m.score||{};
 var blocked=m.blockedBy?'<span class="badge blocker">BLOCKED: '+esc(m.blockedBy)+'</span>':'';
@@ -1393,6 +1419,12 @@ return '<article class="nm'+(m.blockedBy?" blocked":"")+'"><div class="nmhead"><
 '<div class="l3"><span class="nmscore">score '+esc(s.total)+'</span><button class="primary" data-act="move-approve" data-id="'+esc(m.id)+'">Approve</button><button data-act="move-veto" data-id="'+esc(m.id)+'">Veto</button></div>'+
 '<div class="nmwhy">'+esc(m.why)+'</div></article>'}).join(""):'<div class="empty">Nothing held, queued or unexplored. Quiet ground is not safe ground.</div>')+'</div>';
 body.innerHTML=h}
+/** The queue panel's hold control: how many are held and why, then hold builds and release builds. */
+function heldCard(view){
+var h=view.held||{held:0,reasons:[]};
+var why=(h.reasons||[]).map(function(r){return r.count+" · "+esc(r.why)}).join("; ");
+var line=h.held?(h.held+" item"+(h.held===1?"":"s")+" held ("+why+")"):"Nothing held: the engine runs what it is given.";
+return '<div class="nmhold held"><b>Builds: '+line+'</b><div class="l3"><button data-act="queue-hold" data-project="'+esc(project)+'" data-kind="build">Hold builds&hellip;</button><button data-act="queue-release" data-project="'+esc(project)+'" data-kind="build">Release builds</button></div></div>'}
 function fetchHealth(){return getJson("/api/health").then(function(h){health=h;renderHealth()}).catch(function(){})}
 function renderHealth(){
 var p=document.getElementById("health-pill"),o=health?health.overall:"healthy",n=health?health.anomalies.length:0;
@@ -1564,6 +1596,12 @@ if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.h
 if(kind==="move-approve"){var aid=b.getAttribute("data-id");
 post("/api/next-moves/approve",{id:aid,by:"cockpit reviewer"})
 .then(function(r){msg(r.answer||(r.ok?"queued "+aid:"refused"));return fetchNextMoves()}).catch(function(e){msg("approve failed: "+e.message)});return}
+if(kind==="queue-hold"){var proj=b.getAttribute("data-project"),k=b.getAttribute("data-kind"),hw=prompt("Why hold these "+k+"s? The engine skips them until someone releases them, and the reason stays on the record.","");if(hw===null)return;
+post("/api/queue/hold",{project:proj,kind:k,by:"cockpit reviewer",why:hw})
+.then(function(r){msg(r.answer||(r.ok?"held":"refused"));return Promise.all([fetchNextMoves(),fetchMap()])}).catch(function(e){msg("hold failed: "+e.message)});return}
+if(kind==="queue-release"){var rp=b.getAttribute("data-project"),rk=b.getAttribute("data-kind");
+post("/api/queue/release",{project:rp,kind:rk,by:"cockpit reviewer"})
+.then(function(r){msg(r.answer||(r.ok?"released":"refused"));return Promise.all([fetchNextMoves(),fetchMap()])}).catch(function(e){msg("release failed: "+e.message)});return}
 if(kind==="move-veto"){var why=prompt("Why veto this move? It stays on the record; the ranking sorts it last.","");if(why===null)return;
 post("/api/next-moves/veto",{id:b.getAttribute("data-id"),by:"cockpit reviewer",reason:why})
 .then(function(){msg("vetoed "+b.getAttribute("data-id"));return fetchNextMoves()}).catch(function(e){msg("veto failed: "+e.message)});return}

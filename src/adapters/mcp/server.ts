@@ -19,6 +19,8 @@ import {
 	McpArgError,
 	parseNextMovesArgs,
 	parseNoticeBoardArgs,
+	parseQueueHoldArgs,
+	parseQueueReleaseArgs,
 	parseQueueWorkArgs,
 	parseRenderViewArgs,
 	parseRequest,
@@ -38,6 +40,8 @@ import {
 	type JsonRpcRequest,
 	type NextMovesArgs,
 	type NoticeBoardArgs,
+	type QueueHoldArgs,
+	type QueueReleaseArgs,
 	type QueueWorkArgs,
 	type RenderViewArgs,
 	type ShipLaneArgs,
@@ -55,6 +59,15 @@ import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
 import { readToolsmithCards } from "../fs/read-toolsmith-runs.ts";
 import { type Portfolio, spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../../core/portfolio.ts";
 import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
+import {
+	appendRows,
+	heldSummary,
+	holdRefusalLine,
+	type HoldableRow,
+	planQueueHold,
+	planQueueRelease,
+	writtenLine,
+} from "../../core/queue-hold.ts";
 import { buildReviewLanes, type Lane, type LaneItem } from "../../core/review-lanes.ts";
 import type { Decision, ReviewItem } from "../../core/review-queue.ts";
 import { planReviewDecision, type ReviewDecisionRow, reviewRefusalLine } from "../../core/review-decisions.ts";
@@ -62,7 +75,7 @@ import type { AcceptedItem } from "../../core/integration-plan.ts";
 import type { AcceptedIntegrationPort } from "../../core/integration-port.ts";
 import { integrationLandedEvent, integrationLandedLine } from "../../core/integration-trace.ts";
 import type { TraceSink } from "../../core/trace.ts";
-import type { EngineInbox } from "../../core/engine-inbox-port.ts";
+import type { EngineInbox, QueuedRow } from "../../core/engine-inbox-port.ts";
 import { defaultEngineInbox } from "../engine/fs-engine-inbox.ts";
 import { loadBillingConfig, loadPortfolio } from "../fs/billing-config.ts";
 import { readWorkLedger, readEngineTodaySpendUsd } from "../engine/read-work-ledger.ts";
@@ -114,6 +127,13 @@ export interface McpDeps {
 	 * It answers the one line a Commander reads.
 	 */
 	queueWork?: (id: string, approvedBy: string) => Promise<string>;
+	/**
+	 * Hold and release work. Optional, like queueWork: absent, both tools say the server has no inbox. Each
+	 * plans against what the inbox holds (core/queue-hold.ts), appends the rows or refuses, and answers
+	 * the one line a reader reads.
+	 */
+	queueHold?: (args: QueueHoldArgs) => string;
+	queueRelease?: (args: QueueReleaseArgs) => string;
 	/**
 	 * The review queue as core/review-queue.ts builds it, undecided items included. Optional, like
 	 * readNextMoves: absent, review_queue has nothing to lay out and review_decide refuses.
@@ -655,6 +675,16 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 			if (!deps.queueWork) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");
 			return textResult(await deps.queueWork(work.id, work.approvedBy));
 		}
+		if (name === "queue_hold") {
+			const hold = parseQueueHoldArgs(args);
+			if (!deps.queueHold) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");
+			return textResult(deps.queueHold(hold));
+		}
+		if (name === "queue_release") {
+			const release = parseQueueReleaseArgs(args);
+			if (!deps.queueRelease) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");
+			return textResult(deps.queueRelease(release));
+		}
 		if (name === "review_queue") {
 			const queue = parseReviewQueueArgs(args);
 			if (!deps.readReviewItems) return textResult("no review queue: this server has no queue reader");
@@ -925,6 +955,50 @@ export async function liveQueueWork(
 	return queueWorkLine(result.row, headroom);
 }
 
+/**
+ * queue_hold and queue_release over the real inbox: read what it holds now, let the core decide which
+ * items match and what the rows say, append them through the port and answer the line a reader reads.
+ * A hold is written as a closed row carrying the held fields until the engine skips "held" itself.
+ */
+export function liveQueueHold(args: QueueHoldArgs, deps: { inbox?: EngineInbox; now?: () => Date } = {}): string {
+	const inbox = deps.inbox ?? defaultEngineInbox();
+	const rows = inbox.read() as HoldableRow[];
+	const planned = planQueueHold({
+		rows,
+		filter: {
+			project: args.project,
+			...(args.kind ? { kind: args.kind } : {}),
+			...(args.ids ? { ids: args.ids } : {}),
+		},
+		by: args.by,
+		why: args.why,
+		nowIso: (deps.now?.() ?? new Date()).toISOString(),
+	});
+	if (!planned.ok) return holdRefusalLine(planned.reason);
+	appendRows(inbox, planned.held as QueuedRow[]);
+	return writtenLine(planned.held.length, heldSummary([...rows, ...planned.held]));
+}
+
+/** The same path for a release: only what the inbox holds right now is released, and it is on record. */
+export function liveQueueRelease(args: QueueReleaseArgs, deps: { inbox?: EngineInbox; now?: () => Date } = {}): string {
+	const inbox = deps.inbox ?? defaultEngineInbox();
+	const rows = inbox.read() as HoldableRow[];
+	const planned = planQueueRelease({
+		rows,
+		filter: {
+			project: args.project,
+			...(args.kind ? { kind: args.kind } : {}),
+			...(args.ids ? { ids: args.ids } : {}),
+		},
+		by: args.by,
+		nowIso: (deps.now?.() ?? new Date()).toISOString(),
+	});
+	if (!planned.ok) return holdRefusalLine(planned.reason);
+	const released = planned.released ?? [];
+	appendRows(inbox, released);
+	return writtenLine(released.length, heldSummary([...rows, ...released]));
+}
+
 /** The live dependencies: runs/, the Vault, the ShipPorts and today's pace. */
 export function liveDeps(env: Record<string, string | undefined> = process.env): McpDeps {
 	const runsDir = resolve(env.RUNS_DIR ?? join(import.meta.dirname, "..", "..", "..", "runs"));
@@ -946,6 +1020,8 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		now: () => new Date(),
 		readNextMoves: () => liveNextMoves(runsDir),
 		queueWork: (id, approvedBy) => liveQueueWork(runsDir, id, approvedBy, { inbox: defaultEngineInbox(env) }),
+		queueHold: (hold) => liveQueueHold(hold, { inbox: defaultEngineInbox(env) }),
+		queueRelease: (release) => liveQueueRelease(release, { inbox: defaultEngineInbox(env) }),
 		readReviewItems: async () => readReviewQueue(runsDir),
 		// An integration only ever lands on a branch a caller names: main is a base, never a target.
 		integration: new LandCliAdapter({ harnessDir: resolve(import.meta.dirname, "..", "..", "..") }),

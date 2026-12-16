@@ -66,7 +66,8 @@ export interface NextMove {
 	estCostEur: number;
 	score: MoveScore;
 	why: string;
-	blockedBy?: "share" | "cap" | "vetoed";
+	/** Why the move is not approved as it stands; `held` is a person's hold, which no cap can lift. */
+	blockedBy?: "share" | "cap" | "vetoed" | "held";
 }
 
 export interface RankNextMovesInput {
@@ -182,6 +183,8 @@ interface Candidate {
 	areaId: string;
 	value?: ItemValue;
 	unlocks?: string[];
+	/** A person held it (core/queue-hold.ts): ranked, so its cost is visible, but blocked by the hold. */
+	held?: boolean;
 }
 
 /** One ledger item as a candidate; its area is the one its title names, folded as the map folds it. */
@@ -196,6 +199,8 @@ function candidateOf(item: LedgerItem): Candidate {
 		areaId: canonicalSubsystemId(item.project, item.title || item.id),
 		...(item.value === undefined ? {} : { value: item.value }),
 		...(item.unlocks === undefined ? {} : { unlocks: item.unlocks }),
+		// Held by nobody's word is waiting for approval, not blocked by a person: only a recorded hold blocks.
+		...(item.state === "held" && item.heldBy !== undefined ? { held: true } : {}),
 	};
 }
 
@@ -260,8 +265,11 @@ function explain(candidate: Candidate, score: MoveScore, coverage: AreaCoverage[
 	return [...named, `€${score.cost}`].join(" · ");
 }
 
-/** Unblocked first, then by the cap, then a veto; a vetoed move sorts last because the founder said no. */
-const RANK: Record<string, number> = { share: 1, cap: 1, vetoed: 2 };
+/**
+ * Unblocked first, then by the cap, then a person's word: a veto or a hold sorts last, because the
+ * founder said no and only the founder can say otherwise.
+ */
+const RANK: Record<string, number> = { share: 1, cap: 1, vetoed: 2, held: 2 };
 const rankOf = (move: NextMove): number => (move.blockedBy === undefined ? 0 : (RANK[move.blockedBy] ?? 1));
 
 /**
@@ -293,13 +301,16 @@ export function rankNextMoves(input: RankNextMovesInput): NextMove[] {
 			total: round2((weight * value * risk * unlock) / cost),
 		};
 		const headroom = spendHeadroomEur(input.portfolio, candidate.project, input.spentTodayByKey, cap);
+		// A hold and a veto are both a person's decision, so they come first: the caps would only hide it.
 		const blockedBy: NextMove["blockedBy"] = input.vetoed.has(candidate.id)
 			? "vetoed"
-			: candidate.estCostEur > headroom
-				? "share"
-				: spentTotal + cost > cap
-					? "cap"
-					: undefined;
+			: candidate.held
+				? "held"
+				: candidate.estCostEur > headroom
+					? "share"
+					: spentTotal + cost > cap
+						? "cap"
+						: undefined;
 		return {
 			id: candidate.id,
 			source: candidate.source,

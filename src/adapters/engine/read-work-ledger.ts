@@ -68,8 +68,20 @@ function readInbox(file: string): InboxRow[] {
 		const priority = num(raw.priority);
 		const value = parseItemValue(raw.value);
 		const unlocks = parseUnlocks(raw.unlocks);
+		const status = str(raw.status);
+		const heldBy = str(raw.heldBy);
+		const heldWhy = str(raw.heldWhy);
+		const heldAt = str(raw.heldAt);
+		const releasedBy = str(raw.releasedBy);
+		const releasedAt = str(raw.releasedAt);
 		rows.push({
 			id,
+			...(status === undefined ? {} : { status }),
+			...(heldBy === undefined ? {} : { heldBy }),
+			...(heldWhy === undefined ? {} : { heldWhy }),
+			...(heldAt === undefined ? {} : { heldAt }),
+			...(releasedBy === undefined ? {} : { releasedBy }),
+			...(releasedAt === undefined ? {} : { releasedAt }),
 			...(project === undefined ? {} : { project }),
 			...(kind === undefined ? {} : { kind }),
 			...(frame === undefined ? {} : { frame }),
@@ -191,6 +203,7 @@ export interface WorkLedgerDeps {
 export function readWorkLedger(deps: WorkLedgerDeps): LedgerItem[] {
 	const env = deps.env ?? process.env;
 	const engineDir = deps.engineDir ?? defaultEngineDir(env);
+
 	return foldWorkLedger({
 		inbox: readInbox(env.ENGINE_INBOX_FILE ?? join(engineDir, "inbox.jsonl")),
 		queue: readQueue(env.ENGINE_QUEUE_STATE_FILE ?? join(engineDir, "queue-state.json")),
