@@ -1,0 +1,11 @@
+{
+ "id": "al4-model-in-trace",
+ "title": "Outcomes and traces say which model ran; spend splits by model",
+ "touches": [
+  "src/core/model-split.ts",
+  "src/adapters/vibe/vibe-agent.ts",
+  "src/adapters/pi/pi-agent.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 1, al4). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: neither trace.jsonl nor outcome.json says which model an agent ran on, so cost and verdicts cannot be compared across models (design P6). Each agent's entry in outcome.json perAgent gets provider and model (the role map's pick on vibe, the session's model on pi), and the trace event recording an agent's usage carries the same two fields through core/trace.ts. Add src/core/model-split.ts (pure): given outcomes, sum runs, costUsd, input and output tokens and verified/unverified counts per model.",
+ "acceptance": "Tests: a vibe and a pi agent each record provider and model; the trace event carries them; model-split sums a mixed set of outcomes correctly and treats a missing model as \"unknown\". npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

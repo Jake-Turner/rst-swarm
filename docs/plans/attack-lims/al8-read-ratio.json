@@ -1,0 +1,10 @@
+{
+ "id": "al8-read-ratio",
+ "title": "Show how much each agent reads per token it writes",
+ "touches": [
+  "src/core/metrics.ts",
+  "src/core/cockpit-viewmodel.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 2, al8). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: on 2026-12-16 agents read about 350 input tokens per output token and nobody saw it. outcome.json gets readWriteRatio per agent and per run (input tokens / output tokens, null when output is 0). The Cockpit's run view shows it per agent and marks agents above harness.config.json metrics.readRatioWarn (default 150). The computation is pure, in src/core/metrics.ts or a new file; the Cockpit change goes through src/core/cockpit-viewmodel.ts.",
+ "acceptance": "Tests: ratio per agent and per run; zero output gives null; the warn threshold from config and its default; the view model marks an agent over the threshold. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

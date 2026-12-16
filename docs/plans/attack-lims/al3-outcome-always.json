@@ -1,0 +1,12 @@
+{
+ "id": "al3-outcome-always",
+ "title": "A run that crashes or is killed still writes outcome.json",
+ "touches": [
+  "src/swarms/outcome-guard.ts",
+  "src/swarms/build.ts",
+  "src/swarms/explore.ts",
+  "src/swarms/harness-task.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 1, al3). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: 10 of 126 runs on 2026-12-16 left no outcome.json, so the trace has holes (design P5). Add src/swarms/outcome-guard.ts: a wrapper the build, explore and harness-task entry points run inside, which on a thrown error writes outcome.json with reason \"crashed\" and the error message, and on SIGINT or SIGTERM writes reason \"interrupted\", in both cases with costUsd and perAgent as known so far. Keep the existing writer in src/swarms/common.ts; a normal run's outcome.json is unchanged.",
+ "acceptance": "Tests: a run function that throws leaves outcome.json with reason crashed and the message; a child process killed with SIGTERM leaves reason interrupted; a normal run's outcome.json is byte-identical in shape to before. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

@@ -1,0 +1,10 @@
+{
+ "id": "al9-alims-lab-contract",
+ "title": "A lab contract for the A-LIMS clone",
+ "touches": [
+  "labs/alims.json",
+  "test/labs/alims-lab.test.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 3, al9), src/core/lab-contract.ts and labs/ttech.json. One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Add labs/alims.json: project alims, root /home/esp/projects/harness/runs/alims, runner the pinned node (as in labs/ttech.json) running /home/esp/projects/harness/runs/alims/clone/node_modules/.bin/vitest run, readOnly the node install and the clone's node_modules, probes for node --version and that vitest's --version. Add a test that parses labs/alims.json with parseLabContract and checks project, root, runner and readOnly.",
+ "acceptance": "The parse test passes. node src/swarms/lab-check.ts labs/alims.json exits 0 when run outside the sandbox (the merged-tree check). npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

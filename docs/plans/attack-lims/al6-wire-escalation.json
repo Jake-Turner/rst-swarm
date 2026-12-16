@@ -1,0 +1,11 @@
+{
+ "id": "al6-wire-escalation",
+ "title": "Wire the escalation ladder into the harness build queue",
+ "touches": [
+  "src/swarms/harness-queue.ts",
+  "src/core/build-queue-run.ts",
+  "harness.config.json"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 2, al6) and src/core/retry-escalation.ts. One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: decideEscalation (cs26a) is defined but nothing calls it, so a failed spec is re-run by hand on the same model. In the harness build queue, after an unverified build, read its progress as the self-gate measured it (commits on the build branch, tests passing at start and end) and call decideEscalation with a ladder from harness.config.json key escalation: { models: string[], maxBudgetUsd: number, maxRetries: number }. On escalate, build the same spec again on the returned model (passed to the backend as the worker role's model) with the returned budget; on split-the-spec, do not retry, and print and record \"split the spec\" with the why. With no escalation key, or a one-model ladder, the queue behaves exactly as today. Each attempt's model, budget and verdict go in the queue's printed result and the trace.",
+ "acceptance": "Tests with a fake builder: progress leads to one retry on the second model with the doubled, capped budget; no progress means no retry and a recorded split; maxRetries is honoured; no config gives exactly one attempt. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

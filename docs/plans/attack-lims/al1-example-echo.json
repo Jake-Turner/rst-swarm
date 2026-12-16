@@ -1,0 +1,10 @@
+{
+ "id": "al1-example-echo",
+ "title": "The rst verifier refuses a finding whose quoted output is not in the replay",
+ "touches": [
+  "src/core/example-echo.ts",
+  "src/adapters/ttech/rst-verifier.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 1, al1). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: a finding passes the rst verifier when its cited command replays with the same exit status, even when the output its Example quotes never appears; on 2026-12-16 most A-LIMS findings were refuted by hand this way. Add src/core/example-echo.ts (pure): given a finding's Example text and a replayed command's output, take the quoted fragments (text between single or triple backticks in the Example), compare each after stripping ANSI escapes and collapsing whitespace, and return echoed, not-echoed (with the first missing fragment) or no-quote. Wire it into src/adapters/ttech/rst-verifier.ts after a replay: not-echoed refuses the finding with reason \"example not reproduced: <fragment>\"; no-quote is disclosed in replay.json, not refused. Record the decision in replay.json for every finding.",
+ "acceptance": "Tests: a fragment present gives echoed; an absent one gives not-echoed naming it; ANSI and whitespace differences still echo; an Example with no backticks gives no-quote; a verifier test with a fake replay refuses a not-echoed finding and writes the reason to replay.json. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

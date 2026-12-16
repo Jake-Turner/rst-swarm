@@ -1,0 +1,11 @@
+{
+ "id": "al7-risk-routing",
+ "title": "High-risk specs pick their worker model by the paths they touch",
+ "touches": [
+  "src/core/model-routing.ts",
+  "src/swarms/harness-task.ts",
+  "harness.config.json"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 2, al7). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: builds that change the harness's own verdict machinery (src/core, the rst verifier, the gate, the sandbox) are where the default worker model failed whole or ran out of time, and a self-gate \"verified\" does not cover them. A build spec JSON may carry touches: string[] (path globs it expects to change). Add src/core/model-routing.ts (pure): if any touches glob overlaps harness.config.json routing.highRisk.paths, the worker model is routing.highRisk.model, else the worker role's model; return the model and a why. The build prints and traces the decision. With no routing key, today's behaviour.",
+ "acceptance": "Tests: overlapping and non-overlapping globs; a spec without touches uses the role model; no routing config uses the role model; the why names the matching path. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

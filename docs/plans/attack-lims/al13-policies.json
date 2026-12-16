@@ -1,0 +1,11 @@
+{
+ "id": "al13-policies",
+ "title": "ConflictPolicy and ContributionPolicy ports with today's adapters",
+ "touches": [
+  "src/core/conflict-policy-port.ts",
+  "src/core/contribution-policy-port.ts",
+  "src/adapters/policies/"
+ ],
+ "spec": "Read docs/plans/2026-12-17-alims-requirements-ledger.md (Ports and adapters; S3) and docs/plans/2026-12-17-attack-lims-wave.md (Wave 3, al13). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Add ports src/core/conflict-policy-port.ts (decide(conflict) → { settle, why } or { ask, owner, question }) and src/core/contribution-policy-port.ts (may(proposal, state) → { ok } or { refused, reason }), with fakes. Adapters in src/adapters/policies/: adam-or-orchestrator settles only when both rows are layer app, the change is marked reversible, and neither source kind is person, note, issue or standard; otherwise it asks with owner adam. adam-learns refuses unless proposal.trigger is a human trigger, state.openPrs is 0, proposal.kind is tidy, scaffold or steer, and proposal.diffLines is at most a configured cap (default 150); kind feature is always refused. No GitHub calls: the open PR count is an input. Contract tests for both ports run against the fakes and the adapters.",
+ "acceptance": "Tests: every refusal reason of adam-learns, including a second PR while one is open and any feature proposal; a charter rule against a use note goes to ask with owner adam; two app-layer reversible rows settle with a why; contract tests pass. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

@@ -1,0 +1,11 @@
+{
+ "id": "al14-failing-test-findings",
+ "title": "Lab findings arrive as failing tests that the verifier re-runs",
+ "touches": [
+  "src/core/failing-test-finding.ts",
+  "src/adapters/ttech/rst-verifier.ts",
+  "src/swarms/prompts.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 3, al14). Needs al1 and al9. One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: A-LIMS probes were ad-hoc scripts that misused the app's API and reported their own errors as bugs. For a lab whose contract runner is vitest, a finding may carry testFile (a path under the target worktree's tests/). The rst verifier then copies that one file into a clean checkout of the target at the run's base commit, runs the lab runner on that file only, and accepts the finding only if the run fails and the al1 example-echo check passes on its output; a test that passes on the clean checkout refuses the finding with \"test passes on base\". The pure decision goes in src/core/failing-test-finding.ts. The explore prompt for such labs in src/swarms/prompts.ts asks testers to write each finding as a failing vitest test through the target's public API (for A-LIMS, src/application/public-api.ts), to name the requirement row id when there is one and the oracle lens, and to cite it as testFile. Product code is never changed by an explore.",
+ "acceptance": "Tests with a fake runner: a failing test whose output echoes the Example is accepted; a passing test is refused \"test passes on base\"; a failing test that does not echo is refused by al1's rule; a finding without testFile follows today's replay path. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

@@ -1,0 +1,9 @@
+{
+ "id": "al12-ledger-vault-adapter",
+ "title": "Requirements ledger stored append-only in the Vault",
+ "touches": [
+  "src/adapters/requirements/vault-ledger.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-alims-requirements-ledger.md (The row) and docs/plans/2026-12-17-attack-lims-wave.md (Wave 3, al12). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Add the RequirementLedger adapter src/adapters/requirements/vault-ledger.ts: one event per line appended to vault/<project>/requirements.jsonl with a single O_APPEND write per event, folded on read with the core fold. A torn last line is skipped and reported in the read result, never fatal. Each appended event is also emitted through core/trace.ts. Run the RequirementLedger contract tests against it in a temp dir.",
+ "acceptance": "Tests: append then read folds correctly; a torn last line is skipped and reported; two concurrent appenders lose no events; the contract tests pass. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

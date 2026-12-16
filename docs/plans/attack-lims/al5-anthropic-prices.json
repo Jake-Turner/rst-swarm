@@ -1,0 +1,10 @@
+{
+ "id": "al5-anthropic-prices",
+ "title": "Shadow prices for Anthropic models, and pi-only routing for them",
+ "touches": [
+  "src/adapters/pricing.ts",
+  "src/adapters/fs/billing-config.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 2, al5). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: shadow prices exist only for the Mistral Vibe catalog, so a role routed to an Anthropic model would be unpriced. Add Anthropic list prices per million tokens to the shadow price table in src/adapters/pricing.ts: claude-sonnet-5-5 input 2.00, cache read 0.10, output 10.00; claude-opus-5-5 input 4.00, cache read 0.20, output 20.00 (Anthropic's published model table, read 2026-12-16). A role whose provider is anthropic can only run on the pi backend: config loading reports a role with provider anthropic under backend vibe as an error that names the role. Do not read, check or require credentials; signing in is a human step.",
+ "acceptance": "Tests: both models price a token mix correctly, cache reads included; an unknown model is still reported unpriced, never zero; the vibe/anthropic config error names the role; the default config is unchanged. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

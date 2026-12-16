@@ -1,0 +1,11 @@
+{
+ "id": "al2-failure-reasons",
+ "title": "Every unverified build says why, in one typed field",
+ "touches": [
+  "src/core/failure-reason.ts",
+  "src/swarms/build.ts",
+  "src/swarms/common.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-attack-lims-wave.md (Wave 1, al2). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Problem: 25 of 124 builds on 2026-12-14..16 ended unverified and outcome.json records no reason, so retries, escalation and routing cannot learn from them. Add src/core/failure-reason.ts (pure): FailureKind = crash | sandbox | merge-conflict | budget | deadline | gate-check | no-progress | claimed-unverified, and classifyFailure(facts) → { kind, detail } from facts the build already has (the run's end reason, the gate result and the name of its failing check, commits on the build branch, tests passing at start and end, error text). When several apply, the first in that list wins. Every unverified entry in outcome.json's summary gets failure: { kind, detail }; verified entries get none.",
+ "acceptance": "Tests: one fixture of facts per kind; the precedence order; a verified build gets no failure field; an end-to-end test of the summary writer with a fake failed build. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}

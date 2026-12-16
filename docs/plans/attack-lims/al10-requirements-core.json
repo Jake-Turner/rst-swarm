@@ -1,0 +1,11 @@
+{
+ "id": "al10-requirements-core",
+ "title": "Requirements ledger core: rows, events, fold and ports",
+ "touches": [
+  "src/core/requirements.ts",
+  "src/core/requirement-source-port.ts",
+  "src/core/requirement-ledger-port.ts"
+ ],
+ "spec": "Read docs/plans/2026-12-17-alims-requirements-ledger.md (The model; Ports and adapters; S1) and docs/plans/2026-12-17-attack-lims-wave.md (Wave 3, al10). One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only; no network, no credentials, no reads of ~/.pi or .env files. Add src/core/requirements.ts (pure): SourcedClaim, RequirementRow (id, statement, source {kind, ref, quote?}, lens, receiver now|later-to-sell, layer app|env|proc, status unexamined|consistent|inconsistent|question|retired, evidence from htsm-vault EVIDENCE_GRADES, conflictsWith), RequirementEvent (added, restated, examined, conflict-found, settled, asked, answered, retired) with who (orchestrator | adam | jake | tester:<run>), at and why, and fold(events) → rows. Rules: ids are stable per source ref; a retired event whose who is orchestrator, for a row whose source kind is person, note, issue or standard, is rejected; receiver defaults to now for charter, braindump, issue and note sources and for report rows citing ISO 17025, else later-to-sell. Add the ports src/core/requirement-source-port.ts and requirement-ledger-port.ts with in-memory fakes, and contract tests test/requirements/*.contract.ts run against the fakes. Lens names come from src/core/hiccups.ts.",
+ "acceptance": "Tests: fold over each event type; stable ids across re-reads; the rejected retire; the receiver defaults; the contract tests pass on both fakes. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
