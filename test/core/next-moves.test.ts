@@ -64,6 +64,91 @@ function rank(over: Partial<Parameters<typeof rankNextMoves>[0]>) {
 const ledgerMoves = (over: Partial<Parameters<typeof rankNextMoves>[0]>) =>
 	rank({ limit: 50, ...over }).filter((move) => move.source === "ledger");
 
+test("next moves: a held item is ranked, so its cost shows, but blocked by the hold", () => {
+	const moves = ledgerMoves({
+		ledger: [
+			item({
+				id: "held-build",
+				project: "ttech",
+				title: "Wave the portal",
+				state: "held",
+				heldBy: "founder",
+				heldWhy: "slots go to exploration",
+				heldAt: "2026-12-16T09:30:00.000Z",
+				estCostEur: 1,
+			}),
+			item({
+				id: "queued-explore",
+				project: "ttech",
+				kind: "explore",
+				title: "Billing",
+				state: "queued",
+				estCostEur: 4,
+			}),
+		],
+	});
+	assert.deepEqual(
+		moves.map((m) => [m.id, m.blockedBy]),
+		[
+			["queued-explore", undefined],
+			["held-build", "held"],
+		],
+		"the held build scores higher and still sorts after the move a person may approve",
+	);
+});
+
+test("next moves: a hold is named ahead of a cap, and a veto is still named a veto", () => {
+	// One move per case, because a move over the day's cap blocks everything after it in the same ranking.
+	const by = (over: Partial<Parameters<typeof rankNextMoves>[0]>) =>
+		ledgerMoves({
+			ledger: [
+				item({
+					id: "move",
+					project: "ttech",
+					title: "Wave the portal",
+					state: "held",
+					heldBy: "founder",
+					estCostEur: 1,
+				}),
+			],
+			...over,
+		})[0]?.blockedBy;
+	assert.equal(by({}), "held", "a hold blocks, and the caps do not name it instead");
+	assert.equal(by({ vetoed: new Set(["move"]) }), "vetoed", "the founder's veto is named as a veto");
+	const capped = ledgerMoves({
+		ledger: [
+			item({
+				id: "capped",
+				project: "ttech",
+				title: "Wave the portal",
+				state: "held",
+				heldBy: "founder",
+				estCostEur: 40,
+			}),
+		],
+	})[0];
+	assert.equal(capped?.blockedBy, "held", "a held move over its share is still held: a person, not a number");
+});
+
+test("next moves: only a recorded hold blocks a move; waiting for approval does not", () => {
+	const moves = ledgerMoves({
+		ledger: [
+			item({ id: "waiting", project: "ttech", title: "Wave the portal", state: "held", estCostEur: 50 }),
+			item({
+				id: "held",
+				project: "ttech",
+				title: "Price the pack",
+				state: "held",
+				heldBy: "founder",
+				estCostEur: 1,
+			}),
+		],
+	});
+	const by = (id: string) => moves.find((m) => m.id === id)?.blockedBy;
+	assert.equal(by("waiting"), "share", "an item held by nobody's word is still ranked on its merits");
+	assert.equal(by("held"), "held", "a hold someone recorded always blocks");
+});
+
 test("next moves: TTech beats JobFind at equal cost", () => {
 	const moves = ledgerMoves({
 		ledger: [

@@ -495,12 +495,15 @@ test("ui: POST /api/next-moves/veto appends one row and the ranking sorts that m
 	mkdirSync(engine, { recursive: true });
 	writeFileSync(
 		join(engine, "inbox.jsonl"),
+		// The row the engine writes: open and paced, so the ranking offers it until someone vetoes it.
 		JSON.stringify({
 			id: "wave-ttech-portal-outlook-1",
 			project: "ttech",
 			kind: "build",
 			title: "Wave the portal",
 			estCostEur: 2,
+			source: "pace-wave",
+			status: "open",
 		}) + "\n",
 	);
 	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
@@ -567,21 +570,24 @@ test("ui: POST /api/next-moves/approve queues the move into the engine inbox wit
 	const root = fixture();
 	const engine = join(root, "engine");
 	mkdirSync(engine, { recursive: true });
-	writeFileSync(
-		join(engine, "inbox.jsonl"),
-		JSON.stringify({
-			id: "wave-ttech-portal-outlook-1",
-			project: "ttech",
-			kind: "build",
-			title: "Wave the portal",
-			estCostEur: 2,
-		}) + "\n",
-	);
+	// The inbox row as the engine wrote it before any decision: no queue entry, so the ledger reads it
+	// as held and approving it releases it (core/queue-work.ts), which is the route this test drives.
+	const inboxRow = {
+		id: "wave-ttech-portal-outlook-1",
+		project: "ttech",
+		kind: "build",
+		title: "Wave the portal",
+		estCostEur: 2,
+	};
+	writeFileSync(join(engine, "inbox.jsonl"), JSON.stringify(inboxRow) + "\n");
 	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
 	const previous = { ...process.env };
 	process.env.ENGINE_DIR = engine;
 	try {
 		await withRoot(root, async (base) => {
+			const view = (await (await fetch(`${base}api/next-moves`)).json()) as {
+				moves: { id: string; blockedBy?: string; source: string }[];
+			};
 			const res = await fetch(`${base}api/next-moves/approve`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -589,7 +595,7 @@ test("ui: POST /api/next-moves/approve queues the move into the engine inbox wit
 			});
 			assert.equal(res.status, 200);
 			const answer = (await res.json()) as { ok: boolean; answer: string };
-			assert.equal(answer.ok, true);
+			assert.equal(answer.ok, true, answer.answer + " / " + JSON.stringify(view.moves));
 			assert.match(
 				answer.answer,
 				/^queued wave-ttech-portal-outlook-1 \(€2, ttech share left €[0-9]+\.[0-9]{2}\)$/,
@@ -600,13 +606,7 @@ test("ui: POST /api/next-moves/approve queues the move into the engine inbox wit
 				.split("\n")
 				.map((line) => JSON.parse(line));
 			assert.equal(rows.length, 2, "the approved row is appended, nothing is rewritten");
-			assert.deepEqual(rows[0], {
-				id: "wave-ttech-portal-outlook-1",
-				project: "ttech",
-				kind: "build",
-				title: "Wave the portal",
-				estCostEur: 2,
-			});
+			assert.deepEqual(rows[0], inboxRow, "the row as the engine wrote it is untouched");
 			const queued = rows[1] as Record<string, unknown>;
 			assert.equal(queued.id, "wave-ttech-portal-outlook-1");
 			assert.equal(queued.status, "open");
@@ -631,6 +631,102 @@ test("ui: POST /api/next-moves/approve queues the move into the engine inbox wit
 				"a refusal appends nothing",
 			);
 			assert.equal((await fetch(`${base}api/next-moves/approve`, { method: "POST", body: "{}" })).status, 400);
+		});
+	} finally {
+		process.env = previous;
+	}
+});
+
+test("ui: /api/queue/hold holds the project's builds and says how many and why; /api/queue/release opens them", async () => {
+	const root = fixture();
+	const engine = join(root, "engine");
+	mkdirSync(engine, { recursive: true });
+	writeFileSync(
+		join(engine, "inbox.jsonl"),
+		[
+			{
+				id: "wave-portal",
+				project: "ttech",
+				kind: "build",
+				title: "Wave the portal",
+				source: "pace-wave",
+				status: "open",
+			},
+			{
+				id: "wave-pricing",
+				project: "ttech",
+				kind: "build",
+				title: "Price the pack",
+				source: "pace-wave",
+				status: "open",
+			},
+			{ id: "wave-explore", project: "ttech", kind: "explore", title: "Explore outreach", status: "open" },
+		]
+			.map((row) => JSON.stringify(row))
+			.join("\n") + "\n",
+	);
+	writeFileSync(join(engine, "queue-state.json"), JSON.stringify({ items: {} }));
+	const previous = { ...process.env };
+	process.env.ENGINE_DIR = engine;
+	const post = (path: string, body: unknown) =>
+		fetch(base + path, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	let base = "";
+	try {
+		await withRoot(root, async (url) => {
+			base = url;
+			const held = (await (
+				await post("api/queue/hold", {
+					project: "ttech",
+					kind: "build",
+					by: "cockpit reviewer",
+					why: "slots go to exploration",
+				})
+			).json()) as {
+				ok: boolean;
+				answer: string;
+				held: { held: number; reasons: { why: string; count: number }[] };
+			};
+			assert.equal(held.ok, true);
+			assert.equal(held.answer, "2 rows written; 2 items held (2: slots go to exploration)");
+			assert.deepEqual(held.held.reasons, [{ why: "slots go to exploration", count: 2 }]);
+
+			// The ranking answers with the holds, so the panel can say how many and why.
+			const view = (await (await fetch(base + "api/next-moves")).json()) as { held: { held: number } };
+			assert.equal(view.held.held, 2);
+			const rows = readFileSync(join(engine, "inbox.jsonl"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as Record<string, unknown>);
+			assert.deepEqual(
+				rows.slice(3).map((row) => [row.id, row.status, row.heldBy, row.heldWhy]),
+				[
+					["wave-portal", "closed", "cockpit reviewer", "slots go to exploration"],
+					["wave-pricing", "closed", "cockpit reviewer", "slots go to exploration"],
+				],
+				"the hold is appended, with who and why",
+			);
+
+			// A hold with no reason is refused: a stall with no owner cannot be revisited.
+			const whyNot = (await (await post("api/queue/hold", { project: "ttech", kind: "build" })).json()) as {
+				ok: boolean;
+				answer: string;
+			};
+			assert.equal(whyNot.ok, false);
+			assert.equal(whyNot.answer, "refused: no-why");
+			assert.equal((await fetch(base + "api/queue/hold", { method: "POST", body: "{}" })).status, 400);
+
+			const released = (await (await post("api/queue/release", { project: "ttech", kind: "build" })).json()) as {
+				ok: boolean;
+				answer: string;
+				held: { held: number };
+			};
+			assert.equal(released.ok, true);
+			assert.equal(released.answer, "2 rows written; nothing held");
+			assert.equal(released.held.held, 0);
 		});
 	} finally {
 		process.env = previous;

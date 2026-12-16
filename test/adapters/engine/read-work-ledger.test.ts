@@ -160,4 +160,27 @@ describe("read-work-ledger adapter", () => {
 			assert.equal(rows[1]?.costUsd, undefined);
 		});
 	});
+
+	it("reads a held row as held: a paced build a person held is not queued", () => {
+		withDirs(({ engineDir, runsDir }) => {
+			writeFileSync(
+				join(engineDir, "inbox.jsonl"),
+				jsonl([
+					{ id: "paced", source: "pace-wave", kind: "build", project: "ttech" },
+					{
+						id: "paced",
+						source: "pace-wave",
+						kind: "build",
+						project: "ttech",
+						status: "closed",
+						heldBy: "founder",
+						heldWhy: "slots go to exploration",
+						heldAt: iso(T0),
+					},
+				]),
+			);
+			const items = readWorkLedger({ runsDir, engineDir });
+			assert.equal(items.find((i) => i.id === "paced")?.state, "held", "the last row holds it");
+		});
+	});
 });

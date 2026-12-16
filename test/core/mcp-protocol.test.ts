@@ -9,6 +9,8 @@ import {
 	McpArgError,
 	MCP_TOOLS,
 	parseNoticeBoardArgs,
+	parseQueueHoldArgs,
+	parseQueueReleaseArgs,
 	parseQueueWorkArgs,
 	parseRenderViewArgs,
 	parseRequest,
@@ -33,11 +35,13 @@ test("mcp-protocol: initialize answers the 2024-11-05 handshake with the rst-swa
 	assert.equal(PROTOCOL_VERSION, "2024-11-05");
 });
 
-test("mcp-protocol: tools/list carries exactly the eleven tools, each with a closed object schema", () => {
+test("mcp-protocol: tools/list carries exactly the thirteen tools, each with a closed object schema", () => {
 	const { tools } = toolsListResult() as { tools: { name: string; inputSchema: Record<string, unknown> }[] };
 	assert.deepEqual(tools.map((tool) => tool.name).sort(), [
 		"integrate_accepted",
 		"next_moves",
+		"queue_hold",
+		"queue_release",
 		"queue_work",
 		"render_view",
 		"review_decide",
@@ -60,7 +64,63 @@ test("mcp-protocol: tools/list carries exactly the eleven tools, each with a clo
 	assert.deepEqual(Object.keys(named("next_moves").properties as object).sort(), ["limit", "project"]);
 	assert.deepEqual(named("next_moves").required, undefined, "next_moves ranks everything when told nothing");
 	assert.deepEqual(named("queue_work").required, ["id", "approvedBy"], "an approval names the move and the human");
-	assert.equal(MCP_TOOLS.length, 11);
+	assert.deepEqual(
+		named("queue_hold").required,
+		["project", "by", "why"],
+		"a hold names what it holds, who holds it and why",
+	);
+	assert.deepEqual(named("queue_release").required, ["project", "by"], "a release names what it releases and who");
+	assert.deepEqual(Object.keys(named("queue_hold").properties as object).sort(), [
+		"by",
+		"ids",
+		"kind",
+		"project",
+		"why",
+	]);
+	assert.equal(MCP_TOOLS.length, 13);
+});
+
+test("mcp-protocol: parseQueueHoldArgs needs a project, a holder and a reason, and reads ids either way", () => {
+	assert.deepEqual(parseQueueHoldArgs({ project: " TTech ", by: " founder ", why: " slots go to exploration " }), {
+		project: "ttech",
+		by: "founder",
+		why: "slots go to exploration",
+	});
+	assert.deepEqual(
+		parseQueueHoldArgs({ project: "ttech", kind: "build", ids: "wave-a, wave-b ,wave-a", by: "f", why: "w" }),
+		{ project: "ttech", kind: "build", ids: ["wave-a", "wave-b"], by: "f", why: "w" },
+	);
+	assert.deepEqual(parseQueueHoldArgs({ project: "ttech", ids: ["wave-a"], by: "f", why: "w" }), {
+		project: "ttech",
+		ids: ["wave-a"],
+		by: "f",
+		why: "w",
+	});
+	for (const bad of [
+		{},
+		{ project: "ttech" },
+		{ project: "ttech", by: "f" },
+		{ project: "ttech", why: "w" },
+		{ by: "f", why: "w" },
+	])
+		assert.throws(() => parseQueueHoldArgs(bad), McpArgError, JSON.stringify(bad));
+	assert.throws(
+		() => parseQueueHoldArgs({ project: "ttech", by: "founder", why: "  " }),
+		/missing required argument\(s\): why/,
+	);
+});
+
+test("mcp-protocol: parseQueueReleaseArgs needs a project and a releaser", () => {
+	assert.deepEqual(parseQueueReleaseArgs({ project: "ttech", by: "founder" }), { project: "ttech", by: "founder" });
+	assert.deepEqual(parseQueueReleaseArgs({ project: "ttech", kind: "build", ids: "a,b", by: " founder " }), {
+		project: "ttech",
+		kind: "build",
+		ids: ["a", "b"],
+		by: "founder",
+	});
+	for (const bad of [{}, { project: "ttech" }, { by: "founder" }, { project: "ttech", by: " " }])
+		assert.throws(() => parseQueueReleaseArgs(bad), McpArgError, JSON.stringify(bad));
+	assert.throws(() => parseQueueReleaseArgs({ project: "ttech" }), /missing required argument\(s\): by/);
 });
 
 test("mcp-protocol: parseQueueWorkArgs needs the move and a name, and trims both", () => {

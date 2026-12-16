@@ -15,6 +15,8 @@ import {
 	liveScouts,
 	type McpDeps,
 	type NextMovesView,
+	liveQueueHold,
+	liveQueueRelease,
 	liveQueueWork,
 	renderNextMoves,
 	renderNoticeBoard,
@@ -143,7 +145,12 @@ test("mcp server: initialize and tools/list answer over the line protocol", asyn
 		serverInfo: { name: "rst-swarm", version: "0.1.0" },
 	});
 	const list = await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
-	assert.equal((list as { result: { tools: unknown[] } }).result.tools.length, 11);
+	const names = (list as { result: { tools: { name: string }[] } }).result.tools.map((tool) => tool.name);
+	assert.equal(names.length, 13);
+	assert.ok(
+		names.includes("queue_hold") && names.includes("queue_release"),
+		"the server lists the queue hold and release",
+	);
 	assert.equal(await handleLine(d, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);
 	assert.equal(((await handleLine(d, "{oops")) as { error: { code: number } }).error.code, -32700);
 	const unknown = (await handleLine(d, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }))) as {
@@ -567,4 +574,96 @@ test("mcp server: queue_work refuses an unnamed approver and an unknown move, an
 test("mcp server: queue_work with no engine inbox says so instead of throwing", async () => {
 	const text = (await call(deps(), "queue_work", { id: "wave-portal", approvedBy: "founder" })).content[0]!.text;
 	assert.equal(text, "refused: no-approver (this server has no engine inbox)");
+});
+
+/** queue_hold and queue_release over the wire: the rows that land in the fake inbox, and every refusal. */
+function holdDeps(): { d: McpDeps; inbox: FakeEngineInbox } {
+	const inbox = new FakeEngineInbox([
+		{
+			id: "wave-portal",
+			project: "ttech",
+			kind: "build",
+			title: "Wave the portal",
+			source: "pace-wave",
+			status: "open",
+		},
+		{
+			id: "wave-pricing",
+			project: "ttech",
+			kind: "build",
+			title: "Price the pack",
+			source: "pace-wave",
+			status: "open",
+		},
+		{ id: "wave-outreach", project: "ttech", kind: "explore", title: "Explore outreach", status: "open" },
+		{ id: "harness-ledger", project: "harness", kind: "build", title: "Fix the ledger", status: "open" },
+	]);
+	const now = () => new Date("2026-12-16T09:30:00.000Z");
+	const d = deps({
+		now,
+		queueHold: (hold) => liveQueueHold(hold, { inbox, now }),
+		queueRelease: (release) => liveQueueRelease(release, { inbox, now }),
+	});
+	return { d, inbox };
+}
+
+test("mcp server: queue_hold writes one held row per matching build and says how many are held and why", async () => {
+	const { d, inbox } = holdDeps();
+	const result = await call(d, "queue_hold", {
+		project: "ttech",
+		kind: "build",
+		by: "founder",
+		why: "slots go to exploration",
+	});
+	assert.equal(result.isError, false);
+	assert.equal(result.content[0]!.text, "2 rows written; 2 items held (2: slots go to exploration)");
+	const held = inbox.read().filter((row) => row.heldBy !== undefined);
+	assert.deepEqual(
+		held.map((row) => row.id),
+		["wave-portal", "wave-pricing"],
+		"only the ttech builds are held",
+	);
+	const [first] = held;
+	assert.equal(first?.status, "closed", "the engine skips closed today, so the hold works before it knows 'held'");
+	assert.equal(first?.heldAt, "2026-12-16T09:30:00.000Z");
+	assert.equal(first?.project, "ttech");
+});
+
+test("mcp server: queue_hold and queue_release refuse without who, without why, and with nothing to do", async () => {
+	const { d, inbox } = holdDeps();
+	assert.match((await call(d, "queue_hold", { project: "ttech", by: "founder" })).content[0]!.text, /why/);
+	assert.match((await call(d, "queue_hold", { project: "ttech", why: "w" })).content[0]!.text, /by/);
+	assert.match((await call(d, "queue_release", { project: "ttech" })).content[0]!.text, /by/);
+	assert.equal(
+		(await call(d, "queue_hold", { project: "jobfind", by: "founder", why: "w" })).content[0]!.text,
+		"refused: nothing-to-hold",
+	);
+	assert.equal(
+		(await call(d, "queue_release", { project: "ttech", by: "founder" })).content[0]!.text,
+		"refused: nothing-held",
+	);
+	assert.equal(inbox.read().length, 4, "a refused call appends nothing");
+});
+
+test("mcp server: queue_release opens the held builds again, and they are no longer held", async () => {
+	const { d, inbox } = holdDeps();
+	await call(d, "queue_hold", { project: "ttech", kind: "build", by: "founder", why: "slots go to exploration" });
+	const released = await call(d, "queue_release", { project: "ttech", kind: "build", by: "founder" });
+	assert.equal(released.isError, false);
+	assert.equal(released.content[0]!.text, "2 rows written; nothing held");
+	const open = inbox.read().slice(6);
+	assert.deepEqual(
+		open.map((row) => [row.id, row.status, row.releasedBy, row.heldBy]),
+		[
+			["wave-portal", "open", "founder", undefined],
+			["wave-pricing", "open", "founder", undefined],
+		],
+	);
+});
+
+test("mcp server: queue_hold and queue_release with no engine inbox say so instead of throwing", async () => {
+	const text = (await call(deps(), "queue_hold", { project: "ttech", by: "founder", why: "w" })).content[0]!.text;
+	assert.equal(text, "refused: no-approver (this server has no engine inbox)");
+	const release = (await call(deps(), "queue_release", { project: "ttech", by: "founder" })).content[0]!.text;
+	assert.equal(release, "refused: no-approver (this server has no engine inbox)");
 });
