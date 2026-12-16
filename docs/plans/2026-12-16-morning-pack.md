@@ -32,6 +32,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 11. **Done 11:20 (founder: "you should be able to do this for me ... the pm, you"): harness main fast-forwarded to 0aef99f locally** (cs16 and the cs20 replay fix now reach TTech runs; not pushed: pushing main stays yours). The blocker was this session's worktree fence, not a rule; the session left the worktree (kept) to lift it, then also ran the worktree capture sweep. Permanent fix specced as cs24: the engine runs a `.runtime` worktree the build queue advances after each verified merge, and every surface reports which harness sha it runs. The four explores lost to the replay bug are re-queued at P0.
 
+12. **Decided 11:35 by the PM: portal enquiry fixture released ahead of the hold.** The month-one explore spent its whole session on portal login (74 of its commands) and never explored; the enquiry explore hit the same wall. Testability that unlocks exploration comes first. The month-one explore is re-queued held until the fixture lands. Both proven Deliver fixes from decision 9 are now verified (`pm12-alert-has-patient-contact`, `pm12-notifier-config-fails-closed`) and on the sheet.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
