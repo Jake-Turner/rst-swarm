@@ -22,7 +22,13 @@ import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { sandboxProbeRunner } from "../adapters/sandbox/lab-probe.ts";
 import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
-import { gateVerifier, makeWorktree, sandboxedShellFor, worktreeDrift } from "../adapters/ttech/gate.ts";
+import {
+	gateVerifier,
+	makeWorktree,
+	sandboxedShellFor,
+	sandboxedSyntaxCheckFor,
+	worktreeDrift,
+} from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeLabBroken, writeOutcome } from "./common.ts";
 import { gardenRun, loadVaultBrief } from "./garden.ts";
@@ -116,6 +122,7 @@ const board = new Board(
 			worktreeOf: (t) => wtOf.get(t.id)!,
 			rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
 			shell: sandboxedShellFor(root),
+			syntaxCheck: sandboxedSyntaxCheckFor(root),
 		}),
 	},
 	(n) => mailbox.unread(n),

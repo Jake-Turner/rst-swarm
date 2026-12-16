@@ -10,13 +10,16 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
 import type { TraceSink } from "../../core/trace.ts";
-import { sandboxCommand } from "../sandbox/bwrap.ts";
+import { q, sandboxCommand } from "../sandbox/bwrap.ts";
 
 export const TTECH_ROOT = "/home/esp/projects/harness/runs/ttech";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 export type GateShell = (cwd: string, command: string) => { ok: boolean; out: string };
+
+/** A shell parser that runs nothing: does `command` parse as a shell program? */
+export type SyntaxCheck = (cwd: string, command: string) => { ok: boolean; out: string };
 
 /**
  * The git metadata directory under `root` the sandbox must bind: the TTech layout keeps the bare
@@ -59,6 +62,21 @@ export const sandboxedShellFor =
 	};
 
 export const sandboxedShell: GateShell = sandboxedShellFor();
+
+/**
+ * `bash -n` in the sandbox that will replay: a cite cut from a multi-line call (one `do …` line of a
+ * for loop) does not parse alone, and replaying it would report a syntax error the tester never saw.
+ * The shell is asked to parse only; -c is quoted as data so no newline in it can start a new line.
+ */
+export const sandboxedSyntaxCheckFor =
+	(root = TTECH_ROOT, opts: { roOver?: string[] } = {}): SyntaxCheck =>
+	(cwd, command) => {
+		const shell = sandboxedShellFor(root, { roOver: opts.roOver, timeoutMs: 60_000 });
+		// Only the report of the parse matters, not its status: the caller does the quoting.
+		return shell(cwd, `if bash -n -c ${q(command)} 2>/dev/null; then echo parses; else echo does-not-parse; fi`);
+	};
+
+export const sandboxedSyntaxCheck: SyntaxCheck = sandboxedSyntaxCheckFor();
 
 const tail = (s: string, n = 40) => s.trim().split("\n").slice(-n).join("\n");
 

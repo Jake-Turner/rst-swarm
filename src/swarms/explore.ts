@@ -15,7 +15,13 @@ import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
-import { gitDirFor, makeWorktree, sandboxedShellFor, TTECH_ROOT } from "../adapters/ttech/gate.ts";
+import {
+	gitDirFor,
+	makeWorktree,
+	sandboxedShellFor,
+	sandboxedSyntaxCheckFor,
+	TTECH_ROOT,
+} from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 import { runDebrief } from "./debrief.ts";
@@ -73,6 +79,7 @@ if (import.meta.main) {
 				worktreeOf: (t) => wtOf.get(t.id)!,
 				rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
 				shell: sandboxedShellFor(root),
+				syntaxCheck: sandboxedSyntaxCheckFor(root),
 			}),
 		},
 		(n) => mailbox.unread(n),
