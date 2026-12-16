@@ -10,7 +10,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 |---|---|---|---|
 | pm7-lockfile-check-only-on-deps | 0bf72330 | 1 | 3 files, +126 |
 | pm6-onboarding-journey-harness | 415a324f | 1 | 2 files, +425 |
-| pm8-dynamodb-local-no-leak | see run | 1 | stops the container leak that OOM-killed 1Password |
+| pm8-dynamodb-local-no-leak | 3f41a0cb | 1 | stops the container leak that OOM-killed 1Password |
 | pm2-gocardless-onboarding-fixture | b425bfea | 2 | 2 files, +323 |
 | pm1-dental-submit-path-tests | d833f415 | 1 | 2 files, +200 |
 | pm1-portal-committed-probes | b3ba5b01 | 1 | 3 files, +411 |
@@ -30,6 +30,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm5-unreachable-not-secure | 0332fc0a | 1 | 3 files, +106 |
 | pm5-draft-discarded-defect | e3037708 | 1 | 2 files, +59 |
 | pm5-unconditioned-load-time | 60434366 | 1 | 5 files, +158 |
+| pm9-demo-fetch-failure-fake-success | 5eeb503e | 4 | size not recorded |
 
 ## C. Look before accepting: money, compliance or wide behaviour
 
@@ -45,6 +46,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm7-scanclaims-in-gate-r3 | e08e33c3 | 1 | 24 files, +191 | asked for gate wiring, touched 24 files: likely copy the new gate flagged; read which pages changed |
 | pm6-pipeline-past-built | c41f3233 | 1 | 5 files, +404 | ADR 0052 prospect state machine |
 | pm6-send-no-delivery | e77c25fd | 3 | size not recorded | outreach send and its lock; MISSION never-auto-send |
+| pm10-one-eligibility-rule-fail-closed | 5fcf2f61 | 3 | size not recorded | one eligibility rule, fails closed; changes who can submit, so look first |
 
 ## D. Other projects (novelties: lowest priority)
 
