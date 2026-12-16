@@ -34,6 +34,8 @@ export interface LiveAgentSpec {
 	extraTools?: string[];
 	trace: TraceSink;
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
+	/** The role's model pin (cs26a); today's worker model when the swarm names none. */
+	model?: { provider: string; id: string };
 }
 
 /** One runtime per agent (R6). */
@@ -55,8 +57,9 @@ export interface LiveAgentDeps {
 
 export async function createLiveAgent(spec: LiveAgentSpec, deps: LiveAgentDeps = {}): Promise<PiAgent> {
 	const runtime = deps.runtime ?? (await liveRuntime());
-	const model = deps.model ?? runtime.getModel(WORKER_MODEL.provider, WORKER_MODEL.id);
-	if (!model) throw new Error(`model ${WORKER_MODEL.provider}/${WORKER_MODEL.id} not available`);
+	const pinned = spec.model ?? WORKER_MODEL;
+	const model = deps.model ?? runtime.getModel(pinned.provider, pinned.id);
+	if (!model) throw new Error(`model ${pinned.provider}/${pinned.id} not available`);
 	const fileTools = fileToolNames(spec.profile);
 	const lane = (pi: ExtensionAPI) => {
 		const bash = createBashTool(spec.cwd, {

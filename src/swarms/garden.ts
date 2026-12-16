@@ -31,20 +31,21 @@ import {
 	type ProductElementNote,
 } from "../core/htsm-vault.ts";
 import type { DebriefReport, ToolRequest } from "../core/rst-debrief.ts";
-import { WORKER_MODEL } from "../adapters/pricing.ts";
+import { modelForRole } from "../adapters/pricing.ts";
 import { vibeEnv } from "../adapters/vibe/vibe-agent.ts";
 
 const execFileAsync = promisify(execFile);
 
 function writeGardenVibeHome(home: string): void {
 	mkdirSync(home, { recursive: true });
+	const { id } = modelForRole("toolsmith");
 	const config = [
 		'active_model = "harness-worker"',
 		"enabled_tools = []",
 		'disabled_skills = ["*"]',
 		"include_project_context = false",
 		"\n[[models]]",
-		`name = "${WORKER_MODEL.id}"`,
+		`name = "${id}"`,
 		'provider = "mistral"',
 		'alias = "harness-worker"',
 	];
