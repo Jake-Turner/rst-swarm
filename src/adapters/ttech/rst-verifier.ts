@@ -85,7 +85,22 @@ export function commandSegments(command: string): string[] {
 		if (t.length >= 8 && !navigation.test(t) && !out.includes(t)) out.push(t);
 	};
 	add(command);
+	// A heredoc's body is data, not commands, and its opener alone would truncate the file it
+	// writes: neither is a segment, so a cite from inside one matches only the whole call
+	// (2026-12-16: a cited 'return {' from a probe written with cat <<'PROBEEOF' replayed alone).
+	let delimiter: string | undefined;
+	let dashed = false;
 	for (const line of command.split(/\r?\n/)) {
+		if (delimiter !== undefined) {
+			if ((dashed ? line.replace(/^\t+/, "") : line) === delimiter) delimiter = undefined;
+			continue;
+		}
+		const opener = line.match(/<<(-?)\s*(['"]?)([A-Za-z_][\w]*)\2/);
+		if (opener) {
+			dashed = opener[1] === "-";
+			delimiter = opener[3];
+			continue;
+		}
 		add(line);
 		for (const part of line.split(/&&|;/)) add(part);
 	}
