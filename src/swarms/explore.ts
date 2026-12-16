@@ -72,13 +72,16 @@ if (import.meta.main) {
 	const names = charters.map((c) => `tester-${c.id}`);
 	const mailbox = new Mailbox(names, trace);
 	const wtOf = new Map(charters.map((c) => [`X-${c.id}`, makeWorktree(`explore/${c.id}-${stamp}`, root)]));
+	const replayEvidence = join(dir, "evidence", "replay");
+	mkdirSync(replayEvidence, { recursive: true });
 	const board = new Board(
 		trace,
 		{
 			explore: rstVerifier({
 				worktreeOf: (t) => wtOf.get(t.id)!,
 				rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
-				shell: sandboxedShellFor(root),
+				// Its own scratch evidence dir: a replay never overwrites the tester's screenshots.
+				shell: sandboxedShellFor(root, { evidenceDir: replayEvidence }),
 				syntaxCheck: sandboxedSyntaxCheckFor(root),
 			}),
 		},

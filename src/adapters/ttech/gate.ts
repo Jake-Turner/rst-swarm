@@ -34,7 +34,7 @@ export function gitDirFor(root: string): string {
 
 /** A shell runner scoped to `root`: every command runs inside the bwrap sandbox, no network. */
 export const sandboxedShellFor =
-	(root = TTECH_ROOT, opts: { roOver?: string[]; timeoutMs?: number } = {}): GateShell =>
+	(root = TTECH_ROOT, opts: { roOver?: string[]; timeoutMs?: number; evidenceDir?: string } = {}): GateShell =>
 	(cwd, command) => {
 		try {
 			// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
@@ -48,11 +48,19 @@ export const sandboxedShellFor =
 			const gitDir = gitDirFor(root);
 			const rw = cwd === root || cwd.startsWith(`${root}/`) ? [root] : [root, cwd];
 			if (!gitDir.startsWith(`${root}/`)) ro.push(gitDir);
-			const out = execSync(sandboxCommand({ ro, rw, cwd, roOver: opts.roOver }, env + command), {
-				encoding: "utf8",
-				timeout: opts.timeoutMs ?? 20 * 60_000,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
+			const out = execSync(
+				sandboxCommand(
+					// A replay of a tester's command sees the same $EVIDENCE_DIR it had (2026-12-16: a replayed
+					// `mkdir -p $EVIDENCE_DIR && serve-dist …` failed on the unset variable).
+					{ ro, rw, cwd, roOver: opts.roOver, ...(opts.evidenceDir ? { evidenceDir: opts.evidenceDir } : {}) },
+					env + command,
+				),
+				{
+					encoding: "utf8",
+					timeout: opts.timeoutMs ?? 20 * 60_000,
+					stdio: ["ignore", "pipe", "pipe"],
+				},
+			);
 			return { ok: true, out };
 		} catch (e) {
 			const err = e as { stdout?: string; stderr?: string; message: string };
