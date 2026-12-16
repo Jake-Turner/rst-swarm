@@ -116,6 +116,8 @@ test("vibe home: pins DeepSeek Flash, allows only the harness MCP tools, no skil
 	assert.match(toml, /^active_model = "harness-worker"$/m);
 	assert.match(toml, /^enabled_tools = \["swarm_\*"\]$/m);
 	assert.match(toml, /^disabled_skills = \["\*"\]$/m);
+	assert.match(toml, /^alias = "harness-worker"$/m);
+	assert.match(toml, /^reasoning = "max"$/m, "no level set leaves it to the model");
 	assert.match(toml, /^include_project_context = false$/m);
 	assert.doesNotMatch(toml, /system_prompt_id/, "vibe-acp ignores it; the prompt goes in the first turn");
 });

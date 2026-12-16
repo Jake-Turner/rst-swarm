@@ -40,6 +40,8 @@ export interface WorkerSpec {
 	rst?: { dir: string; toolbox?: string };
 	trace: TraceSink;
 	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
+	/** The role's model pin (cs26a); the backend's default model when the swarm names none. */
+	model?: { provider: string; id: string };
 }
 
 /** The backend a worker runs on, named as the CLI flag `--backend pi|vibe` names it. */
