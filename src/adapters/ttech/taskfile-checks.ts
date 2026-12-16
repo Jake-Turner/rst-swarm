@@ -7,8 +7,8 @@
  * and `- task: name` (or `- cmd: ...`), which keeps this adapter free of a YAML dependency.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { CheckRunner } from "../../core/integration-plan.ts";
 
 /** The subtask names a `gate` task declares, in order; `gate` itself when it is the task. */
@@ -56,11 +56,61 @@ export interface TaskfileChecksOptions {
 	runner?: (task: string) => string[];
 	/** How to list the tasks for a repo that has no Taskfile gate. */
 	listTasks?: (worktree: string) => string[];
+	/** How to install a worktree's dependencies when its lockfile differs from the repo's. Default `npm ci`. */
+	install?: (worktree: string) => { ok: boolean; detail: string };
+}
+
+/** Folders whose installed packages a gate needs, relative to the repo root (TTech pins astro-check). */
+const DEP_DIRS = [".", "tools/astro-check"];
+
+/** The main checkout a worktree belongs to: the parent of its common git dir. */
+function mainRootOf(worktree: string): string {
+	const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+		cwd: worktree,
+		encoding: "utf8",
+	}).trim();
+	return dirname(common);
+}
+
+const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
+
+function npmCi(worktree: string): { ok: boolean; detail: string } {
+	try {
+		execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: worktree, stdio: ["ignore", "pipe", "pipe"] });
+		return { ok: true, detail: "installed with npm ci" };
+	} catch (e) {
+		const err = e as { stderr?: Buffer | string; message: string };
+		const tail = (err.stderr ?? err.message).toString().trim().split("\n").slice(-2).join(" / ");
+		return { ok: false, detail: `npm ci failed: ${tail}` };
+	}
+}
+
+/**
+ * A fresh worktree has no node_modules. When its lockfile matches the main checkout's, link the
+ * checkout's installed packages (what the self-gate does); when a landed commit changed the lockfile,
+ * install for real, so the checks test the dependencies the branch declares.
+ */
+export function prepareNodeDeps(
+	worktree: string,
+	install: (worktree: string) => { ok: boolean; detail: string } = npmCi,
+	root: string = mainRootOf(worktree),
+): { ok: boolean; detail: string } {
+	if (!existsSync(join(worktree, "package.json"))) return { ok: true, detail: "no package.json" };
+	if (existsSync(join(worktree, "node_modules"))) return { ok: true, detail: "node_modules present" };
+	const sameLock = read(join(worktree, "package-lock.json")) === read(join(root, "package-lock.json"));
+	if (!sameLock || !existsSync(join(root, "node_modules"))) return install(worktree);
+	for (const dir of DEP_DIRS) {
+		const from = join(root, dir, "node_modules");
+		const to = join(worktree, dir, "node_modules");
+		if (existsSync(from) && existsSync(join(worktree, dir)) && !existsSync(to)) symlinkSync(from, to);
+	}
+	return { ok: true, detail: `linked node_modules from ${root}` };
 }
 
 export function taskfileChecks(opts: TaskfileChecksOptions = {}): CheckRunner {
 	const gate = opts.gate ?? "gate";
 	return {
+		prepare: (worktree: string) => prepareNodeDeps(worktree, opts.install),
 		list(worktree: string): string[] {
 			const file = join(worktree, "Taskfile.yml");
 			if (existsSync(file)) {
@@ -85,7 +135,7 @@ export function taskfileChecks(opts: TaskfileChecksOptions = {}): CheckRunner {
 				const log = `${(err.stdout ?? "").toString()}${(err.stderr ?? err.message).toString()}`;
 				// A missing runner is a missing tool, not a failed check: 127 reads that way downstream.
 				// The runner itself, not a task it ran: no such file, or a module node cannot find.
-				const missing = err.code === "ENOENT" || /ENOENT|Cannot find module/.test(err.message);
+				const missing = err.code === "ENOENT" || /ENOENT|Cannot find (?:module|package)/.test(err.message);
 				const exitCode = missing ? 127 : (err.status ?? 1);
 				return { exitCode, log: missing ? `${argv.join(" ")}: command not found\n${log}` : log };
 			}

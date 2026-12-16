@@ -194,4 +194,9 @@ export interface CheckRunner {
 	list(worktree: string): string[];
 	/** Run one check, writing its log under `logDir`; the shell's exit code and log text. */
 	run(worktree: string, name: string, logDir: string): { exitCode: number; log: string };
+	/**
+	 * Make a fresh worktree runnable (install or link its dependencies) before any check. When it
+	 * fails, no check ran: each is reported 'not run' with this detail, never as a defect.
+	 */
+	prepare?(worktree: string): { ok: boolean; detail: string };
 }

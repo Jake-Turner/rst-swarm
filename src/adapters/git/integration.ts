@@ -109,6 +109,15 @@ export function gitIntegrationPort(checks: CheckRunner): IntegrationPort {
 		runChecks(worktree: string, logDir: string): CheckResult[] {
 			mkdirSync(logDir, { recursive: true });
 			const names = checks.list(worktree);
+			const ready = checks.prepare?.(worktree) ?? { ok: true, detail: "" };
+			if (!ready.ok) {
+				const reason = `not run: dependencies not installed (${ready.detail})`;
+				return names.map((name) => {
+					const logPath = join(logDir, `${branchSlug(name)}.log`);
+					writeFileSync(logPath, `${reason}\n`);
+					return { name, durationMs: 0, logPath, status: "not run" as const, reason };
+				});
+			}
 			return names.map((name) => {
 				const logPath = join(logDir, `${branchSlug(name)}.log`);
 				const started = Date.now();

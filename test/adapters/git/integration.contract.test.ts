@@ -95,3 +95,28 @@ test("git IntegrationPort: a check whose log shows a missing tool or EAI_AGAIN i
 		assert.equal(readFileSync(c.logPath!, "utf8").length > 0, true);
 	}
 });
+
+test("git IntegrationPort: when dependencies cannot be prepared, every check is 'not run' and none runs", () => {
+	const top = mkdtempSync(join(tmpdir(), "integration-prepare-"));
+	const repo = join(top, "target");
+	initRepo(repo, { "a.txt": "a\n" });
+	const ran: string[] = [];
+	const runner: CheckRunner = {
+		list: () => ["check:unit", "build:all"],
+		run: (_wt, name) => {
+			ran.push(name);
+			return { exitCode: 1, log: "Cannot find package 'yaml'\n" };
+		},
+		prepare: () => ({ ok: false, detail: "npm ci failed: offline" }),
+	};
+	const port = gitIntegrationPort(runner);
+	const wt = port.createWorktree(repo, "land/prep", "main");
+	const checks = port.runChecks(wt, join(top, "logs"));
+	assert.deepEqual(ran, []);
+	assert.deepEqual(
+		checks.map((c) => c.status),
+		["not run", "not run"],
+	);
+	assert.match(checks[0]!.reason!, /dependencies not installed \(npm ci failed: offline\)/);
+	assert.match(readFileSync(checks[1]!.logPath!, "utf8"), /not run/);
+});
