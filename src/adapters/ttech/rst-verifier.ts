@@ -18,6 +18,10 @@ export type Replay = {
 	replayOk: boolean;
 	/** A cited segment of a call that failed passes on replay: disclosed, not refused. */
 	redToGreen: boolean;
+	/** Which rule graded this replay: the exact exit status, or the browser rule below. */
+	rule: "exact" | "browser";
+	/** How many times the command ran: more than one only for a browser command. */
+	replays: number;
 	replayOutTail: string;
 };
 
@@ -120,6 +124,47 @@ const noProblems = /\bno (?:problems?|issues?|defects?|bugs?|findings?)\b|\bnoth
 const tail = (s: string, n = 12) => s.trim().split("\n").slice(-n).join("\n");
 // A replay that did not run at all (126/127); the shell surfaces those as this output text.
 const notFound = /command not found|No such file or directory/i;
+/**
+ * Browser runs through serve-dist or agent-browser are not deterministic enough for exact-exit
+ * replay: start-up, timing and port reuse make the same command exit 0 once and not the next time.
+ * Detected on the whole command, not the segment: a cite is often just its serve-dist line.
+ */
+const browserRun = /(?:^|[\s'"`/;&|(])(?:serve-dist|agent-browser)(?:\s|$)/m;
+/** Extra runs a browser command gets before the verdict. */
+export const browserExtraReplays = 2;
+
+/** Every quoted span of `t`: in backticks, in double quotes, or the shell's `'>...'` form. */
+function* quoteStarts(t: string): Generator<{ from: number; close: string }> {
+	const opens: Array<[string, string]> = [
+		["\`", "\`"],
+		['"', '"'],
+		["'>", "'"],
+	];
+	for (const [open, close] of opens) {
+		for (let at = t.indexOf(open); at >= 0; at = t.indexOf(open, at + 1)) {
+			yield { from: at + open.length, close };
+		}
+	}
+}
+
+/**
+ * The text a tester quoted beside a cite, when a browser command's output still holds it: the
+ * evidence survives even when the replay's exit status does not.
+ */
+function segmentKept(cited: string, runOut: string, texts: string[]): string | undefined {
+	for (const t of texts) {
+		for (const at of quoteStarts(t)) {
+			const stop = t.indexOf(at.close, at.from);
+			if (stop < 0) continue;
+			const text = t.slice(at.from, stop).trim();
+			// Too short to be evidence, the cite itself, or the verifier's own reason for refusing.
+			if (text.length < 8 || text === cited || text.startsWith(cited.slice(0, 8))) continue;
+			if (text.startsWith("cited segment:") || text.startsWith("your run ")) continue;
+			if (runOut.includes(text)) return text;
+		}
+	}
+	return undefined;
+}
 
 export function rstVerifier(opts: {
 	worktreeOf: (task: Task) => string;
@@ -221,21 +266,45 @@ export function rstVerifier(opts: {
 			const worktree = opts.worktreeOf(task);
 			const replays: Replay[] = [];
 			for (const c of ordered.slice(0, maxReplays)) {
-				const r = shell(worktree, c.command);
 				// Whole-command cites must reproduce the ledger's status. A cited segment must have run and
 				// may fail only if the whole ledger call failed (its flag covers the call, not the line).
-				const ran = r.ok || !notFound.test(r.out);
-				const replayOk = c.whole ? r.ok === !c.originalError : ran && (r.ok || c.originalError);
+				const grade = (r: { ok: boolean; out: string }) => {
+					const ran = r.ok || !notFound.test(r.out);
+					return c.whole ? r.ok === !c.originalError : ran && (r.ok || c.originalError);
+				};
+				const browser = browserRun.test(c.command);
+				const runs: Array<{ ok: boolean; out: string }> = [];
+				let matched: { ok: boolean; out: string } | undefined;
+				for (let i = 0; i < (browser ? 1 + browserExtraReplays : 1); i++) {
+					const run = shell(worktree, c.command);
+					runs.push(run);
+					// A browser command reproduces on the same exit status, or with the text the tester
+					// quoted beside the cite still in its output.
+					if (grade(run) || (browser && segmentKept(c.command, run.out, texts))) matched = run;
+					if (matched || !browser) break;
+				}
+				const run = matched ?? runs[runs.length - 1];
 				replays.push({
 					command: c.command,
 					whole: c.whole,
 					originalError: c.originalError,
-					replayOk,
-					redToGreen: !c.whole && c.originalError && r.ok,
-					replayOutTail: tail(r.out),
+					replayOk: matched !== undefined,
+					redToGreen: !c.whole && c.originalError && run.ok,
+					rule: browser ? "browser" : "exact",
+					replays: runs.length,
+					replayOutTail: tail(run.out),
 				});
 			}
 			writeFileSync(join(dir, "replay.json"), JSON.stringify(replays, null, 2));
+			// The rule and the run count travel with the verdict, so a pass under the looser browser
+			// rule is visible rather than inferred from "statuses matched".
+			const how = replays
+				.filter((r) => r.rule === "browser")
+				.map(
+					(r) =>
+						`\n- ${r.command}: browser replay x${r.replays}${r.replays > 1 ? " (retried until the exit matched or the output kept the cited segment)" : ""}`,
+				)
+				.join("");
 			const why = (r: Replay) =>
 				r.whole
 					? `your run ${r.originalError ? "failed" : "exited 0"}, the replay ${r.originalError ? "exited 0" : "failed"}`
@@ -246,7 +315,12 @@ export function rstVerifier(opts: {
 			if (bad.length)
 				return {
 					ok: false,
-					detail: `replayed command(s) did not exit the way they did when you ran them (fix the command or the cite, then report again):\n${bad.map((r) => `- ${r.command} (${why(r)}):\n${r.replayOutTail}`).join("\n")}${disclosed}`,
+					detail: `replayed command(s) did not exit the way they did when you ran them (fix the command or the cite, then report again):\n${bad
+						.map(
+							(r) =>
+								`- ${r.command} (${why(r)}${r.rule === "browser" ? `, retried x${r.replays} and the output never kept the cited segment` : ""}):\n${r.replayOutTail}`,
+						)
+						.join("\n")}${disclosed}`,
 				};
 			const turned = replays
 				.filter((r) => r.redToGreen)
@@ -254,7 +328,7 @@ export function rstVerifier(opts: {
 				.join("");
 			return {
 				ok: true,
-				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched${turned}${disclosed}`,
+				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched${turned}${how}${disclosed}`,
 			};
 		},
 	};
