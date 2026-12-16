@@ -217,6 +217,11 @@ export function rstVerifier(opts: {
 	rstDirOf: (task: Task) => string;
 	shell?: GateShell;
 	/**
+	 * The shell for one task's cites, when it depends on the task (an explore replays every cite in its
+	 * tester's own sandbox spec, cs26b). Wins over `shell`.
+	 */
+	replayShell?: (task: Task) => GateShell;
+	/**
 	 * Runs `command` without executing it (`bash -n`) where the replay shell runs it: kill the
 	 * cited fragment and run its whole ledger call instead. A replay shell that cannot check
 	 * syntax leaves this out, and the check is left to the replay's own output.
@@ -224,14 +229,14 @@ export function rstVerifier(opts: {
 	syntaxCheck?: GateShell;
 	maxReplays?: number;
 }): Verifier {
-	const shell = opts.shell ?? sandboxedShell;
+	const shellFor = (task: Task) => opts.replayShell?.(task) ?? opts.shell ?? sandboxedShell;
 	const maxReplays = opts.maxReplays ?? 3;
 	/**
 	 * Whether a shell can parse `command`. A replay shell that cannot check syntax on its own
 	 * (no `bash -n`) leaves the check to the replay's output, and a construct keyword is never
 	 * a command: its whole call is what has to run.
 	 */
-	const parses = (cwd: string, command: string) =>
+	const parses = (shell: GateShell, cwd: string, command: string) =>
 		shellFragment(command) ? false : (opts.syntaxCheck?.(cwd, command).ok ?? true);
 	return {
 		// The verdict depends on the report, the sheet, and the worktree, which only bash/write/edit change.
@@ -243,6 +248,7 @@ export function rstVerifier(opts: {
 		},
 		async verify(task: Task, report: Report) {
 			const dir = opts.rstDirOf(task);
+			const shell = shellFor(task);
 			if (!existsSync(join(dir, "closed")))
 				return {
 					ok: false,
@@ -340,7 +346,7 @@ export function rstVerifier(opts: {
 				// is the smallest thing a shell can run, and its recorded status is what must reproduce.
 				if (
 					!c.whole &&
-					((wrappedCall.test(c.call) && !wrappedCall.test(c.command)) || !parses(worktree, c.command))
+					((wrappedCall.test(c.call) && !wrappedCall.test(c.command)) || !parses(shell, worktree, c.command))
 				) {
 					// The call may also be cited: it is one replay slot, not two.
 					if (

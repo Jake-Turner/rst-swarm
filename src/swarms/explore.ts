@@ -6,14 +6,24 @@
  * charters.json: [{ id, title, charter }] or { root?, about?, stakeholders?, charters } (at most 5)
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../core/board.ts";
+import { exploreMinutes, type ExploreMinutes, exploreRunMinutes } from "../core/explore-minutes.ts";
 import { classifyOracles, type OracleFinding } from "../core/hiccups.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
 import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
 import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
+import {
+	type RunEvidence,
+	replaySandbox,
+	testerEvidenceDir,
+	testerSandbox,
+	testerShellCwd,
+	withShellCwd,
+} from "../adapters/sandbox/tester-sandbox.ts";
 import { boardTools, mailTools } from "../adapters/pi/swarm-tools.ts";
 import {
 	gitDirFor,
@@ -33,6 +43,8 @@ export interface Charter {
 	id: string;
 	title: string;
 	charter: string;
+	/** How long this charter's explore may run (default 15, cap 45: core/explore-minutes.ts). */
+	minutes?: number;
 }
 
 export interface ExploreSpec {
@@ -52,16 +64,22 @@ export function parseExploreSpec(raw: unknown): ExploreSpec {
 	};
 }
 
+/** The line a charter brief ends on: how long this charter's explore has. */
+const minutesLine = (m: ExploreMinutes) =>
+	`You have about ${m.minutes} minutes for this charter: plan the exploration to reach its areas within that.${
+		m.note ? ` ${m.note}.` : ""
+	}`;
+
 const explorerOpening = (spec: ExploreSpec, c: Charter) =>
 	`You are an exploratory TESTER (Rapid Software Testing) on ${spec.about}. cwd is your own git worktree of the repo. Your mission: find important problems that threaten value for ${spec.stakeholders} in this area: ${c.title}.`;
 
 if (import.meta.main) {
 	const prune = process.argv.includes("--prune");
 	const { backend, args } = parseBackend(process.argv.slice(2).filter((a) => a !== "--prune"));
-	const [file, budget = "1.0", minutes = "30"] = args;
+	const [file, budget = "1.0", runMinutes = "30"] = args;
 	if (!file) throw new Error("usage: explore.ts [--backend pi|vibe] [--prune] <charters.json> [budgetUsd] [minutes]");
-	const spec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
-	const { charters, root } = spec;
+	const exploreSpec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
+	const { charters, root } = exploreSpec;
 	const dir = runDir("explore");
 	const factory = await workerFactory(backend, dir);
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
@@ -72,16 +90,29 @@ if (import.meta.main) {
 	const names = charters.map((c) => `tester-${c.id}`);
 	const mailbox = new Mailbox(names, trace);
 	const wtOf = new Map(charters.map((c) => [`X-${c.id}`, makeWorktree(`explore/${c.id}-${stamp}`, root)]));
-	const replayEvidence = join(dir, "evidence", "replay");
-	mkdirSync(replayEvidence, { recursive: true });
+	const evidence: RunEvidence = { root: join(dir, "evidence"), replayDir: join(dir, "evidence", "replay") };
+	mkdirSync(evidence.replayDir, { recursive: true });
+	// One spec per tester, built once: the tester's shell runs in it and the verifier replays cites in a
+	// copy of it that differs only in the evidence dir, so the two cannot drift apart (cs26b).
+	const sandboxOf = (c: Charter) =>
+		testerSandbox({
+			root,
+			gitDir,
+			worktree: wtOf.get(`X-${c.id}`)!,
+			nodeModulesDir,
+			evidenceDir: testerEvidenceDir(evidence, `tester-${c.id}`),
+			browsersCache: join(homedir(), ".cache/ms-playwright"),
+		});
+	const replayOf = (id: string) =>
+		replaySandbox(sandboxOf(charters.find((c) => `X-${c.id}` === id)!), evidence.replayDir);
 	const board = new Board(
 		trace,
 		{
+			// A replay shell per cite: the tester's own spec, differing only in the evidence dir.
 			explore: rstVerifier({
 				worktreeOf: (t) => wtOf.get(t.id)!,
 				rstDirOf: (t) => join(dir, "rst", t.eligible[0]),
-				// Its own scratch evidence dir: a replay never overwrites the tester's screenshots.
-				shell: sandboxedShellFor(root, { evidenceDir: replayEvidence }),
+				replayShell: (t) => sandboxedShellFor(root, { sandbox: replayOf(t.id) }),
 				syntaxCheck: sandboxedSyntaxCheckFor(root),
 			}),
 		},
@@ -96,6 +127,9 @@ if (import.meta.main) {
 			eligible: [`tester-${c.id}`],
 			spec: [
 				`CHARTER: ${c.charter}`,
+				// The run's deadline is what stops a tester; saying the charter's minutes lets it plan
+				// the exploration against them instead of being cut off mid-charter.
+				minutesLine(exploreMinutes(c, Number(runMinutes))),
 				vaultBrief,
 				"Report findings as Problem / Example / Oracle, quoting the exact bash commands behind each finding (the harness replays up to 3 of them).",
 			]
@@ -109,36 +143,32 @@ if (import.meta.main) {
 			const name = `tester-${c.id}`;
 			const wt = wtOf.get(`X-${c.id}`)!;
 			const rstDir = join(dir, "rst", name);
-			const evidenceDir = join(dir, "evidence", name);
-			mkdirSync(evidenceDir, { recursive: true });
 			const peers = names.filter((n) => n !== name);
+			const spec = withShellCwd(sandboxOf(c), testerShellCwd(evidence, name));
 			return factory.create({
 				name,
-				cwd: wt,
+				cwd: spec.cwd,
 				profile: "build",
 				trace,
-				sandbox: {
-					ro: [root],
-					rw: [wt, gitDir, ...(existsSync(nodeModulesDir) ? [nodeModulesDir] : [])],
-					cwd: wt,
-					evidenceDir,
-				},
+				sandbox: spec,
 				readRoots: [wt],
 				writeRoots: [join(wt, "tests/probes")],
-				systemPrompt: `${testerPrompt({ opening: explorerOpening(spec, c), rstDir, roleRules: ["Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings."] })}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
+				systemPrompt: `${testerPrompt({ opening: explorerOpening(exploreSpec, c), rstDir, roleRules: ["Share leads with your teammates by message when you see something in their area, and read theirs: a pattern in one area often repeats in another. Do not duplicate their findings."] })}\nTeammates: ${peers.join(", ")}.\n${PROTOCOL}`,
 				swarmTools: asWorkerTools([...mailTools(name, mailbox, peers), ...boardTools(name, board)]),
 				unread: () => mailbox.unread(name),
 				rst: { dir: rstDir, toolbox: join(dir, "rst", "toolbox") },
 			});
 		}),
 	);
+	// Each charter may set its own minutes (default 15, cap 45); the run runs as long as its slowest one.
+	const minutes = exploreRunMinutes(charters, Number(runMinutes));
 	const outcome = await runSwarm({
 		agents,
 		mailbox,
 		board,
 		trace,
 		budgetUsd: Number(budget),
-		deadlineMs: Number(minutes) * 60_000,
+		deadlineMs: minutes.minutes * 60_000,
 		maxNudges: 4,
 		briefs: Object.fromEntries(names.map((n) => [n, "Claim your explore task and start your charter."])),
 	});

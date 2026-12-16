@@ -13,6 +13,7 @@ import {
 	makeWorktree,
 	sandboxedShell,
 	sandboxedShellFor,
+	sandboxUnder,
 	TTECH_ROOT,
 	worktreeDrift,
 	type GateShell,
@@ -425,7 +426,10 @@ test(
 	() => {
 		const { d } = repo();
 		const evidence = mkdtempSync(join(tmpdir(), "replay-evidence-"));
-		const shell = sandboxedShellFor(d, { timeoutMs: 30_000, evidenceDir: evidence });
+		const shell = sandboxedShellFor(d, {
+			timeoutMs: 30_000,
+			sandbox: sandboxUnder(d, d, { evidenceDir: evidence }).spec,
+		});
 		const r = shell(d, 'mkdir -p "$EVIDENCE_DIR/shots" && echo "dir=$EVIDENCE_DIR"');
 		assert.equal(r.ok, true, r.out);
 		assert.match(r.out, new RegExp(`dir=${evidence}`));
