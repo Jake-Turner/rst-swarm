@@ -23,6 +23,13 @@ export type Replay = {
 	rule: "exact" | "browser";
 	/** How many times the command ran: more than one only for a browser command. */
 	replays: number;
+	/** The ledger call the cite is part of, when the cite is not the whole call. */
+	wholeCommand?: string;
+	/**
+	 * What was replayed: the cite itself, the ledger call it came from (a lone fragment is not
+	 * valid shell, so the call is the smallest runnable thing), or nothing when no shell can run it.
+	 */
+	replayed: "segment" | "call" | "none";
 	replayOutTail: string;
 };
 
@@ -131,6 +138,12 @@ const notFound = /command not found|No such file or directory/i;
  * Detected on the whole command, not the segment: a cite is often just its serve-dist line.
  */
 const browserRun = /(?:^|[\s'"`/;&|(])(?:serve-dist|agent-browser)(?:\s|$)/m;
+/**
+ * A shell syntax error in a replay's output ("bash: -c: line 1: syntax error near ..."). The
+ * command never ran, so this is not the tester's command failing: it is the cites being pieces
+ * of a shell construct, which replaying in isolation cannot check.
+ */
+const syntaxError = /\bsyntax error\b|unexpected end of file from/;
 /** Extra runs a browser command gets before the verdict. */
 export const browserExtraReplays = 2;
 
@@ -167,14 +180,37 @@ function segmentKept(cited: string, runOut: string, texts: string[]): string | u
 	return undefined;
 }
 
+/**
+ * A command only a shell parser can throw out (a lone `do …`, `) ;;` of a case branch). Replaying
+ * it proves nothing about the tester's run, and bash answers with a syntax error, so it is not a
+ * refusal reason either.
+ */
+function shellFragment(command: string): boolean {
+	const words = command.trim().split(/\s+/);
+	return /^(?:do|done|then|else|elif|fi|esac|case|for|while|until|if|in)$/.test(words[0]) || /^\)/.test(words[0]);
+}
+
 export function rstVerifier(opts: {
 	worktreeOf: (task: Task) => string;
 	rstDirOf: (task: Task) => string;
 	shell?: GateShell;
+	/**
+	 * Runs `command` without executing it (`bash -n`) where the replay shell runs it: kill the
+	 * cited fragment and run its whole ledger call instead. A replay shell that cannot check
+	 * syntax leaves this out, and the check is left to the replay's own output.
+	 */
+	syntaxCheck?: GateShell;
 	maxReplays?: number;
 }): Verifier {
 	const shell = opts.shell ?? sandboxedShell;
 	const maxReplays = opts.maxReplays ?? 3;
+	/**
+	 * Whether a shell can parse `command`. A replay shell that cannot check syntax on its own
+	 * (no `bash -n`) leaves the check to the replay's output, and a construct keyword is never
+	 * a command: its whole call is what has to run.
+	 */
+	const parses = (cwd: string, command: string) =>
+		shellFragment(command) ? false : (opts.syntaxCheck?.(cwd, command).ok ?? true);
 	return {
 		// The verdict depends on the report, the sheet, and the worktree, which only bash/write/edit change.
 		fingerprint(task: Task, report: Report) {
@@ -223,6 +259,8 @@ export function rstVerifier(opts: {
 				command: string;
 				whole: boolean;
 				originalError: boolean;
+				/** The trimmed ledger call this cite was cut from. */
+				call: string;
 			}> = [];
 			for (const entry of ledgerBash(join(dir, "ledger.jsonl"))) {
 				const wholeCmd = entry.command.trim();
@@ -233,6 +271,7 @@ export function rstVerifier(opts: {
 						command: seg,
 						whole: seg === wholeCmd,
 						originalError: entry.error,
+						call: wholeCmd,
 					});
 				}
 			}
@@ -262,41 +301,87 @@ export function rstVerifier(opts: {
 					detail: "a sheet that reports no problems must say what was not tested: fill its ## Not covered section",
 				};
 			const ordered = [...cited.filter(inExample), ...cited.filter((c) => !inExample(c))];
-			const skipped = ordered.slice(maxReplays).map((c) => c.command);
-			const disclosed = skipped.length ? `\nnot replayed (${skipped.length}): ${skipped.join("; ")}` : "";
-
 			const worktree = opts.worktreeOf(task);
 			const replays: Replay[] = [];
-			for (const c of ordered.slice(0, maxReplays)) {
+			// Cites whose text is a piece of shell, not a command: disclosed, never refused.
+			const fragments: string[] = [];
+			// Cites replayed as the whole ledger call they were cut from: disclosed with the cite.
+			const fellBack: string[] = [];
+			let considered = 0;
+			for (const c of ordered) {
+				if (considered === maxReplays) break;
+				// The cite as it will actually run: itself, or the whole ledger call it was cut from.
+				let target = c;
+				// A call a fragment already replayed is spent.
+				if (c.whole && replays.some((r) => r.replayed === "call" && r.command === c.command)) continue;
+				// A cite the shell cannot parse alone replays as the ledger call it was cut from: that
+				// is the smallest thing a shell can run, and its recorded status is what must reproduce.
+				if (!c.whole && !parses(worktree, c.command)) {
+					// The call may also be cited: it is one replay slot, not two.
+					if (
+						ordered.slice(0, considered).some((seen) => seen.command === c.call) ||
+						replays.some((r) => r.command === c.call)
+					) {
+						fragments.push(`${c.command} (fragment of a shell construct)`);
+						continue;
+					}
+					target = { ...c, command: c.call, whole: true };
+					fellBack.push(`${c.command} (replayed ${c.call})`);
+				}
+				considered++;
 				// Whole-command cites must reproduce the ledger's status. A cited segment must have run and
 				// may fail only if the whole ledger call failed (its flag covers the call, not the line).
 				const grade = (r: { ok: boolean; out: string }) => {
 					const ran = r.ok || !notFound.test(r.out);
-					return c.whole ? r.ok === !c.originalError : ran && (r.ok || c.originalError);
+					return target.whole ? r.ok === !target.originalError : ran && (r.ok || target.originalError);
 				};
-				const browser = browserRun.test(c.command);
+				const browser = browserRun.test(target.command);
 				const runs: Array<{ ok: boolean; out: string }> = [];
 				let matched: { ok: boolean; out: string } | undefined;
 				for (let i = 0; i < (browser ? 1 + browserExtraReplays : 1); i++) {
-					const run = shell(worktree, c.command);
+					const run = shell(worktree, target.command);
 					runs.push(run);
 					// A browser command reproduces on the same exit status, or with the text the tester
 					// quoted beside the cite still in its output.
-					if (grade(run) || (browser && segmentKept(c.command, run.out, texts))) matched = run;
+					if (grade(run) || (browser && segmentKept(target.command, run.out, texts))) matched = run;
 					if (matched || !browser) break;
 				}
 				const run = matched ?? runs[runs.length - 1];
+				// A shell that never parsed the command says nothing about the tester's run, and the
+				// verifier choosing the text to replay must not turn its own choice into an attempt.
+				const unparsed = !matched && syntaxError.test(run.out);
+				if (unparsed) {
+					fragments.push(
+						target === c ? `${c.command} (fragment of a shell construct)` : `${c.command} (whole call)`,
+					);
+					continue;
+				}
 				replays.push({
-					command: c.command,
-					whole: c.whole,
-					originalError: c.originalError,
+					command: target.command,
+					whole: target.whole,
+					originalError: target.originalError,
 					replayOk: matched !== undefined,
-					redToGreen: !c.whole && c.originalError && run.ok,
+					redToGreen: !target.whole && target.originalError && run.ok,
 					rule: browser ? "browser" : "exact",
 					replays: runs.length,
+					...(target === c ? {} : { wholeCommand: c.command }),
+					replayed: target === c ? "segment" : "call",
 					replayOutTail: tail(run.out),
 				});
 			}
+			// Nothing a shell can run is not a result: the cites are quoted but prove nothing yet.
+			if (!replays.length && fragments.length)
+				return {
+					ok: false,
+					retryable: true,
+					detail: `nothing could be replayed: a cited fragment is not valid shell alone and no shell can check it: ${fragments.join("; ")}: quote the smallest command that runs, or run it once bare and cite that`,
+				};
+			const skipped = ordered.slice(considered).map((c) => c.command);
+			const disclosed = [
+				fragments.length ? `\nnot replayable: ${fragments.join("; ")}` : "",
+				fellBack.length ? `\nfragment not valid shell alone; replayed its whole call: ${fellBack.join("; ")}` : "",
+				skipped.length ? `\nnot replayed (${skipped.length}): ${skipped.join("; ")}` : "",
+			].join("");
 			writeFileSync(join(dir, "replay.json"), JSON.stringify(replays, null, 2));
 			// The rule and the run count travel with the verdict, so a pass under the looser browser
 			// rule is visible rather than inferred from "statuses matched".
@@ -330,7 +415,7 @@ export function rstVerifier(opts: {
 				.join("");
 			return {
 				ok: true,
-				detail: `sheet lint clean; replayed ${replays.length} of ${cited.length} cited commands, statuses matched${turned}${how}${disclosed}`,
+				detail: `sheet lint clean; replayed ${replays.length} of ${replays.length + skipped.length + fragments.length} cited commands, statuses matched${turned}${how}${disclosed}`,
 			};
 		},
 	};
