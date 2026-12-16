@@ -56,6 +56,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 23. **Fixed by the PM (38d960f, on main locally): cs19 broke the TTech build gate.** Its raw-writes check called `scripts/hooks/raw-writes.mjs`, which TTech does not have, so the £49-pilot-only build was refused four times. It now runs TTech's real `scripts/ci/check-raw-writes.mjs`, and a test checks every script a gate check names exists in the TTech clone. Only that build ran in the window; it is re-queued. cs17b (review MCP tools) merged; cs17c (Cockpit review panel) is building. The power-up-testing plan (usage data, model per role, the RST toolsmith persona, specs cs25a/b and cs26a/b) is in `docs/plans/2026-12-16-power-up-testing.md`.
 
+24. **Decided about 12:55 by you (four answers).** (a) The orchestrator role runs on **Mistral Large 4** (not GLM 5.3), switched on without a trial as soon as cs26a (model per role) lands. (b) TTech dispatcher slots 3 → 5. (c) A-LIMS starts now as a low-priority second target: local clone only, no pushes or upstream issues without you. (d) Harness build order after cs17c: cs26b, cs26a, cs25a, cs25b, then the rest.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
