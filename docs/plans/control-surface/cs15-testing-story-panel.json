@@ -1,0 +1,6 @@
+{
+  "id": "cs15-testing-story-panel",
+  "title": "Cockpit: a Testing Story panel that renders the same testing_story model as the MCP tool",
+  "spec": "Builds on cs14 (src/core/testing-story.ts). The Cockpit (src/swarms/ui.ts and its view model src/core/cockpit-viewmodel.ts) has the map, Notice Board, decision log and next-moves panel, but no view answers RST's three stories. Add a Testing Story panel fed by the same core function through the view model (one model, two renderings, so the agentic and visual stories cannot disagree). Per area: a status line with risk counts by evidence grade (proven / code-read / weak-oracle / stale), a 'not looked at' line, a testing-quality line (depth, obstacles), and the top next move. Visual hierarchy: weakest evidence on the most valuable area first; grade shown by text label and shape, never colour alone. Keep it read-only. Follow the existing panel patterns and API route style in ui.ts.",
+  "acceptance": "view-model tests prove the panel rows equal the cs14 core output for the same input; a UI layout test (test/swarms/ui-layout.test.ts style) shows the panel renders at 1024 and 1440 wide with no overlap; npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
