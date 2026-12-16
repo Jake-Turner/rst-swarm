@@ -7,7 +7,7 @@
  * @see docs/design.md §3.0a — adapters keep every node import; the port is in src/core.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { IntegrationPort, PickResult } from "../../core/integration-port.ts";
 import { worktreePathFor } from "../../core/integration-port.ts";
@@ -120,6 +120,8 @@ export function gitIntegrationPort(checks: CheckRunner): IntegrationPort {
 			}
 			return names.map((name) => {
 				const logPath = join(logDir, `${branchSlug(name)}.log`);
+				// A rerun reuses the log dir: drop the last run's log so it is never reported as this one's.
+				rmSync(logPath, { force: true });
 				const started = Date.now();
 				let exitCode = 0;
 				let log = "";
