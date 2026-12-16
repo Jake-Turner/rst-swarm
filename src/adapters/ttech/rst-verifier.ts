@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
-import { lintSheet } from "../../../vendor/rst/sheet.ts";
+import { sheetProblemDetail } from "../../core/lint-detail.ts";
+import { lintSheet, RULES } from "../../../vendor/rst/sheet.ts";
 import { sandboxedShell, type GateShell } from "./gate.ts";
 
 export type Replay = {
@@ -206,7 +207,8 @@ export function rstVerifier(opts: {
 				return {
 					ok: false,
 					retryable: true,
-					detail: `sheet.md does not lint clean:\n${lint.problems.map((p) => `- ${p.rule}${p.line ? ` (line ${p.line})` : ""}: ${p.text}`).join("\n")}`,
+					// Name the matched word and the rule's reason: a rewritten guess costs an attempt each time.
+					detail: `sheet.md does not lint clean:\n${sheetProblemDetail(lint.problems, RULES, sheet)}`,
 				};
 			const problems = hasProblemWithOracle(sheet);
 			if (!problems && !noProblems.test(sheet))
