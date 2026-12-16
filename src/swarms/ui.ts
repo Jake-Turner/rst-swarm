@@ -19,6 +19,9 @@
  *  GET  /api/next-moves            the ranked, explained moves (core/next-moves.ts) over the ledger and coverage
  *  POST /api/next-moves/veto       append {ts, id, by, reason} to runs/next-moves-vetoes.jsonl (P8: the founder says no)
  *  POST /api/next-moves/approve    queue {id, by} into the engine inbox through core/queue-work.ts, within the caps
+ *  GET  /api/review                pending reviews as lanes (core/review-lanes.ts), for the Review tab
+ *  POST /api/review/decide         accept/reject item ids, through core/review-decisions.ts; `by` required
+ *  POST /api/review/integrate      land the accepted, unlanded builds through the integration port; `by` required
  *
  * The map and queue logic are pure core; this file only reads runs/, vault/, queue-state.json and appends rows.
  */
@@ -74,6 +77,16 @@ import { appendDecisionUndo, readDecisionHistory } from "../adapters/vault/decis
 import { retractFinding, visibleFindings } from "../core/findings.ts";
 import type { ProcessHealthReport } from "../core/process-health.ts";
 import { type CachedReader, staleWhileRevalidate } from "../core/stale-while-revalidate.ts";
+import type { ReviewPanel } from "../core/review-panel.ts";
+import {
+	decideRoute,
+	integrateRoute,
+	REVIEW_TAB_CSS,
+	REVIEW_TAB_HTML,
+	REVIEW_TAB_JS,
+	reviewPayload,
+} from "./ui-review.ts";
+import type { AcceptedIntegrationPort } from "../core/integration-port.ts";
 import {
 	buildTerritoryGraph,
 	canonicalSubsystemId,
@@ -353,6 +366,13 @@ function decisionLedger(runsDir: string) {
  */
 export function readReviewQueue(runsDir: string): ReviewItem[] {
 	return buildReviewQueue(listRuns(runsDir), decisionLedger(runsDir).read());
+}
+
+/** `GET /api/review`: one project's pending lanes from core/review-lanes.ts. No project, no lanes. */
+export function readReview(runsDir: string, url: URL): ReviewPanel | { error: string } {
+	const project = (url.searchParams.get("project") ?? "").trim().toLowerCase();
+	if (project === "") return { error: "project required" };
+	return reviewPayload(readReviewQueue(runsDir), project, new Date());
 }
 
 export function readState(runsDir: string): State {
@@ -804,8 +824,22 @@ function handleDecisionNote(
 	return sendJson(res, 200, { ok: true, note });
 }
 
-async function handlePost(runsDir: string, pathname: string, req: IncomingMessage, res: ServerResponse) {
+async function handlePost(
+	runsDir: string,
+	pathname: string,
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: UiOptions = {},
+) {
 	const row = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+	if (pathname === "/api/review/decide" || pathname === "/api/review/integrate") {
+		const items = readReviewQueue(runsDir);
+		const answer =
+			pathname === "/api/review/decide"
+				? decideRoute(runsDir, items, row, new Date().toISOString())
+				: integrateRoute(runsDir, items, row, options);
+		return sendJson(res, answer.status, answer.body);
+	}
 	if (pathname === "/api/decision/knot" || pathname === "/api/decision/refute")
 		return handleDecisionNote(resolveVaultDir(runsDir), pathname, row, res);
 	if (pathname === "/api/decision/undo") {
@@ -1013,6 +1047,10 @@ export interface UiOptions {
 	readHealth?: () => Promise<ProcessHealthReport>;
 	/** Injected live-work reader; defaults to the engine's queue state plus runs/ traces. */
 	readLive?: () => LiveWork;
+	/** The port the Review tab's integrate button drives; absent, it refuses and lands nothing. */
+	integration?: AcceptedIntegrationPort;
+	/** The checkout a project's commits land in; absent or empty, integrate refuses. */
+	projectRepo?: (project: string) => string | undefined;
 }
 
 /** The page HTML with the core helpers' source pasted in after its opening script tag, so the browser runs the real dedupe. */
@@ -1057,6 +1095,7 @@ export async function handle(
 	}
 	if (req.method === "GET" && url.pathname === "/api/next-moves")
 		return sendJson(res, 200, await readNextMoves(runsDir, options.readRunway));
+	if (req.method === "GET" && url.pathname === "/api/review") return sendJson(res, 200, readReview(runsDir, url));
 	if (req.method === "GET" && url.pathname === "/api/live") {
 		const live = options.readLive
 			? options.readLive()
@@ -1076,10 +1115,12 @@ export async function handle(
 			"/api/health/ack",
 			"/api/next-moves/veto",
 			"/api/next-moves/approve",
+			"/api/review/decide",
+			"/api/review/integrate",
 		].includes(url.pathname)
 	) {
 		try {
-			return await handlePost(runsDir, url.pathname, req, res);
+			return await handlePost(runsDir, url.pathname, req, res, options);
 		} catch (e) {
 			return sendJson(res, 400, { error: (e as Error).message });
 		}
@@ -1242,6 +1283,7 @@ details[open] summary{margin-bottom:6px}
 #lightbox .box{background:#fff;border-radius:10px;padding:12px;max-width:min(900px,94vw);max-height:94vh;overflow:auto}
 #lightbox img{max-width:100%;max-height:60vh;display:block;margin:0 auto 8px}
 #lightbox textarea{width:100%;min-height:54px;font:inherit}
+${REVIEW_TAB_CSS}
 </style></head><body>
 <div id="app">
 <header>
@@ -1251,6 +1293,7 @@ details[open] summary{margin-bottom:6px}
 <button id="tab-vault" data-act="tab" data-tab="vault">Vault Memory</button>
 <button id="tab-pace" data-act="tab" data-tab="pace">Pace &amp; Wave</button>
 <button id="tab-next-moves" data-act="tab" data-tab="next-moves">Next moves</button>
+<button id="tab-review-lanes" data-act="tab" data-tab="review-lanes">Review</button>
 </nav>
 <span class="grow"></span>
 <span id="msg"></span>
@@ -1278,6 +1321,7 @@ details[open] summary{margin-bottom:6px}
 <section id="vault" class="tab" hidden><div class="page" id="vaultbody"></div></section>
 <section id="pace" class="tab" hidden><div class="page" id="pacebody"></div></section>
 <section id="next-moves" class="tab" hidden><div class="page" id="movesbody"></div></section>
+${REVIEW_TAB_HTML}
 </main>
 </div>
 <div id="backdrop" hidden data-act="close-drawer"></div>
@@ -1287,6 +1331,7 @@ details[open] summary{margin-bottom:6px}
 <div id="lightbox" hidden></div>
 <script>
 var state={queue:[],runs:[],decisions:[],trace:{events:[]}};
+${REVIEW_TAB_JS}
 var territory={projects:[],scouts:[]};
 var cockpit={projects:["ttech","harness","house","jobfind"],roundEarth:{},memory:{deferrals:[],calibrations:[],seams:[]},pace:null};
 var FACTORS=["Str","Fun","Dat","Int","Pla","Ope","Tim"];
@@ -1308,9 +1353,9 @@ function refresh(){return getJson("/api/state").then(function(s){state=s;renderB
 function fetchMap(){return getJson("/api/territory-map").then(function(g){territory=g;renderRunway();renderPulse()}).catch(function(e){msg("map offline: "+e.message)})}
 function fetchCockpit(){return getJson("/api/cockpit").then(function(c){cockpit=c;renderAll()}).catch(function(e){msg("cockpit offline: "+e.message)})}
 function renderAll(){renderTabs();renderProjects();renderMap();renderBoard();renderRunway();
-if(tab==="vault")renderVault();if(tab==="pace")renderPace()}
+if(tab==="vault")renderVault();if(tab==="pace")renderPace();if(tab==="review-lanes")renderReview()}
 function renderTabs(){
-["review","vault","pace","next-moves"].forEach(function(t){
+["review","vault","pace","next-moves","review-lanes"].forEach(function(t){
 document.getElementById("tab-"+t).className=tab===t?"on":"";
 document.getElementById(t).hidden=tab!==t})}
 var liveWork=null;
@@ -1509,7 +1554,7 @@ function cardOf(b){return lastCards[Number(b.getAttribute("data-card"))]}
 /** One note, one act. Every write is append-only; nothing needs a multi-field form. */
 function act(b){
 var kind=b.getAttribute("data-act"),c;
-if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();if(tab==="next-moves"){renderNextMoves();fetchNextMoves()}return}
+if(kind==="tab"){tab=b.getAttribute("data-tab");renderTabs();if(tab==="vault")renderVault();if(tab==="pace")renderPace();if(tab==="next-moves"){renderNextMoves();fetchNextMoves()}if(tab==="review-lanes"){renderReview();fetchReview()}return}
 if(kind==="refresh"){refresh();fetchMap();fetchCockpit();fetchHealth();fetchLive();return}
 if(kind==="live"){var lp=document.getElementById("live-pop");lp.hidden=!lp.hidden;return}
 if(kind==="health"){var hp=document.getElementById("health-pop");hp.hidden=!hp.hidden;return}
@@ -1519,6 +1564,9 @@ post("/api/next-moves/approve",{id:aid,by:"cockpit reviewer"})
 if(kind==="move-veto"){var why=prompt("Why veto this move? It stays on the record; the ranking sorts it last.","");if(why===null)return;
 post("/api/next-moves/veto",{id:b.getAttribute("data-id"),by:"cockpit reviewer",reason:why})
 .then(function(){msg("vetoed "+b.getAttribute("data-id"));return fetchNextMoves()}).catch(function(e){msg("veto failed: "+e.message)});return}
+if(kind==="rv-accept"||kind==="rv-reject"){rvDecide([b.getAttribute("data-id")],kind==="rv-accept"?"accept":"reject");return}
+if(kind==="rv-accept-lane"){var laneIds=(b.getAttribute("data-ids")||"").split(",").filter(function(x){return x!==""});rvDecide(laneIds,"accept");return}
+if(kind==="rv-integrate"){rvIntegrate();return}
 if(kind==="health-ack"){post("/api/health/ack",{id:b.getAttribute("data-id"),by:"cockpit reviewer"}).then(fetchHealth).catch(function(e){msg("ack failed: "+e.message)});return}
 if(kind==="project"){project=b.getAttribute("data-project");areaFilter=null;filter="all";popKey=null;drawerKey=null;renderProjects();renderMap();renderBoard();return}
 if(kind==="filter"){filter=b.getAttribute("data-filter");renderBoard();return}
