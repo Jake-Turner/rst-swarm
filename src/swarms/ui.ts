@@ -17,6 +17,7 @@
  *  POST /api/decision/knot         append a knotted deferral to vault/<project>/decisions.jsonl
  *  POST /api/decision/refute       append an oracle calibration to vault/<project>/calibrations.jsonl
  *  GET  /api/next-moves            the ranked, explained moves (core/next-moves.ts) over the ledger and coverage
+ *  GET  /api/testing-story         the Testing Story panel (core/testing-story-panel.ts) over the same core report as testing_story
  *  POST /api/next-moves/veto       append {ts, id, by, reason} to runs/next-moves-vetoes.jsonl (P8: the founder says no)
  *  POST /api/next-moves/approve    queue {id, by} into the engine inbox through core/queue-work.ts, within the caps
  *  POST /api/queue/hold            hold {project, kind?, by, why} through core/queue-hold.ts, so the engine runs none of them
@@ -52,6 +53,8 @@ import {
 import { formatPaceBrief, type PacePlan, planPace, selectActiveBucket } from "../core/budget-pace.ts";
 import { areaCoverage } from "../core/coverage.ts";
 import { type NextMove, rankNextMoves } from "../core/next-moves.ts";
+import { type TestingStoryPanel, testingStoryPanel } from "../core/testing-story-panel.ts";
+import { renderTestingStory, testingStory } from "../core/testing-story.ts";
 import { planQueueWork, queueWorkLine, refusalLine } from "../core/queue-work.ts";
 import { heldSummary, type HoldableRow } from "../core/queue-hold.ts";
 import { spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../core/portfolio.ts";
@@ -1054,6 +1057,38 @@ export async function readNextMoves(
 }
 
 /**
+ * The Testing Story panel for one project: the same core call testing_story makes (core/testing-story.ts
+ * over the Vault's notes, the area coverage and the ranked moves), projected into rows by
+ * core/testing-story-panel.ts. One model, two renderings, so the panel and the MCP tool cannot
+ * disagree. Read-only; a project with no Vault note has no story, and the panel says so.
+ */
+export async function readTestingStory(
+	runsDir: string,
+	project: string,
+	readRunway?: RunwayReader,
+	nowMs = Date.now(),
+	area?: string,
+): Promise<{ panel?: TestingStoryPanel; line: string }> {
+	const wanted = project.trim().toLowerCase();
+	const vaultDir = resolveVaultDir(runsDir);
+	const notes = readVault(runsDir, vaultDir).notes.filter((note) => note.project.toLowerCase() === wanted);
+	if (notes.length === 0) return { line: "no testing story: the Vault has no note for " + wanted };
+	const graph = await readTerritoryMap(runsDir, readRunway, vaultDir, nowMs);
+	const ledger = readWorkLedger({ runsDir });
+	const coverage = areaCoverage({ graph, notes: notes as unknown as NodeInput[], ledger });
+	const moves = await readNextMoves(runsDir, readRunway, nowMs);
+	const report = testingStory({
+		notes,
+		coverage,
+		moves: moves.moves,
+		project: wanted,
+		...(area === undefined || area.trim() === "" ? {} : { area }),
+	});
+	const text = renderTestingStory(report, area);
+	return { panel: testingStoryPanel(report, text), line: text.split("\n")[0] ?? "" };
+}
+
+/**
  * The Approve button's one write: queue the move into the engine's inbox within the caps, through the
  * same core path the MCP tool takes. Read-only when the caps refuse it.
  */
@@ -1135,6 +1170,12 @@ export async function handle(
 		// The holds the queue carries, so the panel says how many and why before a hold is asked for.
 		const held = heldSummary(defaultEngineInbox().read() as HoldableRow[]);
 		return sendJson(res, 200, { ...(await readNextMoves(runsDir, options.readRunway)), held });
+	}
+	if (req.method === "GET" && url.pathname === "/api/testing-story") {
+		const project = url.searchParams.get("project") ?? "";
+		const area = url.searchParams.get("area") ?? undefined;
+		if (project.trim() === "") return sendJson(res, 400, { error: "project is required" });
+		return sendJson(res, 200, await readTestingStory(runsDir, project, options.readRunway, Date.now(), area));
 	}
 	if (req.method === "GET" && url.pathname === "/api/review") return sendJson(res, 200, readReview(runsDir, url));
 	if (req.method === "GET" && url.pathname === "/api/live") {
@@ -1285,6 +1326,20 @@ h3{font-size:13px;margin:0}
 .nm .nmhead h3{flex:1;min-width:0;margin:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nm .nmscore{font:12px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
 .nm .nmwhy{grid-column:1/-1;color:var(--dim);overflow-wrap:anywhere}
+#testing-story{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff;min-width:0}
+#testing-story h3{margin:0 0 4px}
+.tshd{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:0}
+.tshd h3{flex:1;min-width:0}
+.tsrow{border-top:1px solid var(--line);padding:10px 0;min-width:0}
+.tsrow:first-of-type{border-top:0}
+.tsarea{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:0}
+.tsarea h4{margin:0;flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.tsgrades{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;min-width:0}
+.tsmt{display:flex;gap:6px;align-items:center;min-width:0}
+.tslines{color:var(--dim);overflow-wrap:anywhere}
+.tsnext{color:var(--ink);overflow-wrap:anywhere;margin-top:4px}
+.tsnext b{font-weight:700}
+@media (max-width:639px){.tsgrade{white-space:normal}}
 .wake{display:inline-block;margin-top:4px;background:var(--wall-t);border:1px solid #fde68a;border-radius:4px;padding:1px 7px;font:12px ui-monospace,monospace;overflow-wrap:anywhere}
 .strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:20px}
 @media (max-width:1023px){.strip{grid-template-columns:minmax(0,1fr)}}
@@ -1352,6 +1407,7 @@ ${REVIEW_TAB_CSS}
 <div id="projects" class="pills"></div>
 <div class="legend"><span><i style="background:#f1f5f9"></i>Fog</span><span><i style="background:var(--wall-t);border-color:var(--wall)"></i>Wall</span><span><i style="background:var(--risk);border-color:var(--risk)"></i>Risk</span><span><i style="background:var(--ok);border-color:var(--ok)"></i>Clear</span><span><i style="background:#fff;border-color:var(--spec)"></i>Scout</span></div>
 <div id="mapwrap"><svg id="map" viewBox="0 0 640 520" role="img" aria-label="Round Earth territory map"></svg><div id="pop" hidden></div></div>
+<div id="testing-story" class="ts"></div>
 <div id="runway" hidden></div>
 </div>
 <div class="pane" id="boardPane">
@@ -1377,6 +1433,7 @@ var state={queue:[],runs:[],decisions:[],trace:{events:[]}};
 ${REVIEW_TAB_JS}
 var territory={projects:[],scouts:[]};
 var cockpit={projects:["ttech","harness","house","jobfind"],roundEarth:{},memory:{deferrals:[],calibrations:[],seams:[]},pace:null};
+var testingStory=null;
 var FACTORS=["Str","Fun","Dat","Int","Pla","Ope","Tim"];
 var FACTOR_NAMES={Str:"Structure",Fun:"Function",Dat:"Data",Int:"Interfaces",Pla:"Platform",Ope:"Operations",Tim:"Time"};
 var KINDS={blocker:"SHIP-BLOCKER",wall:"TESTABILITY WALL",spec:"SPEC QUESTION",runway:"RUNWAY"};
@@ -1395,7 +1452,9 @@ return fetch(path,{method:"POST",headers:{"content-type":"application/json"},bod
 function refresh(){return getJson("/api/state").then(function(s){state=s;renderBoard()}).catch(function(e){msg("offline: "+e.message)})}
 function fetchMap(){return getJson("/api/territory-map").then(function(g){territory=g;renderRunway();renderPulse()}).catch(function(e){msg("map offline: "+e.message)})}
 function fetchCockpit(){return getJson("/api/cockpit").then(function(c){cockpit=c;renderAll()}).catch(function(e){msg("cockpit offline: "+e.message)})}
-function renderAll(){renderTabs();renderProjects();renderMap();renderBoard();renderRunway();
+/** The Testing Story panel: the same core report testing_story returns, fetched per project. */
+function fetchTestingStory(){return getJson("/api/testing-story?project="+encodeURIComponent(project)).then(function(s){testingStory=s;renderTestingStory()}).catch(function(e){msg("testing story offline: "+e.message)})}
+function renderAll(){renderTabs();renderProjects();renderMap();renderBoard();renderRunway();renderTestingStory();
 if(tab==="vault")renderVault();if(tab==="pace")renderPace();if(tab==="review-lanes")renderReview()}
 function renderTabs(){
 ["review","vault","pace","next-moves","review-lanes"].forEach(function(t){
@@ -1462,6 +1521,27 @@ el.innerHTML='<span class="t">Shipping Runway</span>'+runway.map(function(t){
 return '<span class="tk">'+esc(t.id)+' · <span class="chip">'+esc(t.state)+'</span> · '+esc(t.branch)+(shippable(t)?'<button data-act="ship" data-id="'+esc(t.id)+'">Ship '+esc(t.sha||"?")+' &rarr;</button>':'<span class="muted">in flight</span>')+'</span>'}).join("")}
 /** Only a verified ticket ships; a queued or merging one is still in flight and shows its state alone. */
 function shippable(t){return t.shippable!==false&&t.state==="verified"}
+/** A grade's shape, in line with its word: the tag carries both, so colour alone never says the grade. */
+function gradeShape(shape){return shape==="square"?"\u25a0":shape==="circle"?"\u25cf":shape==="triangle"?"\u25b2":shape==="cross"?"\u2715":"\u25c6"}
+/** The Testing Story panel: per area its status by grade, what nobody looked at, the testing's quality, the next move. */
+function renderTestingStory(){
+var el=document.getElementById("testing-story");if(!el)return;
+var view=testingStory;
+if(!view){el.innerHTML='<div class="empty">Loading the testing story.</div>';return}
+if(!view.panel){el.innerHTML='<div class="sect"><div class="tshd"><h3>Testing Story</h3></div><div class="empty">'+esc(view.line||"no testing story for this project")+'</div></div>';return}
+var panel=view.panel,rows=panel.rows||[];
+var h='<div class="sect"><div class="tshd"><h3>Testing Story<small> '+panel.areaCount+'</small></h3><span class="muted">Weakest evidence on the most valuable area first.</span></div>';
+h+=rows.map(function(r){
+var tags=(r.gradeTags||[]).map(function(g){
+return '<span class="chip tsgrade" data-evidence="'+esc(g.evidence)+'"><span class="tsmt" aria-hidden="true">'+gradeShape(g.shape)+'</span>'+esc(g.label)+' '+g.count+'</span>'}).join("");
+var next=r.topMove?'<div class="tsnext"><b>Next:</b> ['+esc(r.topMove.kind)+'] '+esc(r.topMove.title)+' \u00b7 score '+esc(r.topMove.score)+(r.topMove.blockedBy?' \u00b7 BLOCKED: '+esc(r.topMove.blockedBy):"")+'</div>':'<div class="tsnext muted">No ranked move for this area.</div>';
+return '<article class="tsrow" data-area="'+esc(r.areaId)+'" data-depth="'+esc(r.depth)+'"><div class="tsarea"><span class="badge plain">'+esc(r.depth)+'</span><h4>'+esc(r.title)+'</h4><span class="nmscore">'+r.openRisks+' open \u00b7 '+r.staleCount+' stale</span></div>'+
+'<div class="tsgrades">'+(tags||'<span class="chip">no open risk on record</span>')+'</div>'+
+'<div class="tslines"><span class="muted">product:</span> '+esc(r.statusLine)+'</div>'+
+'<div class="tslines">not looked at: '+esc(r.notLookedAtLine)+'</div>'+
+'<div class="tslines">'+esc(r.testingLine)+'</div>'+next+'</article>'}).join("");
+h+='</div>';
+el.innerHTML=h}
 function petalFill(s){return s==="risk"?"#dc2626":s==="clear"?"#059669":s==="wall"?"#fffbeb":"#f1f5f9"}
 function petalStroke(s){return s==="risk"?"#991b1b":s==="clear"?"#047857":s==="wall"?"#d97706":"#cbd5e1"}
 function nodePositions(nodes){
@@ -1730,7 +1810,7 @@ if(!lb.hidden){lb.hidden=true;return}
 var lpe=document.getElementById("live-pop");if(lpe&&lpe.hidden===false)lpe.hidden=true;
 var hp=document.getElementById("health-pop");if(!hp.hidden){hp.hidden=true;return}
 if(drawerKey){drawerKey=null;renderDrawer()}});
-var LAYOUT_CONTAINERS="#app,header,header nav,main,.split,.pane,#mapwrap,#runway,#projects,.legend,.filters,#front,.card,.l1,.l2,.l3,.page,.pills,.strip,.panel,.sect,.mix,.wavehd,.top,.foot,.acts,.thumbs";
+var LAYOUT_CONTAINERS="#app,header,header nav,main,.split,.pane,#mapwrap,#testing-story,.tshd,.tsrow,.tsarea,.tsgrades,#runway,#projects,.legend,.filters,#front,.card,.l1,.l2,.l3,.page,.pills,.strip,.panel,.sect,.mix,.wavehd,.top,.foot,.acts,.thumbs";
 function layoutName(el){if(el.id)return "#"+el.id;var p=el.parentElement,c=(el.getAttribute("class")||"").trim().split(/\\s+/)[0];
 return (p?layoutName(p)+" > ":"")+el.tagName.toLowerCase()+(c?"."+c:"")+":nth-child("+((p?Array.prototype.indexOf.call(p.children,el):0)+1)+")"}
 function inFlow(el){var s=getComputedStyle(el);if(s.display==="none"||s.display==="contents"||s.visibility==="hidden"||s.position==="absolute"||s.position==="fixed")return false;
@@ -1756,12 +1836,13 @@ window.addEventListener("resize",scheduleLayout)}
 refresh();
 fetchMap();
 fetchCockpit();
+fetchTestingStory();
 fetchHealth();
 fetchLive();
 fetchNextMoves();
 setInterval(fetchHealth,60000);
 setInterval(function(){var a=document.activeElement;
-if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit();fetchLive();fetchNextMoves()},5000);
+if(drawerKey||(a&&/input|textarea/i.test(a.tagName)))return;refresh();fetchMap();fetchCockpit();fetchLive();fetchNextMoves();fetchTestingStory()},5000);
 </script></body></html>`;
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

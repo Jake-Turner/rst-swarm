@@ -25,9 +25,100 @@ const UI = fileURLToPath(new URL("../../src/swarms/ui.ts", import.meta.url));
 
 const RUN = "2026-12-13T12-00-56-explore-solo";
 
+/** A Vault note for one ttech area, so the Testing Story panel has rows to lay out. */
+function storyNote(over: Record<string, unknown>): Record<string, unknown> {
+	return {
+		project: "ttech",
+		updatedAt: "2026-12-15T19:00:00.000Z",
+		lastTestedSha: "abc1234",
+		status: "risks-open",
+		sfdpot: { Structure: ["editor"], Function: [], Data: [], Interfaces: [], Platform: [], Operations: [], Time: [] },
+		qualityCriteria: {},
+		openRisks: [],
+		sessions: [RUN],
+		story: {
+			howIsTheProduct: { summary: "", working: [], openRisks: [], changedThisRun: [] },
+			howIsTheTesting: {
+				summary: "",
+				depth: "moderate",
+				sfdpotCovered: ["Structure"],
+				sfdpotDark: [],
+				hiccupsCovered: [],
+				hiccupsBlindSpots: [],
+				obstacles: [],
+			},
+			howDoWeKnow: { summary: "", provenClaims: [], unverifiedClaims: [], evidenceRefs: [], priorSessions: [] },
+		},
+		...over,
+	};
+}
+
+/**
+ * The vault the page reads: two areas with graded risks and one with an obstacle and a long one,
+ * so the panel's rows are wide enough to spill if they are not laid out in a narrow pane.
+ */
+function storyVault(root: string): void {
+	const elements = join(root, "vault", "ttech", "product-elements");
+	mkdirSync(elements, { recursive: true });
+	const risk = (id: string, evidence: string, text: string) => ({
+		id,
+		risk: text,
+		oracle: "[Consistency]",
+		status: "open",
+		evidence,
+		lastCheckedRun: RUN,
+		lastCheckedAt: "2026-12-15T19:00:00.000Z",
+		firstSeen: RUN,
+		lastSeen: RUN,
+	});
+	writeFileSync(
+		join(elements, "portal.json"),
+		JSON.stringify(
+			storyNote({
+				id: "portal",
+				title: "Portal & Editor",
+				openRisks: [
+					risk("p", "proven", "publish loses the hero photo on a reload after an edit"),
+					risk("w", "weak-oracle", "the publish countdown reads stale to a returning editor"),
+				],
+			}),
+		),
+	);
+	writeFileSync(
+		join(elements, "billing.json"),
+		JSON.stringify(
+			storyNote({
+				id: "billing",
+				title: "Outreach & Billing",
+				openRisks: [risk("b", "code-read", "invoice rounding drifts by a cent on every quarterly run")],
+				story: {
+					howIsTheProduct: { summary: "", working: [], openRisks: [], changedThisRun: [] },
+					howIsTheTesting: {
+						summary: "",
+						depth: "shallow",
+						sfdpotCovered: [],
+						sfdpotDark: [],
+						hiccupsCovered: [],
+						hiccupsBlindSpots: [],
+						obstacles: ["no fixture for a paid invoice, so the reminder email cannot be observed"],
+					},
+					howDoWeKnow: {
+						summary: "",
+						provenClaims: [],
+						unverifiedClaims: [],
+						evidenceRefs: [],
+						priorSessions: [],
+					},
+				},
+			}),
+		),
+	);
+}
+
 /** A runs dir whose one explore run reports enough findings that the board is taller than a phone. */
 async function fixture(): Promise<string> {
 	const root = mkdtempSync(join(tmpdir(), "ui-layout-"));
+	storyVault(root);
 	const runDir = join(root, RUN);
 	mkdirSync(runDir, { recursive: true });
 	writeFileSync(
@@ -66,7 +157,9 @@ const VIEWPORTS = [
 	{ width: 390, height: 844 },
 	{ width: 768, height: 1024 },
 	{ width: 863, height: 1100 },
+	{ width: 1024, height: 800 },
 	{ width: 1280, height: 800 },
+	{ width: 1440, height: 900 },
 ];
 
 /**
@@ -78,6 +171,22 @@ var tries=0;(function wait(){
 if(document.querySelectorAll("#front .card").length===0&&tries++<100){setTimeout(wait,50);return}
 setTimeout(function(){try{done(JSON.stringify(layoutViolations()))}
 catch(e){done(JSON.stringify(["guard error at "+location.href+": "+e]))}},50)})()})`;
+
+/** Waits for the Testing Story panel's rows, then asks the page's own guard. */
+const VIOLATIONS_WITH_PANEL = `new Promise(function(done){
+var tries=0;(function wait(){
+var rows=document.querySelectorAll("#testing-story .tsrow").length;
+var cards=document.querySelectorAll("#front .card").length;
+if((rows===0||cards===0)&&tries++<100){setTimeout(wait,50);return}
+setTimeout(function(){try{done(JSON.stringify(layoutViolations()))}
+catch(e){done(JSON.stringify(["guard error at "+location.href+": "+e]))}},50)})()})`;
+
+/** Waits for the panel's own fetch to paint its rows, up to five seconds; the count after that. */
+const PANEL_ROWS = `new Promise(function(done){
+var tries=0;(function wait(){
+var rows=document.querySelectorAll("#testing-story .tsrow").length;
+if(rows===0&&tries++<100){setTimeout(wait,50);return}
+done(String(rows))})()})`;
 
 /** A page call that cannot hang the run: CDP evaluate has no deadline of its own. */
 function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
@@ -170,6 +279,28 @@ test(
 					for (const v of found) failures.push(`${viewport.width}x${viewport.height} ${tab}: ${v}`);
 				}
 				await ask(driver, showTab("review"));
+			}
+			assert.deepEqual(failures, []);
+		});
+	},
+);
+
+test(
+	"ui layout: the Testing Story panel renders with no overlap at 1024 and 1440 wide",
+	{ skip, timeout: 120_000 },
+	async () => {
+		await withPage(async (driver) => {
+			const failures: string[] = [];
+			for (const viewport of [
+				{ width: 1024, height: 800 },
+				{ width: 1440, height: 900 },
+			]) {
+				await driver.viewport(viewport);
+				await ask(driver, showTab("review"));
+				const rows = Number(await ask(driver, PANEL_ROWS));
+				assert.ok(rows >= 2, `the panel shows the fixture's areas at ${viewport.width} (${rows} rows)`);
+				const found = JSON.parse(await ask(driver, VIOLATIONS_WITH_PANEL)) as string[];
+				for (const v of found) failures.push(`${viewport.width}x${viewport.height} testing story: ${v}`);
 			}
 			assert.deepEqual(failures, []);
 		});
