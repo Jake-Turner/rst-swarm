@@ -56,6 +56,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm10-retention-honours-tenant-policy | 72d6c115 | 4 | size not recorded | patient data kept per the tenant's retention policy (GDPR) |
 | pm10-triage-eligibility-column | ecc29b95 | 1 | size not recorded | export shows legal form, source, eligibility |
 | pm10-clientid-not-a-tag | 1a1b55ab | ? | size not recorded | see run |
+| pm10-rejected-confirmation-not-success | f28ec98e | 2 | size not recorded | a rejected enquiry no longer shows a success confirmation; patient-facing |
 
 ## D. Other projects (novelties: lowest priority)
 
