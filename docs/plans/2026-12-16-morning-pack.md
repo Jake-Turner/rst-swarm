@@ -54,6 +54,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 22. **Fixed by the PM (be09679, on main locally): a fifth replay refusal.** The site journey (sixth run) was refused because the replay shell had no `$EVIDENCE_DIR`, so the tester's `mkdir -p $EVIDENCE_DIR && serve-dist …` failed on replay. Replays now get a scratch evidence dir of their own. Every site-journey failure so far has been the harness's, not the tester's; the Vault note proposes building the replay sandbox from the tester's sandbox spec so they cannot drift. The practice-return-visit explore was refused fairly (no finding quoted a command) and then ran out of its 15 minutes. Both re-queued.
 
+23. **Fixed by the PM (38d960f, on main locally): cs19 broke the TTech build gate.** Its raw-writes check called `scripts/hooks/raw-writes.mjs`, which TTech does not have, so the £49-pilot-only build was refused four times. It now runs TTech's real `scripts/ci/check-raw-writes.mjs`, and a test checks every script a gate check names exists in the TTech clone. Only that build ran in the window; it is re-queued. cs17b (review MCP tools) merged; cs17c (Cockpit review panel) is building. The power-up-testing plan (usage data, model per role, the RST toolsmith persona, specs cs25a/b and cs26a/b) is in `docs/plans/2026-12-16-power-up-testing.md`.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
