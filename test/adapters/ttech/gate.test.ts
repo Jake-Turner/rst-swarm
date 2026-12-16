@@ -469,7 +469,10 @@ test(
 		for (const c of cmds.filter((x) => absent.has(x.id))) {
 			let out = "";
 			try {
-				out = execFileSync("sh", ["-c", c.command], { cwd: join(TTECH_ROOT, "clone"), encoding: "utf8" });
+				// The gate's sandbox starts from an empty environment; an outer `npm run -s` would leak
+				// npm_config_loglevel=silent here and hide the very message this checks.
+				const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_/i.test(k)));
+				out = execFileSync("sh", ["-c", c.command], { cwd: join(TTECH_ROOT, "clone"), encoding: "utf8", env });
 			} catch (e) {
 				out = String((e as { stdout?: string }).stdout ?? "");
 			}
