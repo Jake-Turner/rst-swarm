@@ -4,7 +4,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 
 **Basis of the recommendation:** title, scope, size and attempts only; I have not read the diffs. The "look" rows are where reading the diff matters. You judge (P8).
 
-**Verdict 2026-12-16 10:05 (founder): land A and B now onto one integration branch; C waits for a look.** Landing goes through cs21 (`land.ts --many`) from the Cockpit review lane (cs17), not a one-off script.
+**Verdict 2026-12-16 10:05 (founder): land A and B now onto one integration branch; C waits for a look.** **Landed about 12:05 on `integration/2026-12-16-ab`** (morning pack decision 17): 14 landed plus one fix-up, route integrity reverted for a rebuild, four lane-B rows conflicted (rebuild from main after the merge). The branch awaits your review and merge. Landing goes through cs21 (`land.ts --many`) from the Cockpit review lane (cs17), not a one-off script.
 
 ## A. Accept: testability and gates (low product risk, speeds every later run)
 
