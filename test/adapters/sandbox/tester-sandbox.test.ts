@@ -1,6 +1,7 @@
 // The replay shell derives from the tester's sandbox spec (cs26b): two specs that drifted apart refused
 // five explores on 2026-12-16, the last because the replay lacked $EVIDENCE_DIR.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,9 +20,14 @@ function run() {
 	const dir = mkdtempSync(join(tmpdir(), "tester-sandbox-"));
 	const root = join(dir, "repo");
 	const wt = join(dir, "wt", "explore-c1");
-	// The dirs a real run has: the worktree (a git worktree of the repo) and the repo itself.
+	// The dirs a real run has: the worktree (a git worktree of the repo) and the repo itself. The
+	// contract tests run git inside the sandbox, so both are real: a plain dir is not a repository.
 	mkdirSync(root, { recursive: true });
-	mkdirSync(wt, { recursive: true });
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: "pipe" });
+	git("init", "-q");
+	git("commit", "-q", "--allow-empty", "-m", "init");
+	git("worktree", "add", "-q", "--detach", wt);
 	return {
 		dir,
 		root,
