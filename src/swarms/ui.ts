@@ -64,6 +64,7 @@ import {
 	type RunSummary,
 	runCreatedAt,
 } from "../core/review-queue.ts";
+import { configuredEngineDecisionsFile, fsDecisionLedger } from "../adapters/engine/fs-decision-ledger.ts";
 import { FsFindingStore } from "../adapters/fs/finding-store.ts";
 import { collectProcessHealthOffThread } from "../adapters/health/health-worker.ts";
 import { appendHealthAck } from "../adapters/health/process-health.ts";
@@ -340,9 +341,15 @@ function traceTail(runsDir: string, runs: UiRun[]): State["trace"] {
 	return { runId, events };
 }
 
+/** The decision ledgers at their files: the project's engine file when configured, plus runs/decisions.jsonl. */
+function decisionLedger(runsDir: string) {
+	return fsDecisionLedger(join(runsDir, "decisions.jsonl"), configuredEngineDecisionsFile(process.env));
+}
+
 export function readState(runsDir: string): State {
 	const runs = listRuns(runsDir);
-	const decisions = readJsonl<Decision>(join(runsDir, "decisions.jsonl"));
+	// Both ledgers: a verdict written to the project's engine file makes its item decided here too.
+	const decisions = decisionLedger(runsDir).read();
 	const queue = buildReviewQueue(runs, decisions).map((item) => enrichItem(runsDir, item));
 	return {
 		runs: runs.map((r) => ({
@@ -877,7 +884,7 @@ async function handlePost(runsDir: string, pathname: string, req: IncomingMessag
 		note,
 		imageNotes,
 	};
-	appendRow(join(runsDir, "decisions.jsonl"), decision);
+	decisionLedger(runsDir).append(decision);
 	return sendJson(res, 200, { ok: true, decision });
 }
 
