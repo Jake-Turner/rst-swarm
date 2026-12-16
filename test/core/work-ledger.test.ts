@@ -137,7 +137,7 @@ describe("foldWorkLedger verdicts and runs", () => {
 		assert.equal(items[0]?.kind, "fix");
 	});
 
-	it("infers the project from row.project, else the id, else ttech", () => {
+	it("infers the project from row.project, else its plan or title word, else the id, else unknown", () => {
 		const items = foldWorkLedger(
 			base({
 				inbox: [
@@ -146,6 +146,8 @@ describe("foldWorkLedger verdicts and runs", () => {
 					row({ id: "jobfind-polish" }),
 					row({ id: "house-2" }),
 					row({ id: "ttech-payments" }),
+					row({ id: "nm-ttech-dental-m7abc", planRef: "vault/ttech/INDEX.md", title: "Explore Dental" }),
+					row({ id: "seam-1", title: "Fix [Portal] for house" }),
 				],
 			}),
 		);
@@ -155,6 +157,13 @@ describe("foldWorkLedger verdicts and runs", () => {
 		assert.equal(project("jobfind-polish"), "jobfind");
 		assert.equal(project("house-2"), "house");
 		assert.equal(project("ttech-payments"), "ttech");
+		assert.equal(project("nm-ttech-dental-m7abc"), "ttech", "the planRef names the project first");
+		assert.equal(project("seam-1"), "house", "a title word beats the absence of an id word");
+	});
+
+	it("leaves a row nobody attributed to unknown, not to ttech", () => {
+		const items = foldWorkLedger(base({ inbox: [row({ id: "wave-7f3a", title: "Polish the release notes" })] }));
+		assert.equal(items[0]?.project, "unknown");
 	});
 
 	it("matches the nearest run within 15 s and ignores one 20 s away, each run once", () => {
@@ -240,6 +249,92 @@ describe("foldWorkLedger verdict precision", () => {
 		assert.equal(a?.verdictAt, iso(T0 + 120_000));
 		assert.equal(b?.state, "rejected");
 		assert.equal(b?.verdictAt, iso(T0 + 90_000));
+	});
+});
+
+describe("foldWorkLedger run cost", () => {
+	it("splits a run's cost evenly among the items it carried and marks each runShared", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" }), row({ id: "b" })],
+				queue: { a: done(T0), b: done(T0) },
+				runs: [{ runId: "run-ab", startedMs: T0, costUsd: 3, specs: ["a", "b"] }],
+			}),
+		);
+		const a = items.find((i) => i.id === "a");
+		const b = items.find((i) => i.id === "b");
+		assert.equal(a?.runId, "run-ab");
+		assert.equal(b?.runId, "run-ab");
+		assert.equal(a?.costUsd, 1.5);
+		assert.equal(b?.costUsd, 1.5);
+		assert.equal(a?.runShared, true);
+		assert.equal(b?.runShared, true);
+		assert.equal(a?.runCostUsd, 3);
+		const counted = items.reduce((sum, item) => sum + (item.costUsd ?? 0), 0);
+		assert.equal(Math.round(counted * 1000) / 1000, 3, "the split counts the run's cost exactly once");
+	});
+
+	it("credits the whole cost to the only item a run carried, unshared", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" })],
+				queue: { a: done(T0) },
+				runs: [{ runId: "run-a", startedMs: T0, costUsd: 2 }],
+			}),
+		);
+		assert.equal(items[0]?.costUsd, 2);
+		assert.equal(items[0]?.runShared, undefined);
+	});
+
+	it("attaches a run the queue names, even when the queue recorded no start", () => {
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: "a" })],
+				queue: { a: { status: "done", runId: "run-a" } },
+				runs: [{ runId: "run-a", startedMs: T0, costUsd: 1.25 }],
+			}),
+		);
+		assert.equal(items[0]?.runId, "run-a");
+		assert.equal(items[0]?.costUsd, 1.25);
+	});
+});
+
+describe("foldWorkLedger item identity", () => {
+	it("refuses a spec two ids fold to, so a verdict settles neither by spec", () => {
+		const first = `a${"/".repeat(80)}b`;
+		const second = `a${":".repeat(80)}b`;
+		assert.equal(engineSafeId(first), engineSafeId(second), "the truncation folds these two ids");
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: first }), row({ id: second }), row({ id: "other" })],
+				queue: { [first]: done(T0), [second]: done(T0), other: done(T0) },
+				decisions: [{ ts: iso(T0 + 60_000), spec: engineSafeId(first), verdict: "accepted" }],
+			}),
+		);
+		assert.equal(items.find((i) => i.id === first)?.state, "exited");
+		assert.equal(items.find((i) => i.id === second)?.state, "exited");
+		assert.equal(items.find((i) => i.id === first)?.verdictAt, undefined);
+	});
+
+	it("still settles an ambiguous item by runId, as a legacy decision does", () => {
+		const first = "x".repeat(70) + "/one";
+		const second = "x".repeat(70) + "/two";
+		assert.equal(engineSafeId(first), engineSafeId(second));
+		const items = foldWorkLedger(
+			base({
+				inbox: [row({ id: first }), row({ id: second })],
+				queue: {
+					[first]: done(T0),
+					// A legacy row names its run rather than being matched by a stamp.
+					[second]: { status: "done", startedAt: iso(T0), runId: "run-second" },
+				},
+				runs: [{ runId: "run-second", startedMs: T0 + 600_000 }],
+				decisions: [{ ts: iso(T0 + 900_000), runId: "run-second", verdict: "rejected" }],
+			}),
+		);
+		assert.equal(items.find((i) => i.id === second)?.runId, "run-second");
+		assert.equal(items.find((i) => i.id === second)?.state, "rejected");
+		assert.equal(items.find((i) => i.id === first)?.state, "exited");
 	});
 });
 

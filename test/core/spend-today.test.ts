@@ -33,11 +33,12 @@ test("spendTodayByShareKey: yesterday's runs, queued items and zero costs do not
 			{ project: "ttech", state: "accepted", costUsd: 3, finishedAt: at(-2) },
 			{ project: "ttech", state: "queued", costUsd: 3 },
 			{ project: "ttech", state: "exited", costUsd: 0, finishedAt: at(1) },
+			// Ran with no finish stamp at all: dropping it is how a run's cost goes missing.
 			{ project: "ttech", state: "exited", costUsd: 1 },
 		],
 		day,
 	);
-	assert.deepEqual(spent, {});
+	assert.deepEqual(spent, { ttech: 1 });
 });
 
 test("spendTodayByShareKey: engine spend the ledger cannot attribute still counts towards the cap", () => {
@@ -55,6 +56,34 @@ test("spendTodayByShareKey: engine spend the ledger cannot attribute still count
 		1,
 	);
 	assert.deepEqual(lower, { ttech: 2 });
+});
+
+test("spendTodayByShareKey: a run with no finish falls back to the queue's start, then the run's", () => {
+	const spent = spendTodayByShareKey(
+		portfolio,
+		[
+			// The queue started it today but never recorded a finish.
+			{ project: "ttech", state: "exited", costUsd: 1, startedAt: at(9) },
+			// Neither stamp from the queue: the run's own start is the item's startedAt.
+			{ project: "harness", state: "accepted", costUsd: 2, startedAt: at(8) },
+		],
+		day,
+	);
+	assert.deepEqual(spent, { ttech: 1, harness: 2 });
+});
+
+test("spendTodayByShareKey: an item with no stamp at all still counts, so spend errs towards blocking", () => {
+	const spent = spendTodayByShareKey(portfolio, [{ project: "ttech", state: "failed", costUsd: 0.5 }], day);
+	assert.deepEqual(spent, { ttech: 0.5 });
+});
+
+test("spendTodayByShareKey: a run the stamps place yesterday stays out", () => {
+	const spent = spendTodayByShareKey(
+		portfolio,
+		[{ project: "ttech", state: "exited", costUsd: 4, startedAt: at(-3) }],
+		day,
+	);
+	assert.deepEqual(spent, {});
 });
 
 test("utcDayStart: midnight UTC of the same day", () => {

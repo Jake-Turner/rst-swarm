@@ -63,6 +63,7 @@ function readInbox(file: string): InboxRow[] {
 		const frame = str(raw.frame);
 		const title = str(raw.title);
 		const source = str(raw.source);
+		const planRef = str(raw.planRef);
 		const estCostEur = num(raw.estCostEur);
 		const priority = num(raw.priority);
 		const value = parseItemValue(raw.value);
@@ -76,6 +77,7 @@ function readInbox(file: string): InboxRow[] {
 			...(estCostEur === undefined ? {} : { estCostEur }),
 			...(priority === undefined ? {} : { priority }),
 			...(source === undefined ? {} : { source }),
+			...(planRef === undefined ? {} : { planRef }),
 			...(value === undefined ? {} : { value }),
 			...(unlocks === undefined ? {} : { unlocks }),
 		});
@@ -102,10 +104,12 @@ function readQueue(file: string): Record<string, QueueItemState> {
 		if (status === undefined || !STATUSES.has(status)) continue;
 		const startedAt = str(entry.startedAt);
 		const finishedAt = str(entry.finishedAt);
+		const runId = str(entry.runId);
 		queue[id] = {
 			status: status as QueueItemState["status"],
 			...(startedAt === undefined ? {} : { startedAt }),
 			...(finishedAt === undefined ? {} : { finishedAt }),
+			...(runId === undefined ? {} : { runId }),
 		};
 	}
 	return queue;
@@ -122,6 +126,23 @@ function readDecisions(file: string): DecisionRow[] {
 		rows.push({ ts, verdict, ...(runId === undefined ? {} : { runId }), ...(spec === undefined ? {} : { spec }) });
 	}
 	return rows;
+}
+
+/** The work item ids a run's payload names, when it names them. */
+function readSpecs(runDir: string): readonly string[] | undefined {
+	for (const name of ["payload.json", "outcome.json"]) {
+		const file = join(runDir, name);
+		if (!existsSync(file)) continue;
+		try {
+			const raw = (JSON.parse(readText(file)) as Record<string, unknown>).specs;
+			if (!Array.isArray(raw)) continue;
+			const specs = raw.filter((spec): spec is string => typeof spec === "string" && spec !== "");
+			if (specs.length > 0) return specs;
+		} catch {
+			continue; // torn or absent: the stamp and the outcome stay the best evidence
+		}
+	}
+	return undefined;
 }
 
 /** One row per runs/<id>/ directory named like a run; cost from its outcome.json. */
@@ -146,7 +167,13 @@ export function readRunRows(runsDir: string): RunRow[] {
 				costUsd = undefined;
 			}
 		}
-		rows.push({ runId, startedMs, ...(costUsd === undefined ? {} : { costUsd }) });
+		const specs = readSpecs(join(runsDir, runId));
+		rows.push({
+			runId,
+			startedMs,
+			...(costUsd === undefined ? {} : { costUsd }),
+			...(specs === undefined ? {} : { specs }),
+		});
 	}
 	return rows;
 }

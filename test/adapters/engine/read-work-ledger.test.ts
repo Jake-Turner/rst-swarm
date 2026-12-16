@@ -92,6 +92,58 @@ describe("read-work-ledger adapter", () => {
 		});
 	});
 
+	it("reads the queue's runId and a run's specs, so one run's cost reaches every item it carried", () => {
+		withDirs(({ engineDir, runsDir }) => {
+			writeFileSync(
+				join(engineDir, "inbox.jsonl"),
+				jsonl([
+					{ id: "spec-a", project: "harness", title: "A" },
+					{ id: "spec-b", project: "harness", title: "B" },
+				]),
+			);
+			writeFileSync(
+				join(engineDir, "queue-state.json"),
+				JSON.stringify({
+					items: {
+						"spec-a": { status: "done", runId: "2026-12-15T19-00-00-build-solo-ab" },
+						"spec-b": { status: "done", runId: "2026-12-15T19-00-00-build-solo-ab" },
+					},
+				}),
+			);
+			const runId = "2026-12-15T19-00-00-build-solo-ab";
+			mkdirSync(join(runsDir, runId));
+			writeFileSync(join(runsDir, runId, "payload.json"), JSON.stringify({ specs: ["spec-a", "spec-b"] }));
+			writeFileSync(join(runsDir, runId, "outcome.json"), JSON.stringify({ costUsd: 2 }));
+
+			const rows = readRunRows(runsDir);
+			assert.deepEqual(rows[0]?.specs, ["spec-a", "spec-b"]);
+
+			const items = readWorkLedger({ runsDir, engineDir });
+			const a = items.find((i) => i.id === "spec-a");
+			const b = items.find((i) => i.id === "spec-b");
+			assert.equal(a?.runId, runId);
+			assert.equal(b?.runId, runId);
+			assert.equal(a?.runShared, true);
+			assert.equal(a?.costUsd, 1);
+			assert.equal(b?.costUsd, 1);
+		});
+	});
+
+	it("leaves a row with no project, plan or id word to unknown, not ttech", () => {
+		withDirs(({ engineDir, runsDir }) => {
+			writeFileSync(
+				join(engineDir, "inbox.jsonl"),
+				jsonl([
+					{ id: "wave-7f3a", title: "Polish the release notes" },
+					{ id: "nm-m7abc", planRef: "vault/ttech/INDEX.md", title: "Explore Portal" },
+				]),
+			);
+			const items = readWorkLedger({ runsDir, engineDir });
+			assert.equal(items.find((i) => i.id === "wave-7f3a")?.project, "unknown");
+			assert.equal(items.find((i) => i.id === "nm-m7abc")?.project, "ttech");
+		});
+	});
+
 	it("reads a run's start from its directory name and its cost from outcome.json", () => {
 		withDirs(({ runsDir }) => {
 			mkdirSync(join(runsDir, "2026-12-15T19-30-00-build-solo-xyz"));
