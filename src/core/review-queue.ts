@@ -19,6 +19,7 @@ export interface RunSpecSummary {
 	/** The commit the gate verified. */
 	sha?: string;
 	worktree?: string;
+	project?: string;
 	images?: EvidenceImage[];
 }
 
@@ -28,6 +29,8 @@ export interface RunSummary {
 	/** ISO timestamp, taken from the run directory name. */
 	createdAt: string;
 	mode?: string;
+	/** The RST frame the run was filed under, when outcome.json records one. */
+	frame?: string;
 	specs: RunSpecSummary[];
 }
 
@@ -50,6 +53,10 @@ export interface ReviewItem {
 	runId: string;
 	spec: string;
 	title: string;
+	/** The project the work belongs to, when the run's outcome.json records one. */
+	project?: string;
+	/** The RST frame the work was filed under, when the run records one (core/review-lanes.ts reads it). */
+	frame?: string;
 	createdAt: string;
 	mode?: string;
 	sha?: string;
@@ -98,6 +105,8 @@ export function buildReviewQueue(runs: RunSummary[], decisions: Decision[] = [])
 				runId: run.runId,
 				spec: spec.spec,
 				title: spec.title ?? spec.spec,
+				...(spec.project === undefined ? {} : { project: spec.project }),
+				...(run.frame === undefined ? {} : { frame: run.frame }),
 				createdAt: run.createdAt,
 				mode: run.mode,
 				sha: spec.sha,
