@@ -1,0 +1,11 @@
+{
+  "id": "cs24-harness-runtime",
+  "title": "The TTech engine runs a harness runtime the build queue advances after each verified merge; every surface reports which harness code it runs",
+  "spec": "Problem (2026-12-16): the TTech engine spawns harness runs from HARNESS_DIR, default ~/projects/harness, the founder's own main checkout. Verified, merged harness fixes reach TTech only when someone fast-forwards main there by hand; the replay fix (cs20) was merged at 10:46 but four explores were lost to the old code until a human-approved fast-forward at 11:20. The MCP server and the Cockpit also ran stale code with nothing saying so. Build: (1) src/core/runtime-pin.ts, pure: decide whether a candidate commit may become the runtime (it must be a descendant of the current runtime commit, i.e. fast-forward only, and carry a verified-merge record: check and typecheck green on that exact commit), returning {ok, why}. (2) A RuntimePort with a git adapter and a fake, contract-tested on a temp repo: a dedicated detached worktree at <harness>/.runtime (created if missing, never a branch checkout, never the founder's checkout), advance(sha) moves it with checkout --detach only when the core rule allows, current() returns its sha. (3) cs23's harness build queue calls advance after each merge whose check and typecheck passed, and records it as a trace event (P5). (4) Version reporting: the MCP server and the Cockpit read their own git sha at startup and compare it with the runtime and the branch tip; swarm_pulse and the Cockpit header show 'running <sha>, runtime <sha>, tip <sha>' and flag a stale server. (5) docs/plans/control-surface/cs24-engine-patch.md: the one-line engine change (default HARNESS_DIR to <harness>/.runtime when it exists) for a human to apply in TTech-project, plus how to fall back. Never moves or pushes main.",
+  "acceptance": [
+    "Tests: runtime-pin refuses a non-descendant and a commit without a green verified-merge record, allows a fast-forward with one",
+    "Contract test (fake and real git): advance moves only the .runtime worktree; the repo's own HEAD and checked-out branch are unchanged",
+    "swarm_pulse output includes the running, runtime and tip shas and says stale when the server's sha differs from the runtime",
+    "npm run check and npm run typecheck pass"
+  ]
+}

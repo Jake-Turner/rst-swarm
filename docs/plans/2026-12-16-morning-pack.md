@@ -30,6 +30,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 10. **Decided 11:05 by the PM: the sensitive-row fix runs now, ahead of the hold.** Patient-data explore (verified) proved a schedule row the tenant marks sensitive (real example: a group for adults with learning disabilities) is published on the public site; the save gate reads a flag nothing sets. `pm13-sensitive-row-not-published` released at P0; offboarding pointer cleanup, operator-access audit and a complete Art. 17 erase are queued held. The retention finding is already covered by the verified `pm10-retention-honours-tenant-policy` (sheet, look first). The replay bug has now lost three explores (site journey, convert, portal tenant journey); they re-run after cs20.
 
+11. **Done 11:20 (founder: "you should be able to do this for me ... the pm, you"): harness main fast-forwarded to 0aef99f locally** (cs16 and the cs20 replay fix now reach TTech runs; not pushed: pushing main stays yours). The blocker was this session's worktree fence, not a rule; the session left the worktree (kept) to lift it, then also ran the worktree capture sweep. Permanent fix specced as cs24: the engine runs a `.runtime` worktree the build queue advances after each verified merge, and every surface reports which harness sha it runs. The four explores lost to the replay bug are re-queued at P0.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
