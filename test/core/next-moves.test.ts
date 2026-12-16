@@ -14,6 +14,7 @@ const PORTFOLIO: Portfolio = {
 	weights: { ttech: 3, harness: 1.5 },
 	defaultWeight: 0.3,
 	spendShare: { ttech: 0.7, harness: 0.25, other: 0.05 },
+	riskStaleSessions: 3,
 	mission: {
 		title: "Batch 1: first paying dental practice",
 		steps: [

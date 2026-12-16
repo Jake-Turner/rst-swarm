@@ -24,9 +24,13 @@ export interface Portfolio {
 	/** project -> max share of today's cap; key "other" covers unlisted projects */
 	spendShare: Record<string, number>;
 	mission: PortfolioMission;
+	/** Later sessions an area may see without re-checking a risk before it reads as stale */
+	riskStaleSessions: number;
 }
 
 const DEFAULT_WEIGHT = 1;
+/** A risk left unchecked across three sessions is living on borrowed time. */
+export const DEFAULT_RISK_STALE_SESSIONS = 3;
 const DEFAULT_SHARE_KEY = "other";
 const DEFAULT_SHARE = 1;
 
@@ -83,7 +87,14 @@ function fallbackPortfolio(fallbackWeights?: Record<string, number>): Portfolio 
 		defaultWeight: values.length > 0 ? Math.min(...values) : DEFAULT_WEIGHT,
 		spendShare: {},
 		mission: { title: "", steps: [] },
+		riskStaleSessions: DEFAULT_RISK_STALE_SESSIONS,
 	};
+}
+
+/** N below one would call every risk stale the moment it is read; keep it at least one. */
+function parseRiskStaleSessions(raw: unknown): number {
+	if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_RISK_STALE_SESSIONS;
+	return Math.max(1, Math.floor(raw));
 }
 
 /**
@@ -97,7 +108,12 @@ export function parsePortfolio(raw: unknown, fallbackWeights?: Record<string, nu
 	if (Object.keys(weights).length === 0) {
 		// An empty weights map says nothing usable: keep the policy ranking, take the rest.
 		const fallback = fallbackPortfolio(fallbackWeights);
-		return { ...fallback, spendShare, mission: parseMission(raw.mission) };
+		return {
+			...fallback,
+			spendShare,
+			mission: parseMission(raw.mission),
+			riskStaleSessions: parseRiskStaleSessions(raw.riskStaleSessions),
+		};
 	}
 	return {
 		weights,
@@ -105,6 +121,7 @@ export function parsePortfolio(raw: unknown, fallbackWeights?: Record<string, nu
 			typeof raw.defaultWeight === "number" ? clamp(raw.defaultWeight, 0, Number.MAX_SAFE_INTEGER) : DEFAULT_WEIGHT,
 		spendShare,
 		mission: parseMission(raw.mission),
+		riskStaleSessions: parseRiskStaleSessions(raw.riskStaleSessions),
 	};
 }
 

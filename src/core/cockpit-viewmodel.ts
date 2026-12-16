@@ -18,6 +18,8 @@ export interface RoundEarthNode {
 	ring: RoundEarthRing;
 	petals: Record<SfdipotFactor, PetalState>;
 	riskCount: number;
+	/** How many of riskCount are stale; the map draws them dangling. */
+	staleRiskCount: number;
 	wallCount: number;
 	/** What blocks observation here, for the Testability Wall card. */
 	wallLabels: string[];
@@ -243,6 +245,8 @@ export interface PetalSignal {
 	factor: SfdipotFactor;
 	state: Exclude<PetalState, "fog">;
 	label?: string;
+	/** A risk no session has re-checked for a while: shown next to the risk, not hidden. */
+	stale?: boolean;
 }
 
 export interface ScoutSignal {
@@ -272,6 +276,7 @@ export function buildRoundEarthModel(input: {
 			ring: area.ring,
 			petals,
 			riskCount: 0,
+			staleRiskCount: 0,
 			wallCount: 0,
 			wallLabels: [],
 			activeScouts: [],
@@ -283,6 +288,7 @@ export function buildRoundEarthModel(input: {
 		if (!node) continue;
 		if (PETAL_RANK[signal.state] > PETAL_RANK[node.petals[signal.factor]]) node.petals[signal.factor] = signal.state;
 		if (signal.state === "risk") node.riskCount++;
+		if (signal.state === "risk" && signal.stale) node.staleRiskCount++;
 		if (signal.state === "wall") {
 			node.wallCount++;
 			if (signal.label && !node.wallLabels.includes(signal.label)) node.wallLabels.push(signal.label);

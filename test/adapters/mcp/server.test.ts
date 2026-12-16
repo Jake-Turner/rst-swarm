@@ -73,6 +73,7 @@ function graph(): TerritoryGraph {
 						id: "portal-and-editor",
 						title: "Portal & Editor",
 						depth: "deep",
+						staleRisks: 0,
 						beacons: [{ kind: "realization", label: "hero photo stale" }],
 						scouts: [{ worker: "vibe-1", activity: "explore", elapsedMs: 0 }],
 					},

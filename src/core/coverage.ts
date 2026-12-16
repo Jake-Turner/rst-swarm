@@ -107,6 +107,7 @@ export function areaCoverage(input: {
 			depth: note.story?.howIsTheTesting?.depth,
 			obstacles: note.story?.howIsTheTesting?.obstacles,
 			status: note.status,
+			risks: note.openRisks,
 		});
 		if (DEPTH_RANK[depth] > DEPTH_RANK[cell.depth]) cell.depth = depth;
 		for (const risk of note.openRisks ?? []) {
