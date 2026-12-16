@@ -52,6 +52,7 @@ import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
+import { readToolsmithCards } from "../fs/read-toolsmith-runs.ts";
 import { type Portfolio, spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../../core/portfolio.ts";
 import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
 import { buildReviewLanes, type Lane, type LaneItem } from "../../core/review-lanes.ts";
@@ -822,7 +823,16 @@ async function liveNextMoves(runsDir: string): Promise<NextMovesView> {
 	const dailyCapEur = dailyCapOf();
 	const spentTodayByKey = spendTodayByShareKey(portfolio, ledger, utcDayStart(Date.now()), readEngineTodaySpendUsd());
 	return {
-		moves: rankNextMoves({ ledger, coverage, portfolio, spentTodayByKey, dailyCapEur, vetoed: readVetoes(runsDir) }),
+		moves: rankNextMoves({
+			ledger,
+			coverage,
+			portfolio,
+			spentTodayByKey,
+			dailyCapEur,
+			vetoed: readVetoes(runsDir),
+			// The explores are run against the TTech repo, so their obstacles are TTech tool requests.
+			toolsmith: readToolsmithCards(runsDir, "ttech"),
+		}),
 		spentTodayByKey,
 		dailyCapEur,
 		portfolio,
