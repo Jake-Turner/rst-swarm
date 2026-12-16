@@ -225,10 +225,10 @@ export function parseDebriefResponse(
 	const challengedFindings: ChallengedFinding[] = asArr(obj.challengedFindings)
 		.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
 		.map((x) => {
-			const v = str(x.verdict, "proven");
+			const v = str(x.verdict, "code-read-only");
 			return {
 				finding: str(x.finding),
-				verdict: (VALID_VERDICTS.has(v) ? v : "proven") as ChallengedFinding["verdict"],
+				verdict: (VALID_VERDICTS.has(v) ? v : "code-read-only") as ChallengedFinding["verdict"],
 				challenge: str(x.challenge),
 			};
 		})

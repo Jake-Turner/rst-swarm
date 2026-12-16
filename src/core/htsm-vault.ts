@@ -68,13 +68,42 @@ export interface TestingStory {
 	};
 }
 
+export const EVIDENCE_GRADES = ["proven", "code-read", "weak-oracle", "refuted", "unknown"] as const;
+
+/** How strongly the evidence behind a risk was established (from the run's debrief verdicts). */
+export type EvidenceGrade = (typeof EVIDENCE_GRADES)[number];
+
 export interface VaultRisk {
 	id: string;
 	risk: string;
 	oracle: string;
 	status: "open" | "resolved" | "watching";
+	evidence: EvidenceGrade;
+	lastCheckedRun: string;
+	lastCheckedAt: string;
 	firstSeen: string;
 	lastSeen: string;
+}
+
+/** Target grade an LLM claimed for a risk; anything outside the enum is 'unknown'. */
+function claimedEvidence(v: unknown): EvidenceGrade {
+	return typeof v === "string" && (EVIDENCE_GRADES as readonly string[]).includes(v)
+		? (v as EvidenceGrade)
+		: "unknown";
+}
+
+/**
+ * Core clamp: a risk is only 'proven' when this run's debriefs proved at least one finding.
+ * With no debrief at all, nothing can be proven, so every grade is capped at 'code-read'.
+ */
+export function clampEvidenceGrade(claimed: EvidenceGrade, debriefs: DebriefReport[]): EvidenceGrade {
+	const provenThisRun = debriefs.some((d) => d.challengedFindings.some((f) => f?.verdict === "proven"));
+	if (claimed === "proven") return provenThisRun ? "proven" : "code-read";
+	// 'refuted' needs proof of harm too; an unproven refutation is only a read.
+	if (claimed === "refuted") return provenThisRun ? "refuted" : "code-read";
+	// An ungraded risk with no debrief behind it is at best code-read.
+	if (claimed === "unknown") return debriefs.length ? "unknown" : "code-read";
+	return claimed;
 }
 
 export interface ProductElementNote {
@@ -167,7 +196,10 @@ export function buildGardenPrompt(input: GardenPromptInput): string {
 						lastTestedSha: input.existing.lastTestedSha,
 						sfdpot: input.existing.sfdpot,
 						qualityCriteria: input.existing.qualityCriteria,
-						openRisks: input.existing.openRisks,
+						openRisks: input.existing.openRisks.map((r) => ({
+							...r,
+							evidence: r.evidence ?? "unknown",
+						})),
 						priorSessions: input.existing.sessions.slice(-6),
 					},
 					null,
@@ -192,6 +224,16 @@ export function buildGardenPrompt(input: GardenPromptInput): string {
 			).slice(0, 8000)}`
 		: "";
 
+	const verdicts = (input.debriefs ?? []).flatMap((d) =>
+		(d.challengedFindings ?? []).map((f) => ({ finding: f?.finding ?? "", verdict: f?.verdict ?? "" })),
+	);
+	const verdictBlock = [
+		"THIS RUN'S DEBRIEF VERDICTS (the only evidence that can grade a risk):",
+		verdicts.length
+			? JSON.stringify(verdicts, null, 2).slice(0, 4000)
+			: "none (no debrief for this run — nothing can be graded 'proven'; every risk is capped at 'code-read')",
+	].join("\n");
+
 	const sheetBlock = input.sheetMd ? `SESSION SHEET EXCERPT:\n${input.sheetMd.slice(0, 6000)}` : "";
 	const diffBlock = input.diffSummary ? `BUILD DIFF / VERIFICATION:\n${input.diffSummary.slice(0, 4000)}` : "";
 	const evidenceBlock = input.evidenceFiles?.length
@@ -210,6 +252,7 @@ export function buildGardenPrompt(input: GardenPromptInput): string {
 		existingBlock,
 		"",
 		debriefBlock,
+		verdictBlock,
 		sheetBlock,
 		diffBlock,
 		evidenceBlock,
@@ -236,7 +279,8 @@ export function buildGardenPrompt(input: GardenPromptInput): string {
 		'    "Compatibility": "1-sentence observed status"',
 		"  },",
 		'  "openRisks": [',
-		'    { "id": "short-slug", "risk": "plain-English risk and who it hurts", "oracle": "[Lens] oracle", "status": "open|resolved|watching" }',
+		'    { "id": "short-slug", "risk": "plain-English risk and who it hurts", "oracle": "[Lens] oracle", "status": "open|resolved|watching", "evidence": "proven|code-read|weak-oracle|refuted|unknown" }',
+		"  EVIDENCE GRADES: 'proven' only for a finding the debrief verdicts mark proven; 'code-read' for source-reading or inferred; 'weak-oracle' for an unreliable oracle; 'refuted' when the danger was disproven (that also resolves the risk); 'unknown' when you cannot tell. A risk this run did not examine keeps its prior grade.",
 		"  ],",
 		'  "story": {',
 		'    "howIsTheProduct": {',
@@ -344,6 +388,8 @@ export function parseGardenResponse(
 		telemetry?: SessionTelemetry;
 		hiccups?: OracleCoverage;
 		evidenceRefs?: string[];
+		/** This run's debriefs: the only basis on which a risk may be graded 'proven'. */
+		debriefs?: DebriefReport[];
 	},
 ): ProductElementNote {
 	const obj = extractJsonObject(raw);
@@ -374,10 +420,20 @@ export function parseGardenResponse(
 		if (text) qualityCriteria[k] = text;
 	}
 
+	const debriefs = meta.debriefs ?? [];
 	const existingRisksById = new Map<string, VaultRisk>();
 	for (const r of meta.existing?.openRisks ?? []) existingRisksById.set(r.id, r);
 
-	const mergedRisks = new Map<string, VaultRisk>(existingRisksById);
+	// Ungraded (pre-change) notes and risks the run did not mention keep what they had.
+	const mergedRisks = new Map<string, VaultRisk>();
+	for (const [id, r] of existingRisksById) {
+		mergedRisks.set(id, {
+			...r,
+			evidence: r.evidence ?? "unknown",
+			lastCheckedRun: r.lastCheckedRun ?? "",
+			lastCheckedAt: r.lastCheckedAt ?? "",
+		});
+	}
 	if (Array.isArray(obj.openRisks)) {
 		for (const item of obj.openRisks) {
 			if (!item || typeof item !== "object") continue;
@@ -387,11 +443,16 @@ export function parseGardenResponse(
 			const id = slugify(str(rec.id, risk.slice(0, 32)));
 			const prev = existingRisksById.get(id);
 			const st = str(rec.status, "open");
+			const evidence = clampEvidenceGrade(claimedEvidence(rec.evidence), debriefs);
 			mergedRisks.set(id, {
 				id,
 				risk,
 				oracle: str(rec.oracle, prev?.oracle ?? ""),
-				status: (VALID_RISK_STATUS.has(st) ? st : "open") as VaultRisk["status"],
+				status:
+					evidence === "refuted" ? "resolved" : ((VALID_RISK_STATUS.has(st) ? st : "open") as VaultRisk["status"]),
+				evidence,
+				lastCheckedRun: meta.runId,
+				lastCheckedAt: nowIso,
 				firstSeen: prev?.firstSeen ?? meta.runId,
 				lastSeen: meta.runId,
 			});
@@ -569,7 +630,7 @@ export function renderProductElementMarkdown(note: ProductElementNote): string {
 		lines.push("### Open / Watching");
 		for (const r of openOnly) {
 			lines.push(
-				`- **[${r.status}] \`${r.id}\`:** ${r.risk}${r.oracle ? ` *(${r.oracle})*` : ""} — first: \`${r.firstSeen}\`, last: \`${r.lastSeen}\``,
+				`- **[${r.status} · ${r.evidence ?? "unknown"}] \`${r.id}\`:** ${r.risk}${r.oracle ? ` *(${r.oracle})*` : ""} — first: \`${r.firstSeen}\`, last: \`${r.lastSeen}\``,
 			);
 		}
 		lines.push("");
@@ -577,7 +638,9 @@ export function renderProductElementMarkdown(note: ProductElementNote): string {
 	if (resolvedOnly.length) {
 		lines.push("### Resolved");
 		for (const r of resolvedOnly) {
-			lines.push(`- ~~**[resolved] \`${r.id}\`:** ${r.risk}~~ *(resolved at \`${r.lastSeen}\`)*`);
+			lines.push(
+				`- ~~**[resolved · ${r.evidence ?? "unknown"}] \`${r.id}\`:** ${r.risk}~~ *(resolved at \`${r.lastSeen}\`)*`,
+			);
 		}
 		lines.push("");
 	}
