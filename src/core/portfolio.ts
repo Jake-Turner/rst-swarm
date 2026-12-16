@@ -149,7 +149,15 @@ export const UNATTRIBUTED = "unattributed";
  */
 export function spendTodayByShareKey(
 	portfolio: Portfolio,
-	ledger: readonly { project: string; state: string; costUsd?: number; finishedAt?: string }[],
+	ledger: readonly {
+		project: string;
+		state: string;
+		costUsd?: number;
+		/** When the queue finished the item, if it did. */
+		finishedAt?: string;
+		/** When the run started: the fallback when the queue recorded no finish. */
+		startedAt?: string;
+	}[],
 	dayStartMs: number,
 	engineTodayUsd?: number,
 ): Record<string, number> {
@@ -157,8 +165,14 @@ export function spendTodayByShareKey(
 	let total = 0;
 	for (const item of ledger) {
 		if (!SPENDING.has(item.state) || !(item.costUsd && item.costUsd > 0)) continue;
-		const at = item.finishedAt === undefined ? Number.NaN : Date.parse(item.finishedAt);
-		if (item.state !== "running" && !(at >= dayStartMs)) continue;
+		// The queue's finish first, then the queue's start: a run that ran but was never marked
+		// finished still spends. A run the ledger cannot date at all still counts, so a bookkeeping gap
+		// cannot hide spend from the cap; queued work has not run, so it never counts.
+		if (item.state !== "running") {
+			const stamps = [item.finishedAt, item.startedAt].filter((stamp) => stamp !== undefined);
+			const dated = stamps.map((stamp) => Date.parse(stamp as string));
+			if (dated.length > 0 && !dated.some((ms) => ms >= dayStartMs)) continue;
+		}
 		const key = shareKey(portfolio, item.project);
 		out[key] = (out[key] ?? 0) + item.costUsd;
 		total += item.costUsd;

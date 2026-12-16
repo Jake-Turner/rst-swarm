@@ -27,6 +27,8 @@ export interface InboxRow {
 	estCostEur?: number;
 	priority?: number;
 	source?: string;
+	/** The plan or vault note the row says it serves (queue_work writes this). */
+	planRef?: string;
 	value?: ItemValue;
 	unlocks?: string[];
 }
@@ -36,6 +38,8 @@ export interface QueueItemState {
 	status: "running" | "done" | "failed" | "dismissed";
 	startedAt?: string;
 	finishedAt?: string;
+	/** The run the queue entry says it started, when queue-state.json records it. */
+	runId?: string;
 }
 
 /** One Cockpit verdict from decisions.jsonl. */
@@ -51,6 +55,8 @@ export interface RunRow {
 	runId: string;
 	startedMs: number;
 	costUsd?: number;
+	/** The work item ids the run says it carried, when its record names them. */
+	specs?: readonly string[];
 }
 
 export interface LedgerItem {
@@ -62,7 +68,15 @@ export interface LedgerItem {
 	estCostEur?: number;
 	state: LedgerState;
 	runId?: string;
+	/**
+	 * The item's share of its run's cost. When one run carried several items the run's cost is split
+	 * evenly between them, so the ledger counts every dollar exactly once.
+	 */
 	costUsd?: number;
+	/** The run's whole cost, set when the run was split across several items. */
+	runCostUsd?: number;
+	/** Set when the run's cost was split across the ledger items it carried. */
+	runShared?: boolean;
 	verdictAt?: string;
 	/** When the queue marked the item done, failed or dismissed (queue-state.json). */
 	finishedAt?: string;
@@ -129,14 +143,29 @@ export function engineSafeId(id: string): string {
 	return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
-/** The engine's project inference: the id names the project, otherwise it is TTech. */
+/** The projects a row's plan reference or title can name; keep in step with the vault's folders. */
+const KNOWN_PROJECTS = ["harness", "house", "jobfind", "ttech"] as const;
+
+/** The project a text word names, if it names one. */
+function projectWord(text: string): string | undefined {
+	return KNOWN_PROJECTS.find((project) => text.includes(project));
+}
+
+/**
+ * The engine's project inference: the row's own project, else the project its plan reference or title
+ * names, else a project the id names, else "unknown". A row nobody attributed is not TTech by default:
+ * naming it would hand it TTech's weight and spend share, and guessing is worse than saying "unknown".
+ */
 function inferProject(row: InboxRow): string {
 	if (typeof row.project === "string" && row.project.trim() !== "") return row.project;
+	const plan = typeof row.planRef === "string" ? row.planRef.toLowerCase() : "";
+	const planProject = plan === "" ? undefined : projectWord(plan);
+	if (planProject !== undefined) return planProject;
+	const title = typeof row.title === "string" ? row.title.toLowerCase() : "";
+	const titleProject = title === "" ? undefined : projectWord(title);
+	if (titleProject !== undefined) return titleProject;
 	const id = row.id.toLowerCase();
-	if (id.includes("house")) return "house";
-	if (id.includes("jobfind")) return "jobfind";
-	if (id.includes("harness")) return "harness";
-	return "ttech";
+	return projectWord(id) ?? "unknown";
 }
 
 /** The queue-runner dispatches these without approval. */
@@ -157,10 +186,23 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 	const rows = new Map<string, InboxRow>();
 	for (const row of input.inbox) rows.set(row.id, row);
 
+	// A safeId two ids share cannot name either: a decision that carries it would settle both.
+	const idsBySpec = new Map<string, Set<string>>();
+	for (const id of rows.keys()) {
+		const spec = engineSafeId(id);
+		const ids = idsBySpec.get(spec) ?? new Set<string>();
+		ids.add(id);
+		idsBySpec.set(spec, ids);
+	}
+	const ambiguousSpecs = new Set<string>();
+	for (const [spec, ids] of idsBySpec) if (ids.size > 1) ambiguousSpecs.add(spec);
+
 	const items: LedgerItem[] = [];
-	const claimedRuns = new Set<string>();
+	const claimedStampRuns = new Set<string>();
+	const itemsByRun = new Map<string, LedgerItem[]>();
 
 	for (const [id, row] of rows) {
+		const spec = engineSafeId(id);
 		const project = inferProject(row);
 		const kind = row.kind ?? "-";
 		const value = parseItemValue(row.value);
@@ -179,12 +221,28 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 		const entry = input.queue[id];
 		if (!entry) item.state = autoDispatches(row) ? "queued" : "held";
 
+		// A run that names this item carried it, whatever the stamps say: several specs in one run start
+		// together, so stamps alone cannot tell which item a run belongs to. The queue's own runId is the
+		// same fact written by the dispatcher, read as it is written and as the queue's safeId of it.
+		const carrying = input.runs.find((run) => run.specs?.includes(id) === true || run.specs?.includes(spec) === true);
+		const renamed =
+			entry?.runId === undefined
+				? undefined
+				: input.runs.find((run) => run.runId === entry.runId || engineSafeId(run.runId) === entry.runId);
+		const namedRun = carrying ?? renamed;
+		if (namedRun !== undefined) {
+			item.runId = namedRun.runId;
+			if (namedRun.costUsd !== undefined) item.costUsd = namedRun.costUsd;
+		}
+
 		if (entry) {
 			const startedMs = entry.startedAt === undefined ? undefined : Date.parse(entry.startedAt);
-			if (startedMs !== undefined && Number.isFinite(startedMs)) {
+			if (item.runId === undefined && startedMs !== undefined && Number.isFinite(startedMs)) {
+				// A run that names the items it carried belongs to them, not to whichever stamp is nearest.
+				const orphaned = (run: RunRow) => (run.specs ?? []).every((spec) => !rows.has(spec));
 				const rival: { runId: string; distance: number; costUsd?: number }[] = [];
 				for (const run of input.runs) {
-					if (claimedRuns.has(run.runId)) continue;
+					if (claimedStampRuns.has(run.runId) || !orphaned(run)) continue;
 					const distance = Math.abs(run.startedMs - startedMs);
 					if (distance <= LIVE_WORK_THRESHOLDS.matchWithinMs)
 						rival.push({ runId: run.runId, distance, costUsd: run.costUsd });
@@ -192,7 +250,7 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 				rival.sort((a, b) => a.distance - b.distance);
 				const nearest = rival[0];
 				if (nearest) {
-					claimedRuns.add(nearest.runId);
+					claimedStampRuns.add(nearest.runId);
 					item.runId = nearest.runId;
 					if (nearest.costUsd !== undefined) item.costUsd = nearest.costUsd;
 				}
@@ -212,12 +270,15 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 					break;
 				case "done": {
 					item.state = "exited";
-					const spec = engineSafeId(id);
+					const ambiguous = ambiguousSpecs.has(spec);
 					// A decision that names a spec settles only that item: one run can carry several specs, so
 					// runId alone must never settle a spec-named decision. A spec-less (legacy) row still does.
+					// A spec two items share settles neither: it would leak a verdict across items.
 					const matching = input.decisions
 						.filter((d) =>
-							d.spec === undefined ? item.runId !== undefined && d.runId === item.runId : d.spec === spec,
+							d.spec === undefined
+								? item.runId !== undefined && d.runId === item.runId
+								: !ambiguous && d.spec === spec,
 						)
 						.sort(byTs);
 					const latest = matching[matching.length - 1];
@@ -230,6 +291,26 @@ export function foldWorkLedger(input: LedgerInput): LedgerItem[] {
 			}
 		}
 		items.push(item);
+		if (item.runId !== undefined) {
+			const carried = itemsByRun.get(item.runId) ?? [];
+			carried.push(item);
+			itemsByRun.set(item.runId, carried);
+		}
+	}
+
+	// A run that carried several specs cost what it cost however many items it holds: its cost is split
+	// evenly between them, so no sibling reads as free and the ledger counts each dollar once.
+	for (const [runId, carried] of itemsByRun) {
+		if (carried.length < 2) continue;
+		const run = input.runs.find((r) => r.runId === runId);
+		const cost = run?.costUsd;
+		if (cost === undefined || !(cost > 0)) continue;
+		const share = Math.round((cost / carried.length) * 1e6) / 1e6;
+		for (const item of carried) {
+			item.costUsd = share;
+			item.runCostUsd = cost;
+			item.runShared = true;
+		}
 	}
 	return items;
 }
