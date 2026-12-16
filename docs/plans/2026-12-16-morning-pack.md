@@ -38,6 +38,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 14. **Harness gap (PM, about 11:15): explores start from TTech main, so a verified but unlanded testability build cannot help them.** The month-one explore re-runs told to cherry-pick the portal fixture (7f6340cd) first. Spec idea: an explore row may name verified builds to stack under it (base = main plus those commits), recorded in its outcome.
 
+15. **Decided about 11:30 by the PM: two more core-promise fixes released.** Tenant-promise explore (verified): a patient's form shows 'Request received' and a reference on HTTP 404. Month-one explore (verified, using the portal fixture): the practice cannot see its enquiries at all (tab never fetches, list returns [], CSV header-only, unread always 0). Released `pm14-form-no-success-on-error` and `pm14-portal-shows-enquiries`; held: honest health card, LocalBusiness JSON-LD, personalised demo title, disclaimer truncation.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
