@@ -241,8 +241,9 @@ export function checkCommands(
 				break;
 			case "wcag":
 				// TTech has no single accessibility command (its checks are Playwright e2e specs), so this
-				// reports not run (a missing script) rather than failing every build that selects it.
-				commands.push({ id, command: "npm run -s wcag 2>&1" });
+				// reports not run (a missing script) rather than failing every build that selects it. No -s:
+				// a silent npm prints nothing for a missing script, so the not-run reason could not be read.
+				commands.push({ id, command: "npm run wcag 2>&1" });
 				break;
 			case "lockfile":
 				commands.push({ id, command: "node scripts/check-lockfile.mjs 2>&1" });

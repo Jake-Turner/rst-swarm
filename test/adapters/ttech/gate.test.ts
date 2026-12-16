@@ -464,7 +464,17 @@ test(
 				assert.ok(scripts[name!], `${c.id} runs npm script ${name}, which the TTech clone does not have`);
 			}
 		}
-		assert.equal(notRunReason('npm error Missing script: "wcag"'), 'Missing script: "wcag"');
+		// The real command's real output, not a hand-written string: `npm run -s` prints nothing for a
+		// missing script, which failed every build that selected wcag on 2026-12-16.
+		for (const c of cmds.filter((x) => absent.has(x.id))) {
+			let out = "";
+			try {
+				out = execFileSync("sh", ["-c", c.command], { cwd: join(TTECH_ROOT, "clone"), encoding: "utf8" });
+			} catch (e) {
+				out = String((e as { stdout?: string }).stdout ?? "");
+			}
+			assert.ok(notRunReason(out), `${c.id} must report not run, but its output names no reason: ${out}`);
+		}
 	},
 );
 
