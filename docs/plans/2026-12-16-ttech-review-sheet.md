@@ -4,6 +4,8 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 
 **Basis of the recommendation:** title, scope, size and attempts only; I have not read the diffs. The "look" rows are where reading the diff matters. You judge (P8).
 
+**Verdict 2026-12-16 10:05 (founder): land A and B now onto one integration branch; C waits for a look.** Landing goes through cs21 (`land.ts --many`) from the Cockpit review lane (cs17), not a one-off script.
+
 ## A. Accept: testability and gates (low product risk, speeds every later run)
 
 | Build | sha | attempts | change |
@@ -47,6 +49,13 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm6-pipeline-past-built | c41f3233 | 1 | 5 files, +404 | ADR 0052 prospect state machine |
 | pm6-send-no-delivery | e77c25fd | 3 | size not recorded | outreach send and its lock; MISSION never-auto-send |
 | pm10-one-eligibility-rule-fail-closed | 5fcf2f61 | 3 | size not recorded | one eligibility rule, fails closed; changes who can submit, so look first |
+| pm9-booking-validation-one-channel | dd19640b | 4 | size not recorded | booking form shows validation one way; changes the patient form |
+| pm9-booking-refusal-and-reset-state | be5a752e | 1 | size not recorded | booking refusal and reset state; patient-facing |
+| pm9-booking-hyphenated-mobile | 25e9345c | 1 | size not recorded | hyphenated UK mobiles accepted; patient-facing |
+| pm10-eligibility-evidence | 7d3d84c9 | 1 | size not recorded | name suffix alone no longer proves corporate status (PECR) |
+| pm10-retention-honours-tenant-policy | 72d6c115 | 4 | size not recorded | patient data kept per the tenant's retention policy (GDPR) |
+| pm10-triage-eligibility-column | ecc29b95 | 1 | size not recorded | export shows legal form, source, eligibility |
+| pm10-clientid-not-a-tag | 1a1b55ab | ? | size not recorded | see run |
 
 ## D. Other projects (novelties: lowest priority)
 
