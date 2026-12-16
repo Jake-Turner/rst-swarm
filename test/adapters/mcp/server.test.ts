@@ -101,6 +101,7 @@ function deps(overrides: Partial<McpDeps> = {}): McpDeps {
 		}),
 		readInbox: () => [{ id: "wave-ttech-outlook-1" }, { id: "wave-ttech-outlook-2" }],
 		readTerritory: async () => graph(),
+		readLedger: () => [],
 		readVault: () => ({
 			projects: ["ttech"],
 			coachingCount: 2,

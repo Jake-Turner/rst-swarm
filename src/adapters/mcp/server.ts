@@ -57,6 +57,7 @@ import type { ProductElementNote } from "../../core/htsm-vault.ts";
 import { readPace, readReviewQueue, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
 import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
+import type { LedgerItem } from "../../core/work-ledger.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
 import { renderTestingStory, testingStory } from "../../core/testing-story.ts";
@@ -126,6 +127,11 @@ export interface McpDeps {
 	 * Optional, like readHealth: absent, the tool says it has nothing to rank.
 	 */
 	readNextMoves?: () => Promise<NextMovesView>;
+	/**
+	 * The engine's work ledger that testing_story folds into coverage. Optional: absent, the engine's
+	 * files are read from their default place, so a test injects its own and never reads the live engine.
+	 */
+	readLedger?: () => LedgerItem[];
 	/**
 	 * The only write: re-rank now and queue the approved move, or refuse it. Optional, like readNextMoves.
 	 * It answers the one line a Commander reads.
@@ -666,7 +672,7 @@ async function viewTestingStory(deps: McpDeps, args: TestingStoryArgs): Promise<
 	const coverage = areaCoverage({
 		graph,
 		notes: notes as unknown as NodeInput[],
-		ledger: readWorkLedger({ runsDir: deps.runsDir }),
+		ledger: (deps.readLedger ?? (() => readWorkLedger({ runsDir: deps.runsDir })))(),
 	});
 	const report = testingStory({
 		notes,
