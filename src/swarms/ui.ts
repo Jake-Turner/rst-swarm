@@ -1004,12 +1004,15 @@ export function readNextMoveVetoes(runsDir: string): Set<string> {
 /**
  * next_moves for the Cockpit: the ledger, the coverage view and the founder's portfolio, ranked
  * against today's cap. Read-only, and it starts from no spend per share key because the engine does
- * not report spend that way yet; the vetoes on disk are honoured.
+ * not report spend that way yet; the vetoes on disk are honoured. `limit` is the ranking's own cut:
+ * absent, it is the shortlist's default, and a dispatcher passes the number of open items so it
+ * ranks every one of them.
  */
 export async function readNextMoves(
 	runsDir: string,
 	readRunway?: RunwayReader,
 	nowMs = Date.now(),
+	limit?: number,
 ): Promise<NextMovesState> {
 	const vaultDir = resolveVaultDir(runsDir);
 	const ledger = readWorkLedger({ runsDir });
@@ -1032,6 +1035,7 @@ export async function readNextMoves(
 			vetoed: readNextMoveVetoes(runsDir),
 			// The explores are run against the TTech repo, so their obstacles are TTech tool requests.
 			toolsmith: readToolsmithCards(runsDir, "ttech"),
+			...(limit === undefined ? {} : { limit }),
 		}),
 		spentTodayByKey,
 		dailyCapEur,
