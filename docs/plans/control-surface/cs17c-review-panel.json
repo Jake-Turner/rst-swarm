@@ -1,0 +1,6 @@
+{
+ "id": "cs17c-review-panel",
+ "title": "Cockpit Review panel over the lanes, with accept lane and integrate accepted",
+ "spec": "cs17 (one spec, five parts) spent its $3 budget in 34 min with 89M input tokens, no commit, and a working copy that deleted 541 lines of src/swarms/ui.ts. Split into three seams, each small enough for one build. Never rewrite or reformat existing code in src/swarms/ui.ts: add only. Tests must create temp dirs under os.tmpdir(), never in the working directory. Depends on cs17a and cs17b. Change: GET /api/review returns the lanes from core; POST /api/review/decide and POST /api/review/integrate call the same core functions as the MCP tools, with by required. A Review tab in the Cockpit lists each lane with its reason, item size and age, an 'accept lane' button, per-item accept/reject with a note, and an 'integrate accepted' button that shows the outcome (landed, conflicted, each check). Put the panel's render code in a new file src/swarms/ui-review.ts and add only the route and tab wiring to ui.ts. Accepting never ships.",
+ "acceptance": "A UI layout test shows the Review tab at 1024 and 1440 wide with no overflow; route tests for the three endpoints including a refusal without by. git diff --stat of src/swarms/ui.ts shows under 60 changed lines. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
