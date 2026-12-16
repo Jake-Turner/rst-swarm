@@ -52,6 +52,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 21. **Fixed by the PM (d781a9e, on main locally): a fourth replay bug.** The patient-return-visit explore wrote a 17-finding sheet (no reference reaches the patient, the returned id is the email provider's message id and identical across enquiries, the booking confirmation invents a reference after a failed post, the practice sees each visit as an unrelated new row), and the verifier refused it three times: a finding's words matched a line inside a heredoc that wrote a probe file, and that line was replayed alone. Heredoc bodies are no longer replay segments; 715/715 pass. It and the portal tenant journey (lost unreported before the rst_end fix) are re-queued. cs17a (review lanes in core) merged.
 
+22. **Fixed by the PM (be09679, on main locally): a fifth replay refusal.** The site journey (sixth run) was refused because the replay shell had no `$EVIDENCE_DIR`, so the tester's `mkdir -p $EVIDENCE_DIR && serve-dist …` failed on replay. Replays now get a scratch evidence dir of their own. Every site-journey failure so far has been the harness's, not the tester's; the Vault note proposes building the replay sandbox from the tester's sandbox spec so they cannot drift. The practice-return-visit explore was refused fairly (no finding quoted a command) and then ran out of its 15 minutes. Both re-queued.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
