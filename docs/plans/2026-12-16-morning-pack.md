@@ -22,6 +22,7 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 5. **1Password desktop app is not running (08:37).** Only `1password-mcp` is up, so the SSH agent socket is stale: signed commits and SSH pushes fail. cs11 is verified but cannot merge until 1Password is open again. Signing is your setting, so the loop waits rather than committing unsigned.
 6. **26 verified TTech builds have no verdict, so none has reached TTech** (including this morning's lockfile and journey testability fixes). One-line answer wanted on `2026-12-16-ttech-review-sheet.md`: land A (testability) and B (no false claims), plus any of C after a look.
+7. **Where should a patient's booking confirmation live?** Proven 2026-12-16 (explore `2026-12-16T08-54-56-explore-fc8175`): the dental request confirmation is component state only, with no URL and no storage, so a reload or Back loses the patient's reference. Options: a reference in the URL, an emailed copy, local storage, or accept it. A product call, so no build is queued.
 
 ## What the night left unfinished
 

@@ -10,6 +10,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 |---|---|---|---|
 | pm7-lockfile-check-only-on-deps | 0bf72330 | 1 | 3 files, +126 |
 | pm6-onboarding-journey-harness | 415a324f | 1 | 2 files, +425 |
+| pm8-dynamodb-local-no-leak | see run | 1 | stops the container leak that OOM-killed 1Password |
 | pm2-gocardless-onboarding-fixture | b425bfea | 2 | 2 files, +323 |
 | pm1-dental-submit-path-tests | d833f415 | 1 | 2 files, +200 |
 | pm1-portal-committed-probes | b3ba5b01 | 1 | 3 files, +411 |
