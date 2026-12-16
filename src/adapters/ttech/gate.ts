@@ -12,7 +12,8 @@ import { basename, dirname, join } from "node:path";
 import type { Report, Task, Verifier } from "../../core/board.ts";
 import { type CheckId, type CheckSelection, CHECKS, type NotRun, selectChecks } from "../../core/check-selection.ts";
 import type { TraceSink } from "../../core/trace.ts";
-import { q, sandboxCommand } from "../sandbox/bwrap.ts";
+import { q, type SandboxSpec, sandboxCommand } from "../sandbox/bwrap.ts";
+import { testerShellEnv } from "../sandbox/tester-sandbox.ts";
 
 export const TTECH_ROOT = "/home/esp/projects/harness/runs/ttech";
 
@@ -32,35 +33,52 @@ export function gitDirFor(root: string): string {
 	return existsSync(`${root}/clone/.git`) ? `${root}/clone/.git` : `${root}/.git`;
 }
 
+export interface GateShellOptions {
+	roOver?: string[];
+	timeoutMs?: number;
+	/**
+	 * The sandbox the commands run in, when the caller already has one: a replay shell derives it from
+	 * the tester's spec, so a replay and the tester's run cannot drift apart (cs26b).
+	 */
+	sandbox?: SandboxSpec;
+}
+
+/**
+ * The sandbox one command under `root` runs in. H-fix-3: the repo's WCAG step needs the Playwright
+ * browsers, which live under home (a tmpfs inside the sandbox), so they are bound and named in the env.
+ * The git dir is named (read-only when it is outside root) so a missing clone/.git is never handed to
+ * bwrap as a source path.
+ */
+export function sandboxUnder(
+	root: string,
+	cwd: string,
+	opts: { roOver?: string[]; evidenceDir?: string } = {},
+): { spec: SandboxSpec; env: string } {
+	const browsers = join(homedir(), ".cache/ms-playwright");
+	const ro = existsSync(browsers) ? [browsers] : [];
+	const gitDir = gitDirFor(root);
+	const rw = cwd === root || cwd.startsWith(`${root}/`) ? [root] : [root, cwd];
+	if (!gitDir.startsWith(`${root}/`)) ro.push(gitDir);
+	return {
+		spec: { ro, rw, cwd, roOver: opts.roOver, ...(opts.evidenceDir ? { evidenceDir: opts.evidenceDir } : {}) },
+		env: testerShellEnv({ browsersCache: browsers }),
+	};
+}
+
 /** A shell runner scoped to `root`: every command runs inside the bwrap sandbox, no network. */
 export const sandboxedShellFor =
-	(root = TTECH_ROOT, opts: { roOver?: string[]; timeoutMs?: number; evidenceDir?: string } = {}): GateShell =>
+	(root = TTECH_ROOT, opts: GateShellOptions = {}): GateShell =>
 	(cwd, command) => {
 		try {
-			// H-fix-3: the repo's WCAG step needs the Playwright browsers (home is a tmpfs inside the sandbox), and
 			// `astro preview` backgrounds itself under agent env markers (cleared by the sandbox, H-fix-4).
-			const browsers = join(homedir(), ".cache/ms-playwright");
-			const ro = existsSync(browsers) ? [browsers] : [];
-			const env = `export PLAYWRIGHT_BROWSERS_PATH=${JSON.stringify(browsers)}; `;
-			// The rw bind covers the git dir when it lives under root; a repo explored in place
-			// keeps it in <root>/.git, which `root` already covers. Name it (read-only when it is
-			// outside root) so a missing clone/.git is never handed to bwrap as a source path.
-			const gitDir = gitDirFor(root);
-			const rw = cwd === root || cwd.startsWith(`${root}/`) ? [root] : [root, cwd];
-			if (!gitDir.startsWith(`${root}/`)) ro.push(gitDir);
-			const out = execSync(
-				sandboxCommand(
-					// A replay of a tester's command sees the same $EVIDENCE_DIR it had (2026-12-16: a replayed
-					// `mkdir -p $EVIDENCE_DIR && serve-dist …` failed on the unset variable).
-					{ ro, rw, cwd, roOver: opts.roOver, ...(opts.evidenceDir ? { evidenceDir: opts.evidenceDir } : {}) },
-					env + command,
-				),
-				{
-					encoding: "utf8",
-					timeout: opts.timeoutMs ?? 20 * 60_000,
-					stdio: ["ignore", "pipe", "pipe"],
-				},
-			);
+			const { spec, env } = opts.sandbox
+				? { spec: opts.sandbox, env: testerShellEnv({ browsersCache: join(homedir(), ".cache/ms-playwright") }) }
+				: sandboxUnder(root, cwd, opts);
+			const out = execSync(sandboxCommand(spec, env + command), {
+				encoding: "utf8",
+				timeout: opts.timeoutMs ?? 20 * 60_000,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
 			return { ok: true, out };
 		} catch (e) {
 			const err = e as { stdout?: string; stderr?: string; message: string };
