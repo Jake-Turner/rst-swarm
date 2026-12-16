@@ -58,6 +58,7 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm10-clientid-not-a-tag | 1a1b55ab | ? | size not recorded | see run |
 | pm10-rejected-confirmation-not-success | f28ec98e | 2 | size not recorded | a rejected enquiry no longer shows a success confirmation; patient-facing |
 | pm12-notifier-config-fails-closed | 952efac1 | 1 | size not recorded | a tenant-kind lookup fault no longer silently mocks practice alerts (released ahead of the hold, decision 9) |
+| pm12-alert-has-patient-contact | 013aab1e | 1 | size not recorded | the practice's enquiry alert carries the patient's contact details (released ahead of the hold, decision 9); patient data in email, so look |
 
 ## D. Other projects (novelties: lowest priority)
 
