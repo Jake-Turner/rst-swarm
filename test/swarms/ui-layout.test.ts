@@ -118,7 +118,10 @@ async function startServer(root: string): Promise<{ url: string; stop(): void }>
 	const script = `import { startUi } from ${JSON.stringify(pathToFileURL(UI).href)};
 const { url } = await startUi(${JSON.stringify(root)}, 0);
 console.log(url);`;
-	const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+	// A temp .mjs file, not --input-type: Node refuses that flag for a script it resolves from disk.
+	const entry = join(root, "ui-server.mjs");
+	writeFileSync(entry, script);
+	const child = spawn(process.execPath, [entry], {
 		env: { ...process.env, HARNESS_VAULT_DIR: join(root, "vault") },
 		stdio: ["ignore", "pipe", "inherit"],
 	});

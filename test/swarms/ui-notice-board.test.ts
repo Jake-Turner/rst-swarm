@@ -143,8 +143,11 @@ test("ui: the page renders the three-tab cockpit with an SVG Round Earth map and
 			"max-width:1023px",
 		])
 			assert.ok(html.includes(token), `design token ${token}`);
+		// The Review tab offers per-item accept and reject; the Notice Board must not.
+		const board = html.slice(html.indexOf('id="boardPane"'), html.indexOf('id="vault"'));
+		assert.ok(board.includes("Notice Board"));
 		for (const forbidden of ["Accept (A)", "Reject (R)", ">Accept<", ">Reject<", "Pending ("])
-			assert.ok(!html.includes(forbidden), `the board must not offer ${forbidden}`);
+			assert.ok(!board.includes(forbidden), `the board must not offer ${forbidden}`);
 		assert.ok(!/id="accept"|id="reject"/.test(html), "the old verdict controls are gone");
 		assert.ok(html.includes("prefers-reduced-motion"), "the map animation respects reduced motion");
 		assert.ok(html.includes("Approve &amp; Queue Wave") && html.includes("Queue seam"), "pace and vault actions");
