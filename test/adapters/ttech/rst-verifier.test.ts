@@ -129,6 +129,56 @@ test("rst verifier: re-lints sheet.md itself; a certainty word is refused even t
 	assert.deepEqual(commands, []);
 });
 
+test("cs16 rst verifier: a lint rejection names the matched word and the rule's reason, and ends with the exemption", async () => {
+	// A severity word, a certainty word and a clock time on one line: three rewrites a tester cannot aim
+	// without the words named.
+	const sheet = GOOD_SHEET.replace(
+		"Product status: unconfirmed; I ran the CLI on several inputs.",
+		"Product status: the empty-input average works. Design note P2. Found at 14:03.",
+	);
+	const s = session({ sheet });
+	const { commands, shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.equal(v.retryable, true);
+	assert.match(
+		v.detail,
+		/^- severity-word \(line 5\): matched "P2" — tester assigns severity\/priority; the client decides\. Line: /m,
+	);
+	assert.match(
+		v.detail,
+		/^- certainty-word \(line 5\): matched "works" — certainty words; state what was observed and the oracle\. Line: /m,
+	);
+	assert.match(
+		v.detail,
+		/^- clock-time \(line 5\): matched "14:03" — the harness owns time; the model writes no clock times\. Line: /m,
+	);
+	assert.ok(
+		v.detail.endsWith("Quote product UI text in backticks or double quotes to exempt it; rewrite your own words."),
+		v.detail,
+	);
+	assert.deepEqual(commands, [], "a lint rejection replays nothing");
+});
+
+test("cs16 rst verifier: quoting the product's UI text still passes the lint", async () => {
+	const sheet = GOOD_SHEET.replace(
+		"Product status: unconfirmed; I ran the CLI on several inputs.",
+		"Product status: unconfirmed; the UI label reads " +
+			String.fromCharCode(34) +
+			"100%" +
+			String.fromCharCode(34) +
+			" and shows " +
+			String.fromCharCode(96) +
+			"P0" +
+			String.fromCharCode(96) +
+			".",
+	);
+	const s = session({ sheet });
+	const { shell } = fakeShell();
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+});
+
 test("rst verifier: refuses when no ledger command is cited", async () => {
 	const s = session({
 		ledger: [{ command: "node calc.mjs sum 1 2", error: false }],
