@@ -40,6 +40,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 15. **Decided about 11:30 by the PM: two more core-promise fixes released.** Tenant-promise explore (verified): a patient's form shows 'Request received' and a reference on HTTP 404. Month-one explore (verified, using the portal fixture): the practice cannot see its enquiries at all (tab never fetches, list returns [], CSV header-only, unread always 0). Released `pm14-form-no-success-on-error` and `pm14-portal-shows-enquiries`; held: honest health card, LocalBusiness JSON-LD, personalised demo title, disclaimer truncation.
 
+16. **Fixed by the PM (b0c64df, on main locally): a third replay bug.** A valid cite cut from inside a `serve-dist dist -- sh -c` wrapper was replayed without its server (ERR_INTERNET_DISCONNECTED), refusing the site-journey explore a fourth time. Such cites now replay as their whole call; 668/668 pass. cs21 (land many) merged at 11:14; cs17 (review lane) building. Site journey and portal tenant journey (now with the fixture) re-queued.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
