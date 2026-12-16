@@ -34,6 +34,8 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 
 12. **Decided 11:35 by the PM: portal enquiry fixture released ahead of the hold.** The month-one explore spent its whole session on portal login (74 of its commands) and never explored; the enquiry explore hit the same wall. Testability that unlocks exploration comes first. The month-one explore is re-queued held until the fixture lands. Both proven Deliver fixes from decision 9 are now verified (`pm12-alert-has-patient-contact`, `pm12-notifier-config-fails-closed`) and on the sheet.
 
+13. **Fixed by the PM (c4c6795, on main locally): cs20 only half worked.** The real syntax-check adapter returned ok:true with 'does-not-parse' in its output while the verifier reads only ok, and the test fake returned ok:false, so the contract test passed and every fragment still replayed alone; the site-journey explore was refused a third time. The adapter's ok is now the parse verdict, the contract test compares ok between the real adapter and bash -n, and an unclosed quote counts as a syntax error. 643/643 pass, typecheck clean. The convert explore re-ran and is verified.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
