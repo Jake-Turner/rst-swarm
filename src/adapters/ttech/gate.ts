@@ -72,8 +72,11 @@ export const sandboxedSyntaxCheckFor =
 	(root = TTECH_ROOT, opts: { roOver?: string[] } = {}): SyntaxCheck =>
 	(cwd, command) => {
 		const shell = sandboxedShellFor(root, { roOver: opts.roOver, timeoutMs: 60_000 });
-		// Only the report of the parse matters, not its status: the caller does the quoting.
-		return shell(cwd, `if bash -n -c ${q(command)} 2>/dev/null; then echo parses; else echo does-not-parse; fi`);
+		// The port's `ok` is the parse verdict (the verifier reads only `ok`); the sandbox's own status
+		// only says the check ran. A sandbox that failed to run it reports not ok, so the cite falls back
+		// to its whole call, the safe side.
+		const r = shell(cwd, `if bash -n -c ${q(command)} 2>/dev/null; then echo parses; else echo does-not-parse; fi`);
+		return { ok: r.ok && /^parses$/m.test(r.out), out: r.out };
 	};
 
 export const sandboxedSyntaxCheck: SyntaxCheck = sandboxedSyntaxCheckFor();

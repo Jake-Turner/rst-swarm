@@ -143,7 +143,7 @@ const browserRun = /(?:^|[\s'"`/;&|(])(?:serve-dist|agent-browser)(?:\s|$)/m;
  * command never ran, so this is not the tester's command failing: it is the cites being pieces
  * of a shell construct, which replaying in isolation cannot check.
  */
-const syntaxError = /\bsyntax error\b|unexpected end of file from/;
+const syntaxError = /\bsyntax error\b|unexpected end of file from|unexpected EOF while looking for matching/;
 /** Extra runs a browser command gets before the verdict. */
 export const browserExtraReplays = 2;
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -119,11 +119,17 @@ test(
 		const wt = join(root, "wt");
 		mkdirSync(wt, { recursive: true });
 		const check = sandboxedSyntaxCheckFor(root);
-		assert.match(check(wt, FOR_LOOP).out, /parses/);
-		assert.match(check(wt, FOR_CITE).out, /does-not-parse/);
+		// The verifier reads only `ok`: the real adapter must agree with the real parser on it, not
+		// only print the right word (2026-12-16: it printed does-not-parse with ok true, so every
+		// fragment counted as parsing and was replayed alone).
+		const unclosedBrowserCite = `serve-dist dist -- sh -c 'agent-browser open "$BASE_URL/onboard?plan=dental"`;
+		for (const command of [FOR_LOOP, FOR_CITE, unclosedBrowserCite, "echo hi > ran.txt"])
+			assert.equal(check(wt, command).ok, realParser("", command).ok, `adapter and parser disagree on ${command}`);
+		assert.equal(check(wt, unclosedBrowserCite).ok, false);
 		// -n must not execute: the redirect never happens.
 		const r = check(wt, "echo hi > ran.txt");
 		assert.match(r.out, /parses/);
+		assert.equal(existsSync(join(wt, "ran.txt")), false);
 		const ls = fakeShell();
 		assert.deepEqual(ls.commands, []);
 	},
