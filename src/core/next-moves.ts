@@ -22,10 +22,44 @@ export interface MoveScore {
 	total: number;
 }
 
-/** One candidate: an open ledger item, or a synthetic explore for an area nobody is looking at yet. */
+/**
+ * A tool request the toolsmith derived from finished explores (core/toolsmith-signals.ts): the
+ * obstacle, the tester who hit it, the smallest tool that removes it, and the re-run that measures
+ * whether it helped. It carries no judgement of its own: the founder approves or vetoes it like any move.
+ */
+export interface ToolRequestCard {
+	/** `tool:<project>:<slug>`: the move's id, and the veto's key. */
+	id: string;
+	/** What justified the card: a repeated setup recipe, a debrief line, or the ledger itself. */
+	source: "recipe" | "debrief" | "ledger";
+	project: string;
+	/** The line the move is listed under. */
+	title: string;
+	/** The charter(s) that hit the obstacle. */
+	charterIds: string[];
+	/** The charters and tester runs, as the card is shown: the tester is the client. */
+	client: string;
+	/** The obstacle, quoted. */
+	obstacle: string;
+	/** How many commands, explores or lines the obstacle is counted over. */
+	count: number;
+	/** What in the runs justifies the card, in one sentence. */
+	why: string;
+	/** The smallest helpful tool, or the testability change in the product that removes the need. */
+	tool: string;
+	kind: "fixture" | "probe" | "sink" | "testability-change";
+	/** The oracle that the tool helped, measured on the re-run of the same charter. */
+	oracle: string;
+	/** When the tool is deleted: unused, or it moved nothing. */
+	killRule: string;
+	/** The estimate of what building it costs, in euros. */
+	estCostEur: number;
+}
+
+/** One candidate: an open ledger item, a synthetic explore for an area nobody is looking at yet, or a tool request. */
 export interface NextMove {
 	id: string;
-	source: "ledger" | "gap";
+	source: "ledger" | "gap" | "tool";
 	project: string;
 	kind: string;
 	title: string;
@@ -42,6 +76,8 @@ export interface RankNextMovesInput {
 	spentTodayByKey: Record<string, number>;
 	dailyCapEur: number;
 	vetoed: Set<string>;
+	/** The toolsmith's cards for the finished explores (core/toolsmith-signals.ts). */
+	toolsmith?: ToolRequestCard[];
 	limit?: number;
 }
 
@@ -77,6 +113,8 @@ export const NEXT_MOVE_WEIGHTS = {
 
 const OPEN: ReadonlySet<LedgerItem["state"]> = new Set<LedgerItem["state"]>(["held", "queued"]);
 const EXPLORE_KIND = "explore";
+/** The moves a toolsmith card becomes: a build of the tool, which the founder approves or vetoes. */
+export const TOOLSMITH_KIND = "toolsmith";
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -161,6 +199,22 @@ function candidateOf(item: LedgerItem): Candidate {
 	};
 }
 
+/**
+ * A card as a candidate: a build of the tool, in the charter's area. Its area is the first charter
+ * it serves, folded as the map folds it, so its risk is the fog of what it unblocks.
+ */
+function toolCardOf(card: ToolRequestCard): Candidate {
+	return {
+		id: card.id,
+		source: "tool",
+		project: card.project,
+		kind: TOOLSMITH_KIND,
+		title: card.title,
+		estCostEur: card.estCostEur,
+		areaId: canonicalSubsystemId(card.project, card.charterIds[0] ?? card.title),
+	};
+}
+
 /** The widest gaps that no open explore is already aimed at, as synthetic explore candidates. */
 function gapCandidates(input: RankNextMovesInput): Candidate[] {
 	const exploring = new Set(
@@ -219,6 +273,7 @@ export function rankNextMoves(input: RankNextMovesInput): NextMove[] {
 	const candidates = [
 		...input.ledger.filter((item) => OPEN.has(item.state)).map(candidateOf),
 		...gapCandidates(input),
+		...(input.toolsmith ?? []).map(toolCardOf),
 	];
 	const spentTotal = Object.values(input.spentTodayByKey).reduce((sum, spent) => sum + finite(spent, 0), 0);
 	const cap = Math.max(0, finite(input.dailyCapEur, 0));

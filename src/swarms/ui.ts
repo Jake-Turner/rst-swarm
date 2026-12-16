@@ -69,6 +69,7 @@ import {
 } from "../core/review-queue.ts";
 import { configuredEngineDecisionsFile, fsDecisionLedger } from "../adapters/engine/fs-decision-ledger.ts";
 import { FsFindingStore } from "../adapters/fs/finding-store.ts";
+import { readToolsmithCards } from "../adapters/fs/read-toolsmith-runs.ts";
 import { collectProcessHealthOffThread } from "../adapters/health/health-worker.ts";
 import { appendHealthAck } from "../adapters/health/process-health.ts";
 import { defaultEngineStateFile, readLiveWork } from "../adapters/live-work/read-live-work.ts";
@@ -1009,6 +1010,8 @@ export async function readNextMoves(
 			spentTodayByKey,
 			dailyCapEur,
 			vetoed: readNextMoveVetoes(runsDir),
+			// The explores are run against the TTech repo, so their obstacles are TTech tool requests.
+			toolsmith: readToolsmithCards(runsDir, "ttech"),
 		}),
 		spentTodayByKey,
 		dailyCapEur,
