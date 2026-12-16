@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build:pi": "scripts/build-pi.sh",
-    "check": "vendor/pi/node_modules/.bin/biome format src test && node --test --test-timeout=15000 \"test/**/*.test.ts\"",
+    "check": "vendor/pi/node_modules/.bin/biome format src test && node --test --test-timeout=15000 \"test/**/*.test.ts\" \"test/**/*.contract.ts\"",
     "typecheck": "tsc --noEmit",
     "ui": "node src/swarms/ui.ts",
     "lab:check": "node src/swarms/lab-check.ts --all --record",
