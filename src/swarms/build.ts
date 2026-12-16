@@ -12,7 +12,7 @@
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Board } from "../core/board.ts";
+import { Board, type Task } from "../core/board.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { pickWinner } from "../core/metrics.ts";
 import { gateCommandFor, parseLabContract, preflight, runnerOutside } from "../core/lab-contract.ts";
@@ -41,6 +41,9 @@ interface Spec {
 	spec: string;
 	acceptance: string;
 	sources: string[];
+	/** The risks and oracles the task names: the gate runs the heavy checks they call for (cs19). */
+	risks?: string[];
+	oracles?: string[];
 }
 /** One build attempt: its build task B<k>, its worker, and its own worktree. */
 interface Attempt {
@@ -111,11 +114,14 @@ const wtOf = new Map<string, string>();
 for (const a of attempts) wtOf.set(a.taskId, a.wt);
 
 const verifiedShas = new Map<string, string>();
+/** The risks and oracles a build task's spec carries: what its gate selects heavy checks by. */
+const risksOf = (t: Task) => (t.meta.risks as string[] | undefined) ?? [];
 const board = new Board(
 	trace,
 	{
 		build: gateVerifier(trace, (t) => wtOf.get(t.id)!, sandboxedShellFor(root, { roOver: lab?.readOnly }), {
 			gate: gateCmd,
+			risksOf,
 			onCommit: (taskId, sha) => verifiedShas.set(taskId, sha),
 		}),
 		explore: rstVerifier({
@@ -135,7 +141,7 @@ attempts.forEach((a, i) => {
 		title: a.spec.title,
 		eligible: [a.agent],
 		maxAttempts: 4,
-		meta: { spec: a.spec.id },
+		meta: { spec: a.spec.id, risks: [...(a.spec.risks ?? []), ...(a.spec.oracles ?? [])] },
 		spec: [
 			a.spec.spec,
 			`ACCEPTANCE: ${a.spec.acceptance ?? ""}\nSOURCES: ${(a.spec.sources ?? []).join(", ")}`,
