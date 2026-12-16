@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createFauxAgent, type FauxAgent } from "./faux-agent.ts";
-import { createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
+import { AFTER_CLOSE, createRstTester, RST_TOOLS } from "../../../src/adapters/pi/rst-extension.ts";
 import { sheetPinProblem } from "../../../src/adapters/ttech/rst-verifier.ts";
 import { waitFor } from "./faux-steps.ts";
 
@@ -148,6 +148,19 @@ test("check_only: rst_finding answers what it would do and records nothing", asy
 		assert.match(texts[4] ?? "", /^finding recorded \(1\)/, "the one real call is the first finding");
 		assert.equal(file(rstDir, "findings.md").match(/^- \[/gm)?.length, 1, "only the real call reached findings.md");
 		assert.equal(existsSync(join(rstDir, "issues.md")), false, "the checked issue was not recorded");
+	} finally {
+		agent.dispose();
+	}
+});
+
+test("rst_end that closes the sheet tells the tester to report, not to stop (a task stays open until reported)", async () => {
+	const { agent } = await rstAgent("t9");
+	try {
+		agent.script([call("rst_end", { narrative: GOOD }), fauxAssistantMessage("done")]);
+		await agent.session.prompt("go");
+		const last = resultTexts(agent).at(-1) ?? "";
+		assert.equal(last, AFTER_CLOSE);
+		assert.doesNotMatch(last, /stop now/i);
 	} finally {
 		agent.dispose();
 	}

@@ -89,6 +89,8 @@ export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}
 			return { content: [{ type: "text", text }], details: {} };
 		},
 	});
+	// vendor/rst ends a clean close with "You may stop now", but a swarm task is open until the tester
+	// reports it: on 2026-12-16 a finished site-journey sheet was lost to the deadline unreported.
 	// rst_end writes `closed` only when the sheet lints clean; pin that sheet so the verifier can refuse
 	// one rewritten afterwards (e.g. by a later rst_end the lint rejected).
 	const pin = (t: Tool): Tool => ({
@@ -100,6 +102,8 @@ export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}
 			if (closed && existsSync(closed) && readFileSync(closed, "utf8") !== before) {
 				const sheet = readFileSync(join(opts.dir as string, "sheet.md"), "utf8");
 				appendFileSync(closed, `\n${pinLine(sheet)}\n`);
+				const details = (out as { details?: unknown } | undefined)?.details ?? {};
+				return { content: [{ type: "text", text: AFTER_CLOSE }], details };
 			}
 			return out;
 		},
@@ -116,6 +120,10 @@ export function createRstTester(opts: Parameters<typeof vendorRstTester>[0] = {}
 			}),
 		);
 }
+
+/** What rst_end says once the sheet closed clean: the task is still open until the tester reports it. */
+export const AFTER_CLOSE =
+	"session closed; sheet.md rendered. You are not done: call report with status done on your claimed task now. The harness verifier judges the sheet and replays its cited commands.";
 
 /** The eight tools the rst extension registers; a tester's allowlist needs all of them. */
 export const RST_TOOLS = [
