@@ -87,6 +87,18 @@ function fakeShell(results: Record<string, { ok: boolean; out: string }> = {}) {
 	return { commands, shell };
 }
 
+/** A fake shell whose nth run of each command returns the nth scripted result (the last one repeats). */
+function scriptedShell(perRun: Record<string, Array<{ ok: boolean; out: string }>>) {
+	const commands: string[] = [];
+	const shell: GateShell = (_cwd, command) => {
+		const n = commands.filter((c) => c === command).length;
+		commands.push(command);
+		const runs = perRun[command] ?? [{ ok: true, out: "" }];
+		return runs[Math.min(n, runs.length - 1)];
+	};
+	return { commands, shell };
+}
+
 function verifier(s: ReturnType<typeof session>, shell: GateShell, maxReplays?: number) {
 	return rstVerifier({
 		worktreeOf: () => s.worktree,
@@ -425,4 +437,95 @@ test("E1.4 rst verifier: a 'no problems found' sheet needs a non-empty Not cover
 	assert.equal(v.ok, false);
 	assert.match(v.detail, /Not covered/);
 	assert.equal(v.retryable, true);
+});
+
+/**
+ * The command the 2026-12-15 mission explores cited, and the segment the verifier replays: the
+ * serve-dist line, quoted by the tester in its Example. The whole command wraps agent-browser.
+ */
+const BROWSER_CITE = "serve-dist docs/reports/probe-out -- sh -c 'agent-browser set viewport 390 844";
+const BROWSER_CMD = `${BROWSER_CITE} && agent-browser open \$BASE_URL/01-report.html && agent-browser get url'`;
+
+test("cs11 rst verifier: a browser command that exits differently once then matches is reproduced", async () => {
+	const s = session({
+		sheet: sheetCiting(BROWSER_CITE),
+		ledger: [{ command: BROWSER_CMD, error: false }],
+	});
+	const { commands, shell } = scriptedShell({
+		[BROWSER_CITE]: [
+			{ ok: false, out: "serve-dist: no such directory: dist" },
+			{ ok: true, out: "http://127.0.0.1:4321/01-report.html" },
+		],
+	});
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, [BROWSER_CITE, BROWSER_CITE], "the cited segment is retried once");
+	assert.match(v.detail, /statuses matched/);
+	assert.match(v.detail, /browser replay x2/, "the verdict names the rule and the runs");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(
+		replay.map((r: { rule: string; replays: number; replayOk: boolean }) => [r.rule, r.replays, r.replayOk]),
+		[["browser", 2, true]],
+	);
+	assert.match(replay[0].replayOutTail, /01-report\.html/, "the tail is the run that matched");
+});
+
+test("cs11 rst verifier: a browser command whose output keeps the cited segment, but exits differently, is reproduced", async () => {
+	// The example quotes the page the tap landed on: text the tester cited beside the command.
+	const quoted =
+		"the page ended on " + String.fromCharCode(34) + "chrome-error://chromewebdata/" + String.fromCharCode(34);
+	const sheet = sheetCiting(BROWSER_CITE).replace(
+		"  Found at 3m into the session",
+		"  Found at 3m into the session; " + quoted,
+	);
+	const s = session({ sheet, ledger: [{ command: BROWSER_CMD, error: false }] });
+	// A sheet edited after it was composed needs closing again, or the pin refuses it first.
+	writeFileSync(join(s.rstDir, "closed"), `2026-01-01T00:00:00.000Z\n${pinLine(sheet)}\n`);
+
+	const losing = { ok: false, out: "serve-dist: root not there" };
+	// Exits differently on every replay, but the page the tester quoted is still served.
+	const noisy = { ok: false, out: "chrome-error://chromewebdata/ after tap" };
+	const { commands, shell } = scriptedShell({ [BROWSER_CITE]: [losing, noisy, noisy] });
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, true, v.detail);
+	assert.deepEqual(commands, [BROWSER_CITE, BROWSER_CITE], "retried once: the second run kept the quoted text");
+	assert.match(v.detail, /browser replay x2/);
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.equal(replay[0].replayOk, true);
+	assert.equal(replay[0].replays, 2);
+	assert.match(replay[0].replayOutTail, /chromewebdata/, "the run that kept the segment is the one recorded");
+});
+
+test("cs11 rst verifier: a non-browser command with a different exit is still rejected, and is not retried", async () => {
+	const s = session();
+	const { commands, shell } = fakeShell({ "node calc.mjs avg": { ok: false, out: "Error: boom" } });
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /did not exit the way they did when you ran them/);
+	assert.deepEqual(commands, ["node calc.mjs avg"], "the exact rule runs once");
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(
+		replay.map((r: { rule: string; replays: number; replayOk: boolean }) => [r.rule, r.replays, r.replayOk]),
+		[["exact", 1, false]],
+	);
+});
+
+test("cs11 rst verifier: a browser command whose output loses the cited segment on every replay is rejected", async () => {
+	const s = session({
+		sheet: sheetCiting(BROWSER_CITE),
+		ledger: [{ command: BROWSER_CMD, error: false }],
+	});
+	const lost = { ok: false, out: "serve-dist: no such directory: docs/reports/probe-out" };
+	const { commands, shell } = scriptedShell({ [BROWSER_CITE]: [lost] });
+	const v = await verifier(s, shell).verify(s.task, report());
+	assert.equal(v.ok, false);
+	assert.match(v.detail, /did not exit the way they did when you ran them/);
+	assert.match(v.detail, /retried x3 and the output never kept the cited segment/);
+	assert.equal(v.retryable, undefined, "a real replay mismatch is an attempt");
+	assert.deepEqual(commands, [BROWSER_CITE, BROWSER_CITE, BROWSER_CITE]);
+	const replay = JSON.parse(readFileSync(join(s.rstDir, "replay.json"), "utf8"));
+	assert.deepEqual(
+		replay.map((r: { rule: string; replays: number; replayOk: boolean }) => [r.rule, r.replays, r.replayOk]),
+		[["browser", 3, false]],
+	);
 });
