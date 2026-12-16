@@ -22,11 +22,18 @@ export interface RoleModel {
 export type RoleMap = Record<Role, RoleModel>;
 
 /**
- * Today's configuration: every role on DeepSeek V4.1 Flash with no reasoning level set, so a role map
- * that is not configured changes nothing.
+ * Today's configuration: the orchestrator on Mistral Large 4 (founder, 2026-12-16 decision 24a), every
+ * other role on DeepSeek V4.1 Flash; no role has a reasoning level set.
  */
 export const DEFAULT_ROLE_MODELS: RoleMap = Object.fromEntries(
-	ROLES.map((role) => [role, { provider: "mistral", id: "deepseek-v4-1-flash-1017", reasoning: "off" }]),
+	ROLES.map((role) => [
+		role,
+		{
+			provider: "mistral",
+			id: role === "orchestrator" ? "mistral-large-4-0" : "deepseek-v4-1-flash-1017",
+			reasoning: "off",
+		},
+	]),
 ) as RoleMap;
 
 /**

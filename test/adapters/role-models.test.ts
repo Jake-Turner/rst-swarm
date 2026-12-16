@@ -21,12 +21,12 @@ import { writeVibeHome } from "../../src/adapters/vibe/vibe-agent.ts";
 
 const homeDir = (tag: string) => join(mkdtempSync(join(tmpdir(), `role-models-${tag}-`)), "home");
 
-test("default role map: every role on today's worker model, with no reasoning level set", () => {
+test("default role map: the orchestrator on Mistral Large 4, every other role on today's worker model", () => {
 	assert.deepEqual([...ROLES], ["orchestrator", "toolsmith", "worker", "tester"]);
 	for (const role of ROLES) {
 		assert.deepEqual(DEFAULT_ROLE_MODELS[role], {
 			provider: WORKER_MODEL.provider,
-			id: WORKER_MODEL.id,
+			id: role === "orchestrator" ? "mistral-large-4-0" : WORKER_MODEL.id,
 			reasoning: "off",
 		});
 		assert.deepEqual(modelForRole(role), DEFAULT_ROLE_MODELS[role], "an empty configuration changes nothing");
