@@ -154,6 +154,8 @@ const quoteAll = (files: string[]) => files.map((f) => `'${f}'`).join(" ");
  * reach. That is the environment, not the change, so the check is not run rather than failed.
  */
 const NOT_RUN = [
+	// A script the target repo does not have: the repo cannot run the check, the change did not fail it.
+	/Missing script: "[^"]+"/,
 	/command not found/i,
 	/not installed/i,
 	/no such file or directory/i,
@@ -216,19 +218,21 @@ export function checkCommands(
 				commands.push({ id, command: "npx tsc --noEmit 2>&1" });
 				break;
 			case "design-system":
-				commands.push({ id, command: "npm run -s design-system 2>&1" });
+				commands.push({ id, command: "node scripts/lint-design-system.mjs 2>&1" });
 				break;
 			case "astro-check":
-				commands.push({ id, command: "npm run -s astro:check 2>&1" });
+				commands.push({ id, command: "node scripts/astro-check.mjs 2>&1" });
 				break;
 			case "astro-build":
 				commands.push({ id, command: "npm run -s build 2>&1" });
 				break;
 			case "wcag":
+				// TTech has no single accessibility command (its checks are Playwright e2e specs), so this
+				// reports not run (a missing script) rather than failing every build that selects it.
 				commands.push({ id, command: "npm run -s wcag 2>&1" });
 				break;
 			case "lockfile":
-				commands.push({ id, command: "npm run -s lockfile 2>&1" });
+				commands.push({ id, command: "node scripts/check-lockfile.mjs 2>&1" });
 				break;
 			case "audit":
 				commands.push({ id, command: "npm audit --audit-level=high 2>&1" });
@@ -237,10 +241,10 @@ export function checkCommands(
 				commands.push({ id, command: "terraform validate 2>&1" });
 				break;
 			case "mutation":
-				commands.push({ id, command: "npm run -s mutation 2>&1" });
+				commands.push({ id, command: "npm run -s check:mutation 2>&1" });
 				break;
 			case "integration":
-				commands.push({ id, command: "npm run -s integration 2>&1" });
+				commands.push({ id, command: "npm run -s test:integration 2>&1" });
 				break;
 		}
 	}

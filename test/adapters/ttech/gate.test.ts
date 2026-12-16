@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import {
 	checkCommands,
 	gitDirFor,
 	makeWorktree,
+	notRunReason,
 	sandboxedShell,
 	sandboxedShellFor,
 	sandboxUnder,
@@ -18,6 +19,7 @@ import {
 	worktreeDrift,
 	type GateShell,
 } from "../../../src/adapters/ttech/gate.ts";
+import { CHECKS, type CheckId } from "../../../src/core/check-selection.ts";
 import { parseExploreSpec } from "../../../src/swarms/explore.ts";
 import { verifierContract } from "../../core/verifier.contract.ts";
 import { needsBwrap } from "../sandbox/capability.ts";
@@ -441,8 +443,14 @@ test(
 	"checkCommands: every script a check runs exists in the TTech clone",
 	{ skip: !existsSync(join(TTECH_ROOT, "clone", "scripts")) },
 	() => {
-		const ids = ["targeted-unit", "syntax", "lint-changed", "raw-writes", "typecheck", "design-system"] as const;
-		const cmds = checkCommands(ids as never, ["src/a.ts"], ["tests/unit/a.test.ts"]);
+		// cs19 named a missing node script; on 2026-12-16 five npm scripts were missing too
+		// (design-system refused a build four times). Every check id, both kinds of command.
+		const ids = Object.keys(CHECKS) as CheckId[];
+		const cmds = checkCommands(ids, ["src/a.ts"], ["tests/unit/a.test.ts"]);
+		assert.deepEqual(new Set(cmds.map((c) => c.id)), new Set(ids), "every check has a command");
+		const scripts = JSON.parse(readFileSync(join(TTECH_ROOT, "clone", "package.json"), "utf8")).scripts;
+		// The one check TTech has no command for: it reports not run (see NOT_RUN), never failed.
+		const absent = new Set(["wcag"]);
 		for (const c of cmds) {
 			for (const [, script] of c.command.matchAll(/\bnode\s+(scripts\/\S+\.m?[jt]s)\b/g)) {
 				assert.ok(
@@ -450,6 +458,11 @@ test(
 					`${c.id} runs ${script}, which the TTech clone does not have`,
 				);
 			}
+			for (const [, name] of c.command.matchAll(/\bnpm run -s (\S+)/g)) {
+				if (absent.has(c.id)) continue;
+				assert.ok(scripts[name!], `${c.id} runs npm script ${name}, which the TTech clone does not have`);
+			}
 		}
+		assert.equal(notRunReason('npm error Missing script: "wcag"'), 'Missing script: "wcag"');
 	},
 );
