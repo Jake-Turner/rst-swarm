@@ -1,0 +1,6 @@
+{
+ "id": "cs26b-replay-sandbox-and-explore-minutes",
+ "title": "Replay sandbox built from the tester's sandbox spec, and explore minutes per charter",
+ "spec": "Read docs/plans/2026-12-16-power-up-testing.md. One seam per spec; add new files rather than reshaping big ones; tests create temp dirs under os.tmpdir() only. Five explore refusals on 2026-12-16 came from the verifier's replay shell differing from the tester's sandbox (latest: no $EVIDENCE_DIR, fixed ad hoc in be09679). Change: (1) one function builds the sandbox spec for a tester and the replay shell derives from it (same ro/rw binds, env, browsers, serve-dist), differing only in a scratch evidence dir; a contract test runs one recorded tester command through both and asserts the same exit. (2) An explore charter may set 'minutes' (default 15, cap 45); explore.ts and the TTech engine row pass it through.",
+ "acceptance": "Tests: the replay spec equals the tester spec except the evidence dir; the contract test above (skipped without bwrap); a charter's minutes reach runSwarm's deadline and the cap holds. npm run format, npm run typecheck and npm run check pass with 0 errors."
+}
