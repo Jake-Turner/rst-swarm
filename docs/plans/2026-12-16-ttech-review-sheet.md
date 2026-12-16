@@ -62,6 +62,18 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm13-sensitive-row-not-published | 7ba33c97 | 1 | size not recorded | sensitive schedule rows kept off public sites (safeguarding; released ahead of the hold, decision 10) |
 | pm12-portal-enquiry-fixture | 7f6340cd | 2 | size not recorded | testability: portal fixture with tenant, staff session and one enquiry (decision 12); belongs in lane A |
 
+## E. Verified after the A+B integration (2026-12-16, 11:40–13:00): next integration batch
+
+| Build | sha | lane | why it matters |
+|---|---|---|---|
+| pm14-form-no-success-on-error | d5400225 | B (no false claims) | a patient never sees 'Request received' on an error |
+| pm14-portal-shows-enquiries | 03f646ad | look | the practice sees its enquiries in the portal (tab, list, CSV, unread) |
+| pm11-dental-pricing-pilot-only (-rw) | a3d3cbc0 | look (money) | dental leads see the £49 pilot only, also via ?plan=dental |
+| pm12-duplicate-submit-one-alert | 979acc5d | look | two identical submits make one enquiry and one alert |
+| pm12-email-sink-and-fault-builder | 7ea07dcc | A (testability) | in-memory email sink and fault builder for Deliver tests |
+| pm13-offboard-removes-inquiry-lookup | f4d4180e | look (GDPR) | offboarding removes INQUIRY_LOOKUP pointers; queue shows 'failed' only because the runner restart reaped it, the run verified |
+| pm13-article17-erase-complete | 37206917 | look (GDPR) | an Art 17 erase masks every identifying field; same reap note |
+
 ## D. Other projects (novelties: lowest priority)
 
 tb-house-wire-recorder-edge-fakes (1cde7ba), tb-jobfind-folder-fixture-writer-r2 (8ecc551), tb-jobfind-heading-format-seam-r2 (aefcefd).
