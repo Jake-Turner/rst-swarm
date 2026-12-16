@@ -190,7 +190,9 @@ export function checkCommands(
 				commands.push({ id, command: `npx eslint ${quoteAll([...files])} 2>&1` });
 				break;
 			case "raw-writes":
-				commands.push({ id, command: `node scripts/hooks/raw-writes.mjs ${quoteAll(sourceFiles)} 2>&1` });
+				// TTech's ADR 0028 FF1 check (what its pre-commit and lint run); it scans the repo and takes no files.
+				// cs19 named a script that does not exist, which refused every build for 30 minutes.
+				commands.push({ id, command: "node scripts/ci/check-raw-writes.mjs 2>&1" });
 				break;
 			case "typecheck":
 				commands.push({ id, command: "npx tsc --noEmit 2>&1" });

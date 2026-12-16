@@ -8,6 +8,7 @@ import type { Task } from "../../../src/core/board.ts";
 import { MemoryTrace } from "../../core/memory-trace.ts";
 import {
 	gateVerifier,
+	checkCommands,
 	gitDirFor,
 	makeWorktree,
 	sandboxedShell,
@@ -429,5 +430,22 @@ test(
 		assert.equal(r.ok, true, r.out);
 		assert.match(r.out, new RegExp(`dir=${evidence}`));
 		assert.ok(existsSync(join(evidence, "shots")));
+	},
+);
+
+test(
+	"checkCommands: every script a check runs exists in the TTech clone",
+	{ skip: !existsSync(join(TTECH_ROOT, "clone", "scripts")) },
+	() => {
+		const ids = ["targeted-unit", "syntax", "lint-changed", "raw-writes", "typecheck", "design-system"] as const;
+		const cmds = checkCommands(ids as never, ["src/a.ts"], ["tests/unit/a.test.ts"]);
+		for (const c of cmds) {
+			for (const [, script] of c.command.matchAll(/\bnode\s+(scripts\/\S+\.m?[jt]s)\b/g)) {
+				assert.ok(
+					existsSync(join(TTECH_ROOT, "clone", script!)),
+					`${c.id} runs ${script}, which the TTech clone does not have`,
+				);
+			}
+		}
 	},
 );
