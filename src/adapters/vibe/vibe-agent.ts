@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentUsage, CloseableAgentPort } from "../../core/agent-port.ts";
 import type { WorkerFactory, WorkerSpec, WorkerTool } from "../../core/worker-port.ts";
-import { estimateDeepSeekFlashUsd, WORKER_MODEL } from "../pricing.ts";
+import { estimateDeepSeekFlashUsd, modelForRole, type Role, type RoleModel } from "../pricing.ts";
 import { hostRst, laneTools, mailNotice, traced } from "../tools/worker-tools.ts";
 import { AcpClient, type Params } from "./acp-client.ts";
 import { startMcpBridge } from "./mcp-bridge.ts";
@@ -25,8 +25,28 @@ export const vibeEnv = (env: Record<string, string | undefined>, home: string): 
 	VIBE_HOME: home,
 });
 
-export function writeVibeHome(home: string): void {
+/**
+ * The role's model pin (cs26a): the model the configured role map gives the role, else today's worker model.
+ * Missing roles fall back per role, so the default map writes exactly what the harness wrote before.
+ */
+export function roleModel(role: Role, models?: Partial<Record<Role, Partial<RoleModel>>>): RoleModel {
+	return modelForRole(role, models);
+}
+
+/** Vibe's own spelling of a reasoning level: "off" lets the model think as much as it likes. */
+export type VibeReasoning = "max" | "high" | "medium" | "low";
+
+export function vibeReasoning(level: RoleModel["reasoning"]): VibeReasoning {
+	return level === "off" || level === "minimal" ? "max" : level;
+}
+
+export function writeVibeHome(
+	home: string,
+	role: Role = "worker",
+	models?: Partial<Record<Role, Partial<RoleModel>>>,
+): void {
 	mkdirSync(home, { recursive: true });
+	const { provider, id, reasoning } = roleModel(role, models);
 	const config = [
 		'active_model = "harness-worker"',
 		// MCP tools are <server>_<tool>: only the harness's exist. No host tools, user skills or project context (§3.1).
@@ -34,9 +54,10 @@ export function writeVibeHome(home: string): void {
 		'disabled_skills = ["*"]',
 		"include_project_context = false",
 		"\n[[models]]",
-		`name = "${WORKER_MODEL.id}"`,
-		'provider = "mistral"',
+		`name = "${id}"`,
+		`provider = "${provider}"`,
 		'alias = "harness-worker"',
+		`reasoning = "${vibeReasoning(reasoning)}"`,
 	];
 	writeFileSync(join(home, "config.toml"), `${config.join("\n")}\n`);
 	// Preserve user's Vibe auth mechanism (e.g. OIDC subscription login with ignore_shell_api_key) without copying caches/history.
@@ -305,7 +326,14 @@ export class VibeAcpAgent implements CloseableAgentPort {
 }
 
 export function createVibeWorkerFactory(
-	opts: { root: string; command?: string; args?: string[] } & Partial<Watchdog>,
+	opts: {
+		root: string;
+		command?: string;
+		args?: string[];
+		/** The role's model pin; the worker's own by default, which is today's model. */
+		role?: Role;
+		models?: Partial<Record<Role, Partial<RoleModel>>>;
+	} & Partial<Watchdog>,
 ): WorkerFactory {
 	const dog: Watchdog = {
 		idleMs: opts.idleMs ?? WATCHDOG.idleMs,
@@ -316,7 +344,7 @@ export function createVibeWorkerFactory(
 		billing: "vibe-subscription",
 		async create(spec) {
 			const home = join(opts.root, spec.name);
-			writeVibeHome(home);
+			writeVibeHome(home, opts.role, opts.models);
 			const rst = spec.rst ? hostRst(spec.rst, spec.sandbox) : undefined;
 			const base = [...laneTools(spec), ...spec.swarmTools];
 			const tools = () => traced(spec, [...base, ...(rst?.tools() ?? [])], rst?.hooks);
