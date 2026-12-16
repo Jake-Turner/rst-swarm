@@ -346,6 +346,15 @@ function decisionLedger(runsDir: string) {
 	return fsDecisionLedger(join(runsDir, "decisions.jsonl"), configuredEngineDecisionsFile(process.env));
 }
 
+/**
+ * The review queue on its own, as the MCP server hands it to review_queue and review_decide: the
+ * same runs, the same two ledgers and the same decision matching readState uses, so a verdict made
+ * from either surface decides the item on both.
+ */
+export function readReviewQueue(runsDir: string): ReviewItem[] {
+	return buildReviewQueue(listRuns(runsDir), decisionLedger(runsDir).read());
+}
+
 export function readState(runsDir: string): State {
 	const runs = listRuns(runsDir);
 	// Both ledgers: a verdict written to the project's engine file makes its item decided here too.

@@ -8,7 +8,7 @@
  * Conversation goes to stdout; anything logged goes to stderr, because a stray line on stdout is a
  * protocol error to the client.
  */
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -24,6 +24,9 @@ import {
 	parseRequest,
 	parseShipLaneArgs,
 	parseSteerDecisionArgs,
+	parseIntegrateAcceptedArgs,
+	parseReviewDecideArgs,
+	parseReviewQueueArgs,
 	parseTerritoryMapArgs,
 	RPC_INTERNAL_ERROR,
 	RPC_METHOD_NOT_FOUND,
@@ -44,13 +47,20 @@ import {
 import type { ProcessHealthReport } from "../../core/process-health.ts";
 import { classifyShipOutcome, type ShipPort, type ShipRequest } from "../../core/ship-port.ts";
 import { canonicalSubsystemId, type Scout, type TerritoryGraph } from "../../core/territory-map.ts";
-import { readPace, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
+import { readPace, readReviewQueue, readTerritoryMap, readVault, resolveVaultDir } from "../../swarms/ui.ts";
 import { selectActiveBucket } from "../../core/budget-pace.ts";
 import { areaCoverage } from "../../core/coverage.ts";
 import type { LiveWork } from "../../core/live-work.ts";
 import { type NextMove, rankNextMoves } from "../../core/next-moves.ts";
 import { type Portfolio, spendHeadroomEur, spendTodayByShareKey, utcDayStart } from "../../core/portfolio.ts";
 import { type LedgerRow, planQueueWork, queueWorkLine, refusalLine } from "../../core/queue-work.ts";
+import { buildReviewLanes, type Lane, type LaneItem } from "../../core/review-lanes.ts";
+import type { Decision, ReviewItem } from "../../core/review-queue.ts";
+import { planReviewDecision, type ReviewDecisionRow, reviewRefusalLine } from "../../core/review-decisions.ts";
+import type { AcceptedItem } from "../../core/integration-plan.ts";
+import type { AcceptedIntegrationPort } from "../../core/integration-port.ts";
+import { integrationLandedEvent, integrationLandedLine } from "../../core/integration-trace.ts";
+import type { TraceSink } from "../../core/trace.ts";
 import type { EngineInbox } from "../../core/engine-inbox-port.ts";
 import { defaultEngineInbox } from "../engine/fs-engine-inbox.ts";
 import { loadBillingConfig, loadPortfolio } from "../fs/billing-config.ts";
@@ -62,6 +72,8 @@ import { defaultEngineStateFile, readLiveWork } from "../live-work/read-live-wor
 import { GitMergeShipAdapter } from "../ship/git-merge.ts";
 import { TTechShipAdapter } from "../ship/ttech-ship.ts";
 import { appendCalibration, appendDecision, readCalibrations, readDecisions } from "../vault/decisions.ts";
+import { LandCliAdapter } from "../git/land-accepted.ts";
+import { JsonlTrace } from "../fs/jsonl-trace.ts";
 
 /** One MCP tool result: text content, plus isError when the tool itself refused. */
 export interface McpToolResult {
@@ -101,6 +113,22 @@ export interface McpDeps {
 	 * It answers the one line a Commander reads.
 	 */
 	queueWork?: (id: string, approvedBy: string) => Promise<string>;
+	/**
+	 * The review queue as core/review-queue.ts builds it, undecided items included. Optional, like
+	 * readNextMoves: absent, review_queue has nothing to lay out and review_decide refuses.
+	 */
+	readReviewItems?: () => Promise<ReviewItem[]>;
+	/**
+	 * The integration port for accepted builds. Optional: absent, integrate_accepted says so and
+	 * touches nothing.
+	 */
+	integration?: AcceptedIntegrationPort;
+	/** The append-only trace (P5): an integration's outcome is one event here. */
+	trace?: TraceSink;
+	/** Who this session's human is, when the server can name one. Absent, review_decide refuses. */
+	reviewer?: () => string | undefined;
+	/** The checkout a project's commits land in; absent or empty, integrate_accepted refuses. */
+	projectRepo?: (project: string) => string | undefined;
 }
 
 /** The ranked moves plus what the reader spent and the cap it spent against, per share key. */
@@ -354,6 +382,118 @@ export function steerDecision(deps: McpDeps, args: SteerDecisionArgs): string {
 	return "Refuted " + calibration.subsystem + ": " + calibration.note;
 }
 
+/**
+ * review_queue: the pending items of the queue sorted into lanes, from the reader the deps hand in.
+ * A reader that throws leaves nothing pending rather than failing the call: an empty queue is true.
+ */
+export async function liveReviewQueue(
+	deps: { readItems: () => Promise<ReviewItem[]> | ReviewItem[] },
+	project: string,
+	now: Date = new Date(),
+): Promise<string> {
+	let items: ReviewItem[] = [];
+	try {
+		items = await deps.readItems();
+	} catch {
+		items = [];
+	}
+	return renderReviewLanes(buildReviewLanes(items, now, { project }), project);
+}
+
+/** One heading per lane, oldest first: the id, its age, its size and the reason it sits in this lane. */
+export function renderReviewLanes(lanes: readonly LaneItem[], project: string): string {
+	if (lanes.length === 0) return "no pending reviews for " + project;
+	const lines = ["pending reviews for " + project + ": " + lanes.length];
+	let current: Lane | undefined;
+	for (const lane of lanes) {
+		if (lane.lane !== current) {
+			current = lane.lane;
+			lines.push("", current + ":");
+		}
+		const size = lane.size?.files === undefined ? "" : " | " + lane.size.files + " files";
+		lines.push("- " + lane.id + " (" + lane.ageHours + "h" + size + ") " + lane.reason);
+	}
+	return lines.join("\n");
+}
+
+/**
+ * The deps one review_decide needs: the queue as it stands now, who may judge, the ledger to append
+ * to, and the clock. All injected, so the decision is core/review-decisions.ts's and the test drives
+ * it without a Vault or a runs dir on disk.
+ */
+export interface ReviewDecideDeps {
+	readItems: () => Promise<ReviewItem[]> | ReviewItem[];
+	/** Who judges: the session's named human. Empty when the server has no way to name one. */
+	by: () => string;
+	/** Append the rows a decision makes; the decision itself is made before this is called. */
+	append: (rows: ReviewDecisionRow[]) => void;
+}
+
+/** review_decide: plan in core, append only when the plan holds, answer the one line a Commander reads. */
+export async function liveReviewDecide(
+	deps: ReviewDecideDeps,
+	input: { ids: string[]; verdict: string; note?: string },
+	nowIso: string,
+): Promise<string> {
+	const by = deps.by().trim();
+	let items: ReviewItem[] = [];
+	try {
+		items = by === "" ? [] : await deps.readItems();
+	} catch {
+		items = [];
+	}
+	const plan = planReviewDecision({
+		items,
+		ids: input.ids,
+		verdict: input.verdict,
+		...(input.note ? { note: input.note } : {}),
+		by,
+		nowIso,
+	});
+	if (!plan.ok) return reviewRefusalLine(plan.reason);
+	deps.append(plan.decisions);
+	const judged = plan.decisions.map((d) => d.verdict + " " + d.runId + ":" + d.spec).join(", ");
+	return judged + " by " + by + " (" + plan.decisions.length + " item(s))";
+}
+
+/**
+ * integrate_accepted: the accepted items the lander has not landed yet, handed to the port, and the
+ * one trace event the outcome deserves. What is accepted comes from the caller; nothing here decides
+ * acceptance, and nothing reimplements landing.
+ */
+export function liveIntegrateAccepted(
+	deps: { port: AcceptedIntegrationPort; trace: TraceSink },
+	input: { project: string; repo: string; branch: string; base: string; by: string; items: readonly AcceptedItem[] },
+): string {
+	if (input.by.trim() === "") return reviewRefusalLine("no-reviewer");
+	if (input.items.length === 0) return "nothing to integrate onto " + input.branch + ": no accepted build is unlanded";
+	const result = deps.port.integrate({
+		project: input.project,
+		repo: input.repo,
+		branch: input.branch,
+		base: input.base,
+		items: input.items,
+	});
+	const event = integrationLandedEvent({
+		project: input.project,
+		branch: input.branch,
+		by: input.by,
+		base: input.base,
+		result,
+	});
+	deps.trace.write(event);
+	return integrationLandedLine(event);
+}
+
+/** The queue as the deps' reader returns it; a reader that is absent or throws is an empty queue. */
+async function reviewItemsOf(deps: McpDeps): Promise<ReviewItem[]> {
+	try {
+		return (await deps.readReviewItems?.()) ?? [];
+	} catch {
+		return [];
+	}
+}
+
 /** One move as a Commander reads it: its rank, what it is, its score and why, and what blocks it. */
 export function renderNextMoves(view: NextMovesView, project?: string, limit = 8): string {
 	const wanted = project?.toLowerCase();
@@ -514,6 +654,42 @@ export async function callTool(deps: McpDeps, name: string, args: Record<string,
 			if (!deps.queueWork) return textResult(refusalLine("no-approver") + " (this server has no engine inbox)");
 			return textResult(await deps.queueWork(work.id, work.approvedBy));
 		}
+		if (name === "review_queue") {
+			const queue = parseReviewQueueArgs(args);
+			if (!deps.readReviewItems) return textResult("no review queue: this server has no queue reader");
+			return textResult(await liveReviewQueue({ readItems: deps.readReviewItems }, queue.project));
+		}
+		if (name === "review_decide") {
+			const decision = parseReviewDecideArgs(args);
+			return textResult(
+				await liveReviewDecide(
+					{
+						readItems: () => reviewItemsOf(deps),
+						by: () => deps.reviewer?.() ?? "",
+						append: (chosen: ReviewDecisionRow[]) => {
+							appendDecisions(deps.runsDir, chosen);
+						},
+					},
+					decision,
+					deps.now().toISOString(),
+				),
+			);
+		}
+		if (name === "integrate_accepted") {
+			const integrate = parseIntegrateAcceptedArgs(args);
+			if (!deps.integration || !deps.trace)
+				return textResult("no integration port: this server cannot land anywhere");
+			if (!deps.readReviewItems) return textResult("no review queue: this server cannot tell what was accepted");
+			const repo = projectRepo(deps, integrate.project);
+			if (repo === "") return textResult("no repo for project " + integrate.project + ": nothing was integrated");
+			const accepted = acceptedItemsOf(await reviewItemsOf(deps));
+			return textResult(
+				liveIntegrateAccepted(
+					{ port: deps.integration, trace: deps.trace },
+					{ ...integrate, repo, items: accepted },
+				),
+			);
+		}
 		if (name === "swarm_pulse")
 			return textResult(
 				renderPulse(deps, await deps.readTerritory(), await readHealthSafely(deps), readLiveSafely(deps)),
@@ -654,6 +830,55 @@ async function liveNextMoves(runsDir: string): Promise<NextMovesView> {
 }
 
 /**
+ * One review verdict appended to the runs ledger: the rows core/review-decisions.ts planned, in the
+ * shape core/review-queue.ts already reads (core/review-queue.ts's Decision, the verdict spelled
+ * "accepted"/"rejected", plus who judged). A torn tail is closed first, so a killed writer never
+ * swallows the next verdict. The UI reads this same file, so a decision made here is not offered again.
+ */
+export function appendDecisions(runsDir: string, rows: readonly ReviewDecisionRow[]): void {
+	const path = join(runsDir, "decisions.jsonl");
+	mkdirSync(runsDir, { recursive: true });
+	for (const row of rows) {
+		const decision: Decision & { by: string } = {
+			ts: row.ts,
+			runId: row.runId,
+			spec: row.spec,
+			verdict: row.verdict,
+			by: row.by,
+			...(row.note ? { note: row.note } : {}),
+		};
+		let torn = false;
+		try {
+			const text = readFileSync(path, "utf8");
+			torn = text !== "" && !text.endsWith("\n");
+		} catch {
+			torn = false;
+		}
+		if (torn) appendFileSync(path, "\n");
+		appendFileSync(path, JSON.stringify(decision) + "\n");
+	}
+}
+
+/** The accepted but not yet landed builds of a queue: what integrate_accepted may hand the lander. */
+export function acceptedItemsOf(items: readonly ReviewItem[]): AcceptedItem[] {
+	return items
+		.filter((item) => item.state === "accepted" && item.sha !== undefined && item.sha.trim() !== "")
+		.map((item) => ({
+			runId: item.runId,
+			spec: item.spec,
+			sha: item.sha!.trim(),
+			lane: buildReviewLanes([item]).find((lane) => lane.id === item.id)?.lane ?? "look",
+			ranAt: item.createdAt,
+			...(item.worktree ? { sourceRepo: item.worktree } : {}),
+		}));
+}
+
+/** The repo a project's integration runs in: a known checkout under the harness root, else none. */
+export function projectRepo(deps: McpDeps, project: string): string {
+	return deps.projectRepo?.(project) ?? "";
+}
+
+/**
  * queue_work: re-rank now, so the caps are checked against today's spend rather than the ranking a
  * Commander read a minute ago, then let the core decide. Only an approved, unblocked move is appended.
  */
@@ -711,6 +936,19 @@ export function liveDeps(env: Record<string, string | undefined> = process.env):
 		now: () => new Date(),
 		readNextMoves: () => liveNextMoves(runsDir),
 		queueWork: (id, approvedBy) => liveQueueWork(runsDir, id, approvedBy, { inbox: defaultEngineInbox(env) }),
+		readReviewItems: async () => readReviewQueue(runsDir),
+		// An integration only ever lands on a branch a caller names: main is a base, never a target.
+		integration: new LandCliAdapter({ harnessDir: resolve(import.meta.dirname, "..", "..", "..") }),
+		trace: new JsonlTrace(join(runsDir, "mcp-trace.jsonl")),
+		reviewer: () => env.REVIEWER?.trim() ?? "",
+		projectRepo: (project) =>
+			({
+				...(env.TTECH_REPO_ROOT ? { ttech: env.TTECH_REPO_ROOT, waas: env.TTECH_REPO_ROOT } : {}),
+				...(env.HARNESS_REPO_ROOT ? { harness: env.HARNESS_REPO_ROOT } : {}),
+				...(env.JOBFIND_REPO_ROOT ? { jobfind: env.JOBFIND_REPO_ROOT } : {}),
+				...(env.HOUSE_REPO_ROOT ? { house: env.HOUSE_REPO_ROOT } : {}),
+				...(env.INTEGRATION_REPO_ROOT ? { [project]: env.INTEGRATION_REPO_ROOT } : {}),
+			})[project],
 	};
 }
 
