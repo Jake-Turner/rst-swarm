@@ -59,6 +59,8 @@ Every build below passed its self-gate in the sandbox (the change size is the ga
 | pm10-rejected-confirmation-not-success | f28ec98e | 2 | size not recorded | a rejected enquiry no longer shows a success confirmation; patient-facing |
 | pm12-notifier-config-fails-closed | 952efac1 | 1 | size not recorded | a tenant-kind lookup fault no longer silently mocks practice alerts (released ahead of the hold, decision 9) |
 | pm12-alert-has-patient-contact | 013aab1e | 1 | size not recorded | the practice's enquiry alert carries the patient's contact details (released ahead of the hold, decision 9); patient data in email, so look |
+| pm13-sensitive-row-not-published | 7ba33c97 | 1 | size not recorded | sensitive schedule rows kept off public sites (safeguarding; released ahead of the hold, decision 10) |
+| pm12-portal-enquiry-fixture | 7f6340cd | 2 | size not recorded | testability: portal fixture with tenant, staff session and one enquiry (decision 12); belongs in lane A |
 
 ## D. Other projects (novelties: lowest priority)
 
