@@ -20,6 +20,9 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 3. **rst wording gate (upstream `vendor/rst`).** It rejects a charter report without naming the word it matched; three charters burned all attempts on it. Proposed: an upstream fix, pinned in `RST_PIN`.
 4. **Merge `worktree-orchestrate-mcp` into `main` (approved 2026-12-16; needs your paste, since this session cannot run git in the main checkout).** It holds cs1–cs10 (each verified by the self-gate, merged with check and typecheck green) plus the plans. `main` is an ancestor, so it fast-forwards. Swarm work is merged by a human (AGENTS.md).
 
+5. **1Password desktop app is not running (08:37).** Only `1password-mcp` is up, so the SSH agent socket is stale: signed commits and SSH pushes fail. cs11 is verified but cannot merge until 1Password is open again. Signing is your setting, so the loop waits rather than committing unsigned.
+6. **26 verified TTech builds have no verdict, so none has reached TTech** (including this morning's lockfile and journey testability fixes). One-line answer wanted on `2026-12-16-ttech-review-sheet.md`: land A (testability) and B (no false claims), plus any of C after a look.
+
 ## What the night left unfinished
 
 - cs10 (ledger accuracy) was verified at 08:20 but the driver stopped: the merge commit failed because the 1Password signer was locked after wake (`failed to fill whole buffer`), reported as "merge conflict". Merged and pushed by hand on 2026-12-16 (`336cc05`); 613 tests pass, typecheck clean.
@@ -30,5 +33,7 @@ Recovered from the night of 2026-12-15 (the session was `/clear`ed after the lap
 ## Lessons for the loop
 
 - A suspended laptop pauses everything; run overnight sessions under `systemd-inhibit --what=handle-lid-switch:sleep`.
-- A merge step must report git's own error, and should retry once after a signer failure, rather than stopping the chain.
+- A merge step must report git's own error, and wait out a signer outage (now: retry every 60s for up to an hour) rather than stop the chain; it stopped twice on 1Password this morning.
 - Anything addressed to you must land in a file in the same step, not only in chat: this pack existed only in the conversation.
+- Memory: 39 leaked DynamoDB Local test containers (about 6 GB, from `with-dynamodb-local.mjs` runs killed by a signal) drove the OOM killer to kill 1Password at 08:37. Stopped by you at about 08:53; the fix is queued as `pm8-dynamodb-local-no-leak` (P0).
+- The TTech dispatcher died at 08:51 with the session that had started it; restarted detached (`setsid`). It should become a user systemd service, and a run killed by its parent should read "interrupted", not "failed".
