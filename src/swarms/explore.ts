@@ -7,14 +7,17 @@
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Board } from "../core/board.ts";
 import { exploreMinutes, type ExploreMinutes, exploreRunMinutes } from "../core/explore-minutes.ts";
 import { classifyOracles, type OracleFinding } from "../core/hiccups.ts";
 import { Mailbox } from "../core/mailbox.ts";
 import { runSwarm } from "../core/swarm.ts";
+import { type ParseStack, parseStack, pickStack, type StackPick } from "../core/toolsmith-stack.ts";
 import { closeRunWorktrees } from "../core/worktree-disposition.ts";
 import { JsonlTrace } from "../adapters/fs/jsonl-trace.ts";
+import { gitIntegrationPort } from "../adapters/git/integration.ts";
+import { stackPicker } from "../adapters/git/stack.ts";
 import { gitWorktreeArchive } from "../adapters/git/worktree-archive.ts";
 import {
 	type RunEvidence,
@@ -31,6 +34,8 @@ import {
 	TTECH_ROOT,
 } from "../adapters/ttech/gate.ts";
 import { rstVerifier } from "../adapters/ttech/rst-verifier.ts";
+import { measureToolRun, projectOf, vaultDirOf } from "../adapters/fs/tool-calibration.ts";
+import { appendToolCalibration } from "../adapters/vault/tool-calibration.ts";
 import { PROTOCOL, runDir, writeOutcome } from "./common.ts";
 import { runDebrief } from "./debrief.ts";
 import { loadVaultBrief } from "./garden.ts";
@@ -45,11 +50,19 @@ export interface Charter {
 	minutes?: number;
 }
 
+/**
+ * One explore row: a charter, and optionally the verified tool commits it stands on
+ * (core/toolsmith-stack.ts). An explore with no `stack` runs on main, as it always did.
+ */
+export interface ExploreRow extends Charter {
+	stack?: string[];
+}
+
 export interface ExploreSpec {
 	root: string;
 	about: string;
 	stakeholders: string;
-	charters: Charter[];
+	charters: ExploreRow[];
 }
 
 export function parseExploreSpec(raw: unknown): ExploreSpec {
@@ -77,7 +90,18 @@ if (import.meta.main) {
 	const [file, budget = "1.0", runMinutes = "30"] = args;
 	if (!file) throw new Error("usage: explore.ts [--backend pi|vibe] [--prune] <charters.json> [budgetUsd] [minutes]");
 	const exploreSpec = parseExploreSpec(JSON.parse(readFileSync(file, "utf8")));
-	const { charters, root } = exploreSpec;
+	const { root } = exploreSpec;
+	// A stack that cannot be read is refused before anything is spawned: nothing is spent on a row the
+	// harness could not stand on its base (P6).
+	const stacks = new Map<string, ParseStack>();
+	for (const row of exploreSpec.charters) stacks.set(row.id, parseStack(row.stack));
+	const unreadable = [...stacks].filter(([, parsed]) => !parsed.ok);
+	if (unreadable.length > 0) {
+		throw new Error(
+			`stack: not run: stack conflict (${unreadable.map(([id, p]) => `${id}: ${p.ok ? "" : p.error}`).join("; ")})`,
+		);
+	}
+	const charters: Charter[] = exploreSpec.charters;
 	const dir = runDir("explore");
 	const factory = await workerFactory(backend, dir);
 	const trace = new JsonlTrace(join(dir, "trace.jsonl"));
@@ -88,6 +112,24 @@ if (import.meta.main) {
 	const names = charters.map((c) => `tester-${c.id}`);
 	const mailbox = new Mailbox(names, trace);
 	const wtOf = new Map(charters.map((c) => [`X-${c.id}`, makeWorktree(`explore/${c.id}-${stamp}`, root)]));
+	// An explore row may name the verified tool commits it stands on (plan: power-up testing, step 4):
+	// they are picked onto its worktree before a tester starts, and recorded in outcome.json. A pick
+	// that conflicts ends the run as `not run: stack conflict`, before any model is asked anything.
+	// Only a pick needs git here: the explore runs no check list, so the port's checks are never asked.
+	const gitPort = () => gitIntegrationPort({ list: () => [], run: () => ({ exitCode: 0, log: "" }) });
+	const pickOf = new Map<string, StackPick>();
+	for (const c of charters) {
+		const parsed = stacks.get(c.id);
+		const commits = parsed?.ok ? parsed.commits : [];
+		const pick = stackPicker(gitPort(), { worktree: wtOf.get(`X-${c.id}`)!, repo: repoDir, sourceRepo: root });
+		pickOf.set(c.id, pickStack(commits, pick));
+	}
+	const conflicted = charters.filter((c) => pickOf.get(c.id)?.notRun !== undefined);
+	if (conflicted.length > 0) {
+		throw new Error(
+			`stack: not run: stack conflict (${conflicted.map((c) => `${c.id}: ${pickOf.get(c.id)!.detail}`).join("; ")})`,
+		);
+	}
 	const evidence: RunEvidence = { root: join(dir, "evidence"), replayDir: join(dir, "evidence", "replay") };
 	mkdirSync(evidence.replayDir, { recursive: true });
 	// One spec per tester, built once: the tester's shell runs in it and the verifier replays cites in a
@@ -190,10 +232,13 @@ if (import.meta.main) {
 		.flatMap((t) => t.reports.map((r) => ({ problem: r.summary, oracle: r.evidence })));
 	const summary = charters.map((c) => {
 		const x = board.get(`X-${c.id}`)!;
+		const pick = pickOf.get(c.id);
 		return {
 			spec: c.id,
 			title: c.title,
 			worktree: wtOf.get(x.id),
+			// The tool commits this charter stood on: the re-run is only a measure if it says its base.
+			...(pick?.stack === undefined ? {} : { stack: pick.stack }),
 			explore: {
 				status: x.status,
 				findings: x.reports.map((r) => ({
@@ -225,6 +270,24 @@ if (import.meta.main) {
 			await runDebrief(dir);
 		} catch (err) {
 			console.error(`[debrief] warning: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+	// Step 5 of the toolsmith loop: a charter that stood on a tool is compared with the run before it,
+	// and the measure is appended to the project Vault. No tool in the stack, no measure.
+	for (const c of charters) {
+		const stack = pickOf.get(c.id)?.stack?.picked ?? [];
+		if (stack.length === 0) continue;
+		try {
+			const calibration = measureToolRun({
+				runsDir: dirname(dir),
+				project: projectOf(root),
+				charterId: c.id,
+				runDir: dir,
+				stack,
+			});
+			if (calibration) appendToolCalibration(vaultDirOf(), calibration, new Date().toISOString());
+		} catch (err) {
+			console.error(`[calibration] warning: ${err instanceof Error ? err.message : String(err)}`);
 		}
 	}
 	console.log(
